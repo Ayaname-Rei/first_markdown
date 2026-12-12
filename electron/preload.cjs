@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('inkspace', {
   openRecentVault: (rootPath) => ipcRenderer.invoke('vault:open-recent', rootPath),
   listVault: (rootPath) => ipcRenderer.invoke('vault:list', rootPath),
   readDocument: (rootPath, relativePath) => ipcRenderer.invoke('vault:read-document', rootPath, relativePath),
-  writeDocument: (rootPath, relativePath, content) => ipcRenderer.invoke('vault:write-document', rootPath, relativePath, content),
+  writeDocument: (rootPath, relativePath, content, version) => ipcRenderer.invoke('vault:write-document', rootPath, relativePath, content, version),
   saveDocumentAs: (rootPath, relativePath, content) => ipcRenderer.invoke('document:save-as', rootPath, relativePath, content),
   createDocument: (rootPath, folderPath, name, parentRelativePath) => ipcRenderer.invoke('vault:create-document', rootPath, folderPath, name, parentRelativePath),
   createFolder: (rootPath, folderPath, name) => ipcRenderer.invoke('vault:create-folder', rootPath, folderPath, name),

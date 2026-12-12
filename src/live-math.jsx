@@ -1,20 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
 import { Check, Pencil, X } from 'lucide-react';
-import katex from 'katex';
+import { blockTokenizer, inlineTokenizer } from './math-tokenizers';
 
-function renderFormula(formula, displayMode) {
-  try {
-    return katex.renderToString(String(formula || ''), {
-      displayMode,
-      output: 'mathml',
-      strict: 'ignore',
-      throwOnError: false,
-    });
-  } catch {
-    return String(formula || '');
-  }
+const Formula = lazy(() => import('./formula'));
+
+function FormulaPreview({ formula, displayMode }) {
+  return (
+    <Suspense fallback={formula}>
+      <Formula formula={formula} displayMode={displayMode} />
+    </Suspense>
+  );
 }
 
 function FormulaNodeView({ node, updateAttributes }) {
@@ -61,7 +58,7 @@ function FormulaNodeView({ node, updateAttributes }) {
       <NodeViewWrapper as={Wrapper} className={className} contentEditable={false}>
         <span className={`live-math-editor ${displayMode ? 'live-math-block-editor' : ''}`}>
           {displayMode ? <textarea ref={inputRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKeyDown} aria-label='编辑块级公式' rows={Math.min(6, Math.max(2, draft.split(/\r?\n/).length))} /> : <input ref={inputRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKeyDown} aria-label='编辑行内公式' />}
-          <span className='live-math-draft-preview' aria-label='公式实时预览' dangerouslySetInnerHTML={{ __html: renderFormula(draft, displayMode) }} />
+          <span className='live-math-draft-preview' aria-label='公式实时预览'><FormulaPreview formula={draft} displayMode={displayMode} /></span>
           <span className='live-math-editor-actions'>
             <button type='button' onMouseDown={(event) => event.preventDefault()} onClick={commit} title='应用公式' aria-label='应用公式'><Check size={14} /></button>
             <button type='button' onMouseDown={(event) => event.preventDefault()} onClick={cancel} title='取消编辑' aria-label='取消编辑'><X size={14} /></button>
@@ -82,16 +79,10 @@ function FormulaNodeView({ node, updateAttributes }) {
       onClick={(event) => { event.preventDefault(); setEditing(true); }}
       onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setEditing(true); } }}
     >
-      <span className='live-math-render' dangerouslySetInnerHTML={{ __html: renderFormula(node.attrs.formula, displayMode) }} />
+      <span className='live-math-render'><FormulaPreview formula={node.attrs.formula} displayMode={displayMode} /></span>
       <Pencil className='live-math-edit-icon' size={12} aria-hidden='true' />
     </NodeViewWrapper>
   );
-}
-
-function inlineTokenizer(src) {
-  const match = /^\$(?!\$)([^$\r\n]+?)\$(?!\$)/.exec(src);
-  if (!match) return undefined;
-  return { type: 'inlineMath', raw: match[0], text: match[1], formula: match[1] };
 }
 
 export const InlineMath = Node.create({
@@ -132,13 +123,6 @@ export const InlineMath = Node.create({
     return ReactNodeViewRenderer(FormulaNodeView, { as: 'span' });
   },
 });
-
-function blockTokenizer(src) {
-  // Keep the delimiters on their own lines, matching Obsidian/KaTeX display math.
-  const match = /^[ \t]{0,3}\$\$[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\$\$[ \t]*(?:\r?\n|$)/.exec(src);
-  if (!match) return undefined;
-  return { type: 'blockMath', raw: match[0], text: match[1], formula: match[1] };
-}
 
 export const BlockMath = Node.create({
   name: 'blockMath',

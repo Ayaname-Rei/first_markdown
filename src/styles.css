@@ -1,10 +1,4 @@
-@font-face {
-  font-family: "Noto Sans SC";
-  src: url("./assets/fonts/NotoSansSC-Variable.ttf") format("truetype");
-  font-display: swap;
-  font-style: normal;
-  font-weight: 100 900;
-}
+@import '@fontsource-variable/noto-sans-sc';
 
 @font-face {
   font-family: "Ma Shan Zheng";
@@ -42,10 +36,10 @@
   --warning: #d9730d;
   --code: #f7f7f5;
   --shadow: 0 2px 8px rgba(15, 15, 15, 0.12);
-  --font-sans: "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --font-sans: "Noto Sans SC Variable", "Microsoft YaHei UI", sans-serif;
   --font-display: "Ma Shan Zheng", "KaiTi", cursive;
   --font-serif: "Source Han Serif SC", "Songti SC", SimSun, serif;
-  --font-mono: "Cascadia Mono", Consolas, monospace;
+  --font-mono: "Cascadia Mono", Consolas, var(--font-sans), monospace;
   --font-ui: var(--font-sans);
   --document-font: var(--font-sans);
   --heading-font: var(--font-sans);
@@ -532,7 +526,7 @@ select:focus-visible {
 .document-meta { display: flex; gap: 12px; margin-top: 10px; color: var(--subtle); font-size: 11px; }
 .document-meta span + span::before { content: ""; display: inline-block; width: 3px; height: 3px; margin: 0 9px 2px 0; border-radius: 50%; background: var(--line-strong); }
 
-.editor-toolbar { min-height: 42px; display: flex; align-items: center; gap: 2px; margin-top: 17px; padding: 4px; overflow-x: auto; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
+.editor-toolbar { min-height: 42px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 17px; padding: 4px; overflow-x: auto; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); }
 .tool-button { width: 28px; height: 28px; display: inline-grid; flex: none; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 4px; color: var(--muted); background: transparent; cursor: pointer; }
 .tool-button:hover { color: var(--ink); border-color: var(--line); background: var(--panel-raised); }
 .tool-button.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
@@ -726,21 +720,17 @@ select:focus-visible {
 }
 
 .slash-menu button,
-.command-list button,
-.search-result-list button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px; border: 0; border-radius: 4px; color: var(--ink); background: transparent; cursor: pointer; text-align: left; }
+.command-list button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px; border: 0; border-radius: 4px; color: var(--ink); background: transparent; cursor: pointer; text-align: left; }
 .slash-menu button:hover,
-.command-list button:hover,
-.search-result-list button:hover { background: var(--panel-raised); }
+.command-list button:hover { background: var(--panel-raised); }
 .slash-menu span,
-.command-list span,
-.search-result-list span { display: grid; gap: 2px; min-width: 0; }
+.command-list span { display: grid; gap: 2px; min-width: 0; }
 .slash-menu strong,
 .command-list strong { font-size: 12px; }
 .slash-menu small,
-.command-list small,
-.search-result-list small { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.command-list small { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .slash-menu p,
-.search-result-list p { margin: 10px; color: var(--muted); font-size: 12px; }
+.command-list p { margin: 10px; color: var(--muted); font-size: 12px; }
 
 .inspector { min-width: 0; overflow: auto; padding: 29px 18px; border-left: 1px solid var(--line); background: var(--paper); }
 .inspector section { padding-bottom: 23px; border-bottom: 1px solid var(--line); }
@@ -775,13 +765,11 @@ select:focus-visible {
 
 .overlay { position: fixed; z-index: 50; inset: 0; display: grid; place-items: start center; padding-top: min(18vh, 160px); background: rgba(55, 53, 47, 0.22); }
 :root[data-theme="dark"] .overlay { background: rgba(0, 0, 0, 0.5); }
-.search-dialog,
 .command-dialog,
 .settings-dialog,
 .name-dialog,
 .confirm-dialog,
 .link-dialog { overflow: hidden; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--paper-raised); box-shadow: var(--shadow); }
-.search-dialog,
 .command-dialog { width: min(510px, calc(100vw - 40px)); }
 .settings-dialog { width: min(590px, calc(100vw - 40px)); max-height: min(720px, calc(100vh - 40px)); overflow: auto; }
 .name-dialog,
@@ -792,8 +780,7 @@ select:focus-visible {
 .dialog-search button { width: 25px; height: 25px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; color: var(--muted); background: transparent; cursor: pointer; }
 .dialog-search button:hover { color: var(--ink); background: var(--panel-raised); }
 .dialog-search kbd { padding: 2px 5px; border: 1px solid var(--line); border-radius: 3px; color: var(--subtle); background: var(--panel); font-family: var(--font-mono); font-size: 10px; }
-.command-list,
-.search-result-list { display: grid; gap: 2px; max-height: 330px; overflow: auto; padding: 6px; }
+.command-list { display: grid; gap: 2px; max-height: 330px; overflow: auto; padding: 6px; }
 .settings-dialog > header,
 .name-dialog > header,
 .confirm-dialog > header,
@@ -852,14 +839,40 @@ select:focus-visible {
   .document-shell { grid-template-columns: minmax(0, 1fr) 205px; }
   .inspector { padding-right: 14px; padding-left: 14px; }
   .document-content { padding-right: 36px; padding-left: 36px; }
-  .save-indicator { display: none; }
+  .save-indicator.saved { display: none; }
+  .mode-switch button span { display: none; }
 }
 
 @media (max-width: 1020px) {
   .desktop-app { grid-template-columns: 50px 220px minmax(0, 1fr); }
   .desktop-app.sidebar-collapsed { grid-template-columns: 50px 0 minmax(0, 1fr); }
-  .document-shell { grid-template-columns: minmax(0, 1fr); }
-  .inspector { display: none; }
+  .document-shell { grid-template-columns: minmax(0, 1fr) 180px; }
   .document-content { padding: 38px 32px 70px; }
-  .mode-switch button span { display: none; }
 }
+
+.desktop-app:not(.inspector-visible) .document-shell { grid-template-columns: minmax(0, 1fr); }
+.markdown-source,
+.frontmatter-source {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--code);
+  font: 14px/1.8 var(--font-mono);
+  text-align: left;
+  tab-size: 2;
+}
+.markdown-source { min-height: max(340px, calc(100vh - 295px)); resize: vertical; }
+.markdown-source:focus { outline: 1px solid var(--accent); }
+.text-compact .markdown-source { font-size: 12px; }
+.text-large .markdown-source { font-size: 16px; }
+.frontmatter-source { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 20px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.frontmatter-source:hover { border-color: var(--accent); }
+.save-conflict { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line); border-left: 3px solid var(--warning); background: var(--panel); font-size: 13px; }
+.save-conflict span { flex: 1; }
+.save-conflict .dialog-button:not(.primary) { background: var(--paper); }
+.command-list button.selected { color: var(--accent); background: var(--accent-soft); }
+.command-list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

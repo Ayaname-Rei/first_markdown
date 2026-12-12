@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require('e
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
+const { readDocumentFile, writeDocumentFile, pageChildrenFolder, renameWithSubpages, existingEntry } = require('./document-files.cjs');
 
 const allowedRoots = new Set();
 const MAX_VAULT_NODES = 10000;
@@ -38,10 +39,6 @@ function markdownPathsFromCommandLine(commandLine) {
   }
 
   return [...paths];
-}
-
-function pageChildrenFolder(filePath) {
-  return path.join(path.dirname(filePath), path.basename(filePath, path.extname(filePath)));
 }
 
 function safeLeafName(value, label) {
@@ -175,15 +172,7 @@ async function scanFolder(rootPath, folderPath = '', state = { count: 0 }) {
     state.count += 1;
     if (state.count > MAX_VAULT_NODES) throw new Error('This folder contains too many items to display.');
 
-    const absoluteFile = resolveInVault(rootPath, childRelativePath);
-    const stats = await fs.stat(absoluteFile);
-    files.push({
-      kind: 'file',
-      name: entry.name,
-      relativePath: childRelativePath,
-      modifiedAt: stats.mtimeMs,
-      size: stats.size,
-    });
+    files.push({ kind: 'file', name: entry.name, relativePath: childRelativePath });
   }
 
   folders.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }));
@@ -262,8 +251,8 @@ async function saveDocumentAs(rootPath, relativePath, content) {
   if (typeof content !== 'string') throw new Error('Document content must be text.');
 
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save Markdown As',
-    defaultPath: sourcePath,
+    title: '另存为 Markdown 文件',
+    defaultPath: path.join(path.dirname(sourcePath), path.parse(sourcePath).name + ' 副本' + path.extname(sourcePath)),
     filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
     properties: ['showOverwriteConfirmation'],
   });
@@ -272,24 +261,22 @@ async function saveDocumentAs(rootPath, relativePath, content) {
   const destination = path.resolve(result.filePath);
   if (!isMarkdownPath(destination)) throw new Error('Use a .md or .markdown filename.');
 
-  await fs.writeFile(destination, content, 'utf8');
+  if (!path.relative(sourcePath, destination)) throw new Error('另存为时请选择不同的文件名。');
+  await writeDocumentFile(destination, content);
   return prepareDocumentOpen(destination);
 }
 
 async function readDocument(rootPath, relativePath) {
   const absolutePath = resolveInVault(rootPath, relativePath);
   if (!isMarkdownPath(absolutePath)) throw new Error('Only Markdown files can be opened.');
-  const [content, stats] = await Promise.all([fs.readFile(absolutePath, 'utf8'), fs.stat(absolutePath)]);
-  return { content, modifiedAt: stats.mtimeMs, size: stats.size };
+  return readDocumentFile(absolutePath);
 }
 
-async function writeDocument(rootPath, relativePath, content) {
+async function writeDocument(rootPath, relativePath, content, version) {
   const absolutePath = resolveInVault(rootPath, relativePath);
   if (!isMarkdownPath(absolutePath)) throw new Error('Only Markdown files can be saved.');
-  if (typeof content !== 'string') throw new Error('Document content must be text.');
-  await fs.writeFile(absolutePath, content, 'utf8');
-  const stats = await fs.stat(absolutePath);
-  return { modifiedAt: stats.mtimeMs, size: stats.size };
+  if (typeof content !== 'string' || typeof version !== 'string') throw new Error('缺少文档内容或版本。');
+  return writeDocumentFile(absolutePath, content, version);
 }
 
 async function createDocument(rootPath, folderPath, name, parentRelativePath = '') {
@@ -328,8 +315,8 @@ async function createFolder(rootPath, folderPath, name) {
 }
 
 async function renameNode(rootPath, relativePath, nextName) {
-  if (!relativePath) throw new Error('The open folder cannot be renamed from Inkspace.');
   const absolutePath = resolveInVault(rootPath, relativePath);
+  if (!path.relative(rootPath, absolutePath)) throw new Error('The open folder cannot be renamed from Inkspace.');
   const stats = await fs.lstat(absolutePath);
   const requestedName = safeLeafName(nextName, 'name');
   const name = stats.isFile() && !isMarkdownPath(requestedName)
@@ -337,46 +324,22 @@ async function renameNode(rootPath, relativePath, nextName) {
     : requestedName;
   const destination = path.join(path.dirname(absolutePath), name);
   resolveInVault(rootPath, relativeToVault(rootPath, destination));
-  const shouldMoveSubpages = stats.isFile() && isMarkdownPath(absolutePath);
-  const oldSubpagesFolder = shouldMoveSubpages ? pageChildrenFolder(absolutePath) : null;
-  const nextSubpagesFolder = shouldMoveSubpages ? pageChildrenFolder(destination) : null;
-
-  if (oldSubpagesFolder) {
-    try {
-      const childFolderStats = await fs.lstat(oldSubpagesFolder);
-      if (!childFolderStats.isDirectory()) throw new Error('The note subpages path is not a folder.');
-      try {
-        await fs.lstat(nextSubpagesFolder);
-        throw new Error('A subpages folder with this name already exists.');
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-
-  await fs.rename(absolutePath, destination);
-  if (oldSubpagesFolder) {
-    try {
-      await fs.rename(oldSubpagesFolder, nextSubpagesFolder);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
+  await renameWithSubpages(absolutePath, destination, stats.isFile() && isMarkdownPath(absolutePath));
   return { relativePath: relativeToVault(rootPath, destination), name };
 }
 
 async function deleteNode(rootPath, relativePath) {
-  if (!relativePath) throw new Error('The open folder cannot be removed from Inkspace.');
   const absolutePath = resolveInVault(rootPath, relativePath);
+  if (!path.relative(rootPath, absolutePath)) throw new Error('The open folder cannot be removed from Inkspace.');
   const stats = await fs.lstat(absolutePath);
-  await fs.rm(absolutePath, { recursive: stats.isDirectory(), force: false });
-  if (stats.isFile() && isMarkdownPath(absolutePath)) {
+  const children = stats.isFile() && isMarkdownPath(absolutePath) ? pageChildrenFolder(absolutePath) : null;
+  const moveChildren = children && (await existingEntry(children))?.isDirectory();
+  await shell.trashItem(absolutePath);
+  if (moveChildren) {
     try {
-      await fs.rm(pageChildrenFolder(absolutePath), { recursive: true, force: false });
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      await shell.trashItem(children);
+    } catch {
+      return { subpagesKept: true };
     }
   }
   return true;
@@ -548,7 +511,7 @@ function createApplicationMenu() {
     },
     {
       label: '视图',
-      submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }],
+      submenu: [{ label: '重新加载', accelerator: 'Ctrl+R', click: () => sendCommand('reload') }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }],
     },
   ]);
   Menu.setApplicationMenu(menu);
@@ -622,7 +585,7 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   ipcMain.handle('vault:list', (_event, rootPath) => getVault(rootPath));
   ipcMain.handle('document:select', openDocumentDialog);
   ipcMain.handle('vault:read-document', (_event, rootPath, relativePath) => readDocument(rootPath, relativePath));
-  ipcMain.handle('vault:write-document', (_event, rootPath, relativePath, content) => writeDocument(rootPath, relativePath, content));
+  ipcMain.handle('vault:write-document', (_event, rootPath, relativePath, content, version) => writeDocument(rootPath, relativePath, content, version));
   ipcMain.handle('document:save-as', (_event, rootPath, relativePath, content) => saveDocumentAs(rootPath, relativePath, content));
   ipcMain.handle('vault:create-document', (_event, rootPath, folderPath, name, parentRelativePath) => createDocument(rootPath, folderPath, name, parentRelativePath));
   ipcMain.handle('vault:create-folder', (_event, rootPath, folderPath, name) => createFolder(rootPath, folderPath, name));
