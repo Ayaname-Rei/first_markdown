@@ -13,7 +13,8 @@ function renderFormula(formula, displayMode) {
       throwOnError: false,
     });
   } catch {
-    return String(formula || '');
+    // This string is mounted as HTML. Keep exceptions on the text-only path.
+    return String(formula || '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   }
 }
 

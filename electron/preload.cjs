@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('inkspace', {
   isDesktop: true,
   selectVault: () => ipcRenderer.invoke('vault:select'),
+  newDocument: () => ipcRenderer.invoke('document:new'),
   selectDocument: () => ipcRenderer.invoke('document:select'),
   openRecentVault: (rootPath) => ipcRenderer.invoke('vault:open-recent', rootPath),
   listVault: (rootPath) => ipcRenderer.invoke('vault:list', rootPath),

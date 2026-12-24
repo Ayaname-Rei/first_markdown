@@ -1,0 +1,213 @@
+const path = require('node:path');
+const fs = require('node:fs/promises');
+
+const folders = new Set();
+const documents = new Set();
+const isMarkdownPath = (filePath) => /\.(md|markdown)$/i.test(filePath);
+const relativeToVault = (root, file) => path.relative(root, file).split(path.sep).join('/');
+
+function safeLeafName(value) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name || name.length > 160 || /[<>:"/\\|?*\u0000-\u001f]|[. ]$/.test(name)
+      || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name)) {
+    throw new Error('名称无效，请检查长度、特殊字符或系统保留名称。');
+  }
+  return name;
+}
+
+function pageChildrenFolder(filePath) {
+  const stem = path.basename(filePath, path.extname(filePath));
+  if (stem.startsWith('.') || /[. ]$/.test(stem)) throw new Error('此文件名不能用于管理子页面。');
+  return path.join(path.dirname(filePath), safeLeafName(stem));
+}
+
+function assertRoot(root) {
+  if (!folders.has(root)) throw new Error('请先打开此文件夹。');
+  return root;
+}
+
+async function grantFolder(folder) {
+  const root = await fs.realpath(folder);
+  if (!(await fs.stat(root)).isDirectory()) throw new Error('所选位置不是文件夹。');
+  folders.add(root);
+  return root;
+}
+
+// Opening a single file must not grant access to its siblings or scan its parent.
+async function prepareDocumentOpen(file) {
+  if (typeof file !== 'string' || !isMarkdownPath(file)) throw new Error('请选择 Markdown 文件。');
+  const absolutePath = await fs.realpath(file);
+  const stats = await fs.stat(absolutePath);
+  if (!stats.isFile() || !isMarkdownPath(absolutePath)) throw new Error('请选择 Markdown 文件。');
+  documents.add(absolutePath);
+  const rootPath = path.dirname(absolutePath);
+  const relativePath = path.basename(absolutePath);
+  const item = { kind: 'file', name: relativePath, relativePath, modifiedAt: stats.mtimeMs, size: stats.size };
+  const tree = { kind: 'folder', name: path.basename(rootPath), relativePath: '', children: [item] };
+  return { vault: { rootPath, tree, singleFile: true }, relativePath };
+}
+
+async function statIfPresent(file) {
+  try {
+    return await fs.lstat(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
+// IPC uses slash-separated relative paths. Check authority before touching the filesystem.
+function authorizedPath(root, relativePath, { document = false, allowRoot = false } = {}) {
+  if (typeof root !== 'string' || typeof relativePath !== 'string') throw new Error('路径无效。');
+  const parts = relativePath === '' ? [] : relativePath.split('/');
+  if ((!allowRoot && !parts.length) || parts.some((part) => !part || /[\\:\0]|[. ]$/.test(part))) {
+    throw new Error('路径无效。');
+  }
+  const target = path.join(root, ...parts);
+  if (!document || !documents.has(target)) assertRoot(root);
+  if (document && !isMarkdownPath(target)) throw new Error('仅支持 Markdown 文件。');
+  return target;
+}
+
+async function resolveInVault(root, relativePath = '', options) {
+  const target = authorizedPath(root, relativePath, options);
+  // A junction or symlink may have appeared since the tree scan.
+  const parts = relativePath === '' ? [] : relativePath.split('/');
+  if (await fs.realpath(root) !== root) throw new Error('文件夹位置已更改，请重新打开。');
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    if ((await fs.lstat(current)).isSymbolicLink()) throw new Error('不能操作符号链接或目录联接。');
+  }
+  return target;
+}
+
+async function writeChosenFile(destination, contents) {
+  const stats = await statIfPresent(destination);
+  if (stats && (!stats.isFile() || stats.nlink !== 1)) throw new Error('请选择普通文件或新的文件名。');
+  await fs.writeFile(destination, contents, { flag: stats ? 'w' : 'wx' });
+}
+
+async function readDocument(root, relativePath) {
+  const file = await resolveInVault(root, relativePath, { document: true });
+  const handle = await fs.open(file, 'r');
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile()) throw new Error('请选择 Markdown 文件。');
+    return { content: await handle.readFile('utf8'), modifiedAt: stats.mtimeMs, size: stats.size };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function writeDocument(root, relativePath, content) {
+  if (typeof content !== 'string') throw new Error('文档内容必须为文本。');
+  const file = await resolveInVault(root, relativePath, { document: true });
+  // r+ never recreates a note removed while an autosave was pending.
+  const handle = await fs.open(file, 'r+');
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.nlink !== 1) throw new Error('不能写入此文件，请另存为。');
+    await handle.writeFile(content, 'utf8');
+    await handle.truncate(Buffer.byteLength(content));
+    const saved = await handle.stat();
+    return { modifiedAt: saved.mtimeMs, size: saved.size };
+  } finally {
+    await handle.close();
+  }
+}
+
+function shouldSkipDirectory(name) {
+  return name === 'node_modules' || name.startsWith('.');
+}
+
+async function createDocument(root, folderPath, name, parentRelativePath = '') {
+  const leaf = safeLeafName(name);
+  const filename = isMarkdownPath(leaf) ? leaf : leaf + '.md';
+  pageChildrenFolder(filename);
+  let folder = await resolveInVault(root, folderPath, { allowRoot: true });
+  if (parentRelativePath) {
+    const parent = await resolveInVault(root, parentRelativePath);
+    if (!isMarkdownPath(parent) || !(await fs.lstat(parent)).isFile()) throw new Error('请选择父页面。');
+    folder = pageChildrenFolder(parent);
+    if (!await statIfPresent(folder)) await fs.mkdir(folder);
+    await resolveInVault(root, relativeToVault(root, folder));
+  }
+  const file = path.join(folder, filename);
+  await fs.writeFile(file, '# ' + path.parse(filename).name + '\n\n', { encoding: 'utf8', flag: 'wx' });
+  return { relativePath: relativeToVault(root, file), name: filename };
+}
+
+async function createFolder(root, folderPath, name) {
+  const folder = await resolveInVault(root, folderPath, { allowRoot: true });
+  const leaf = safeLeafName(name);
+  if (shouldSkipDirectory(leaf)) throw new Error('请选择可见的文件夹名称。');
+  const target = path.join(folder, leaf);
+  await fs.mkdir(target);
+  return { relativePath: relativeToVault(root, target), name: leaf };
+}
+
+// Never move an unlisted attachment, hidden folder, or link with a Markdown page.
+async function checkNoteTree(folder) {
+  for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+    if (entry.isDirectory() && !shouldSkipDirectory(entry.name)) {
+      await checkNoteTree(path.join(folder, entry.name));
+    } else if (!entry.isFile() || !isMarkdownPath(entry.name)) {
+      throw new Error('目录含其他文件或链接，请在资源管理器中整理。');
+    }
+  }
+}
+
+async function nodePaths(root, relativePath) {
+  const target = await resolveInVault(root, relativePath);
+  const stats = await fs.lstat(target);
+  if (stats.isDirectory() && !shouldSkipDirectory(path.basename(target))) {
+    await checkNoteTree(target);
+    return { target, isFile: false };
+  }
+  if (!stats.isFile() || !isMarkdownPath(target)) throw new Error('请选择 Markdown 页面或文件夹。');
+  const children = pageChildrenFolder(target);
+  const childStats = await statIfPresent(children);
+  if (!childStats) return { target, isFile: true };
+  if (!childStats.isDirectory() || shouldSkipDirectory(path.basename(children))) {
+    throw new Error('同名位置不是可管理的子页面目录。');
+  }
+  await checkNoteTree(children);
+  return { target, isFile: true, children };
+}
+
+async function renameNode(root, relativePath, nextName) {
+  const { target, isFile, children } = await nodePaths(root, relativePath);
+  let name = safeLeafName(nextName);
+  if (isFile && !isMarkdownPath(name)) name += path.extname(target);
+  if (!isFile && shouldSkipDirectory(name)) throw new Error('请选择可见的文件夹名称。');
+  const destination = path.join(path.dirname(target), name);
+  if (target === destination) return { relativePath, name };
+  if (await statIfPresent(destination)) throw new Error('此名称已被使用，请选择其他名称。');
+  const nextChildren = isFile && pageChildrenFolder(destination);
+  if (nextChildren && nextChildren !== pageChildrenFolder(target) && await statIfPresent(nextChildren)) {
+    throw new Error('已有同名的子页面目录。');
+  }
+  await fs.rename(target, destination);
+  if (children && children !== nextChildren) {
+    try {
+      await fs.rename(children, nextChildren);
+    } catch (error) {
+      await fs.rename(destination, target);
+      throw error;
+    }
+  }
+  return { relativePath: relativeToVault(root, destination), name };
+}
+
+async function deleteNode(root, relativePath, trashItem) {
+  const { target, children } = await nodePaths(root, relativePath);
+  if (children) await trashItem(children);
+  await trashItem(target);
+}
+
+module.exports = {
+  isMarkdownPath, authorizedPath, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
+  resolveInVault, readDocument, writeDocument, writeChosenFile, createDocument, createFolder, shouldSkipDirectory,
+  renameNode, deleteNode,
+};

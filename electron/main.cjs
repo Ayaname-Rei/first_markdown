@@ -3,11 +3,15 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 
-const allowedRoots = new Set();
+const {
+  isMarkdownPath, authorizedPath, writeChosenFile, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
+  resolveInVault, readDocument, writeDocument, createDocument, createFolder, shouldSkipDirectory,
+  renameNode, deleteNode,
+} = require('./vault.cjs');
 const MAX_VAULT_NODES = 10000;
 const MAX_EXPORT_TEXT_LENGTH = 5 * 1024 * 1024;
 const DEFAULT_PREFERENCES = {
-  theme: 'dark',
+  theme: 'light',
   font: 'sans',
   textSize: 'normal',
   lineWidth: 'standard',
@@ -24,10 +28,6 @@ const pendingOpenDocuments = [];
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
-function isMarkdownPath(filePath) {
-  return /\.(md|markdown)$/i.test(filePath);
-}
-
 function markdownPathsFromCommandLine(commandLine) {
   if (!Array.isArray(commandLine)) return [];
   const paths = new Set();
@@ -38,53 +38,6 @@ function markdownPathsFromCommandLine(commandLine) {
   }
 
   return [...paths];
-}
-
-function pageChildrenFolder(filePath) {
-  return path.join(path.dirname(filePath), path.basename(filePath, path.extname(filePath)));
-}
-
-function safeLeafName(value, label) {
-  if (typeof value !== 'string') throw new Error(`${label} is required.`);
-  const name = value.trim();
-
-  if (!name || name.length > 160 || name === '.' || name === '..') {
-    throw new Error(`Choose a valid ${label.toLowerCase()}.`);
-  }
-
-  if (/[<>:"/\\|?*\u0000-\u001f]/.test(name)) {
-    throw new Error(`${label} contains unsupported characters.`);
-  }
-
-  return name;
-}
-
-function normalizeRoot(rootPath) {
-  if (typeof rootPath !== 'string' || !rootPath) throw new Error('Open a folder first.');
-  return path.resolve(rootPath);
-}
-
-function assertRoot(rootPath) {
-  const root = normalizeRoot(rootPath);
-  if (!allowedRoots.has(root)) throw new Error('This folder was not granted to Inkspace.');
-  return root;
-}
-
-function resolveInVault(rootPath, relativePath = '') {
-  const root = assertRoot(rootPath);
-  if (typeof relativePath !== 'string') throw new Error('Invalid file path.');
-
-  const resolved = path.resolve(root, relativePath);
-  const pathFromRoot = path.relative(root, resolved);
-  if (pathFromRoot === '..' || pathFromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(pathFromRoot)) {
-    throw new Error('The requested path is outside the open folder.');
-  }
-
-  return resolved;
-}
-
-function relativeToVault(rootPath, absolutePath) {
-  return path.relative(rootPath, absolutePath).split(path.sep).join('/');
 }
 
 function preferencePath() {
@@ -128,10 +81,6 @@ async function rememberVault(rootPath) {
   return savePreferences({ ...preferences, recentVaults });
 }
 
-function shouldSkipDirectory(name) {
-  return name === 'node_modules' || name === '.git' || name === '.obsidian' || name.startsWith('.');
-}
-
 function applyPageHierarchy(tree) {
   for (const child of tree.children || []) {
     if (child.kind === 'folder') applyPageHierarchy(child);
@@ -154,7 +103,7 @@ function applyPageHierarchy(tree) {
 }
 
 async function scanFolder(rootPath, folderPath = '', state = { count: 0 }) {
-  const absoluteFolder = resolveInVault(rootPath, folderPath);
+  const absoluteFolder = await resolveInVault(rootPath, folderPath, { allowRoot: true });
   const entries = await fs.readdir(absoluteFolder, { withFileTypes: true });
   const folders = [];
   const files = [];
@@ -166,16 +115,16 @@ async function scanFolder(rootPath, folderPath = '', state = { count: 0 }) {
     if (entry.isDirectory()) {
       if (shouldSkipDirectory(entry.name)) continue;
       state.count += 1;
-      if (state.count > MAX_VAULT_NODES) throw new Error('This folder contains too many items to display.');
+      if (state.count > MAX_VAULT_NODES) throw new Error('文件夹中的目录和文档超过 10,000 项。');
       folders.push(await scanFolder(rootPath, childRelativePath, state));
       continue;
     }
 
     if (!entry.isFile() || !isMarkdownPath(entry.name)) continue;
     state.count += 1;
-    if (state.count > MAX_VAULT_NODES) throw new Error('This folder contains too many items to display.');
+    if (state.count > MAX_VAULT_NODES) throw new Error('文件夹中的目录和文档超过 10,000 项。');
 
-    const absoluteFile = resolveInVault(rootPath, childRelativePath);
+    const absoluteFile = path.join(absoluteFolder, entry.name);
     const stats = await fs.stat(absoluteFile);
     files.push({
       kind: 'file',
@@ -200,54 +149,47 @@ async function scanFolder(rootPath, folderPath = '', state = { count: 0 }) {
 async function getVault(rootPath) {
   const root = assertRoot(rootPath);
   const stats = await fs.stat(root);
-  if (!stats.isDirectory()) throw new Error('The selected location is not a folder.');
+  if (!stats.isDirectory()) throw new Error('所选位置不是文件夹。');
   return { rootPath: root, tree: applyPageHierarchy(await scanFolder(root)) };
 }
 
 async function openVaultDialog() {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Open Markdown folder',
+    title: '打开文件夹',
     properties: ['openDirectory', 'createDirectory'],
   });
 
   if (result.canceled || !result.filePaths[0]) return null;
-  const rootPath = path.resolve(result.filePaths[0]);
-  allowedRoots.add(rootPath);
+  const rootPath = await grantFolder(result.filePaths[0]);
   await rememberVault(rootPath);
   return getVault(rootPath);
 }
 
 async function openRecentVault(rootPath) {
-  const root = normalizeRoot(rootPath);
-  const stats = await fs.stat(root);
-  if (!stats.isDirectory()) throw new Error('This folder is no longer available.');
-  allowedRoots.add(root);
+  const { recentVaults } = await getPreferences();
+  if (!recentVaults.includes(rootPath) || await fs.realpath(rootPath) !== rootPath) {
+    throw new Error('请重新选择此文件夹。');
+  }
+  const root = await grantFolder(rootPath);
   await rememberVault(root);
   return getVault(root);
 }
 
-async function prepareDocumentOpen(filePath) {
-  if (typeof filePath !== 'string' || !filePath) throw new Error('Choose a Markdown file to open.');
-  const requestedPath = path.resolve(filePath);
-  if (!isMarkdownPath(requestedPath)) throw new Error('Only Markdown files can be opened.');
-
-  const stats = await fs.stat(requestedPath);
-  if (!stats.isFile()) throw new Error('The selected item is not a file.');
-
-  const absolutePath = await fs.realpath(requestedPath);
-  const rootPath = path.dirname(absolutePath);
-  allowedRoots.add(rootPath);
-  await rememberVault(rootPath);
-
-  return {
-    vault: await getVault(rootPath),
-    relativePath: relativeToVault(rootPath, absolutePath),
-  };
+async function newDocumentDialog() {
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: '新建文档',
+    defaultPath: path.join(app.getPath('documents'), '未命名.md'),
+    filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
+  });
+  if (result.canceled || !result.filePath) return null;
+  if (!isMarkdownPath(result.filePath)) throw new Error('请使用 .md 或 .markdown 扩展名。');
+  await fs.writeFile(result.filePath, '', { flag: 'wx' });
+  return prepareDocumentOpen(result.filePath);
 }
 
 async function openDocumentDialog() {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Open Markdown file',
+    title: '打开 Markdown 文件',
     properties: ['openFile'],
     filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
   });
@@ -257,12 +199,12 @@ async function openDocumentDialog() {
 }
 
 async function saveDocumentAs(rootPath, relativePath, content) {
-  const sourcePath = resolveInVault(rootPath, relativePath);
-  if (!isMarkdownPath(sourcePath)) throw new Error('Only Markdown files can be saved.');
-  if (typeof content !== 'string') throw new Error('Document content must be text.');
+  // Saving a copy must still work when the source was removed outside Inkspace.
+  const sourcePath = authorizedPath(rootPath, relativePath, { document: true });
+  if (typeof content !== 'string') throw new Error('文档内容必须为文本。');
 
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save Markdown As',
+    title: '另存为',
     defaultPath: sourcePath,
     filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
     properties: ['showOverwriteConfirmation'],
@@ -270,122 +212,16 @@ async function saveDocumentAs(rootPath, relativePath, content) {
 
   if (result.canceled || !result.filePath) return null;
   const destination = path.resolve(result.filePath);
-  if (!isMarkdownPath(destination)) throw new Error('Use a .md or .markdown filename.');
+  if (!isMarkdownPath(destination)) throw new Error('请使用 .md 或 .markdown 扩展名。');
 
-  await fs.writeFile(destination, content, 'utf8');
+  await writeChosenFile(destination, content);
   return prepareDocumentOpen(destination);
-}
-
-async function readDocument(rootPath, relativePath) {
-  const absolutePath = resolveInVault(rootPath, relativePath);
-  if (!isMarkdownPath(absolutePath)) throw new Error('Only Markdown files can be opened.');
-  const [content, stats] = await Promise.all([fs.readFile(absolutePath, 'utf8'), fs.stat(absolutePath)]);
-  return { content, modifiedAt: stats.mtimeMs, size: stats.size };
-}
-
-async function writeDocument(rootPath, relativePath, content) {
-  const absolutePath = resolveInVault(rootPath, relativePath);
-  if (!isMarkdownPath(absolutePath)) throw new Error('Only Markdown files can be saved.');
-  if (typeof content !== 'string') throw new Error('Document content must be text.');
-  await fs.writeFile(absolutePath, content, 'utf8');
-  const stats = await fs.stat(absolutePath);
-  return { modifiedAt: stats.mtimeMs, size: stats.size };
-}
-
-async function createDocument(rootPath, folderPath, name, parentRelativePath = '') {
-  let folder = resolveInVault(rootPath, folderPath || '');
-
-  if (parentRelativePath) {
-    const parentPath = resolveInVault(rootPath, parentRelativePath);
-    const parentStats = await fs.lstat(parentPath);
-    if (!parentStats.isFile() || !isMarkdownPath(parentPath)) throw new Error('A subpage must belong to a Markdown note.');
-    folder = pageChildrenFolder(parentPath);
-    resolveInVault(rootPath, relativeToVault(rootPath, folder));
-    await fs.mkdir(folder, { recursive: true });
-  }
-
-  const folderStats = await fs.stat(folder);
-  if (!folderStats.isDirectory()) throw new Error('Choose a folder for the new note.');
-
-  const leaf = safeLeafName(name, 'file name');
-  const filename = isMarkdownPath(leaf) ? leaf : `${leaf}.md`;
-  const absolutePath = path.join(folder, filename);
-  resolveInVault(rootPath, relativeToVault(rootPath, absolutePath));
-  await fs.writeFile(absolutePath, `# ${path.basename(filename, path.extname(filename))}\n\n`, { encoding: 'utf8', flag: 'wx' });
-  return { relativePath: relativeToVault(rootPath, absolutePath), name: filename };
-}
-
-async function createFolder(rootPath, folderPath, name) {
-  const folder = resolveInVault(rootPath, folderPath || '');
-  const folderStats = await fs.stat(folder);
-  if (!folderStats.isDirectory()) throw new Error('Choose a parent folder.');
-
-  const leaf = safeLeafName(name, 'folder name');
-  const absolutePath = path.join(folder, leaf);
-  resolveInVault(rootPath, relativeToVault(rootPath, absolutePath));
-  await fs.mkdir(absolutePath);
-  return { relativePath: relativeToVault(rootPath, absolutePath), name: leaf };
-}
-
-async function renameNode(rootPath, relativePath, nextName) {
-  if (!relativePath) throw new Error('The open folder cannot be renamed from Inkspace.');
-  const absolutePath = resolveInVault(rootPath, relativePath);
-  const stats = await fs.lstat(absolutePath);
-  const requestedName = safeLeafName(nextName, 'name');
-  const name = stats.isFile() && !isMarkdownPath(requestedName)
-    ? `${requestedName}${path.extname(absolutePath) || '.md'}`
-    : requestedName;
-  const destination = path.join(path.dirname(absolutePath), name);
-  resolveInVault(rootPath, relativeToVault(rootPath, destination));
-  const shouldMoveSubpages = stats.isFile() && isMarkdownPath(absolutePath);
-  const oldSubpagesFolder = shouldMoveSubpages ? pageChildrenFolder(absolutePath) : null;
-  const nextSubpagesFolder = shouldMoveSubpages ? pageChildrenFolder(destination) : null;
-
-  if (oldSubpagesFolder) {
-    try {
-      const childFolderStats = await fs.lstat(oldSubpagesFolder);
-      if (!childFolderStats.isDirectory()) throw new Error('The note subpages path is not a folder.');
-      try {
-        await fs.lstat(nextSubpagesFolder);
-        throw new Error('A subpages folder with this name already exists.');
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-
-  await fs.rename(absolutePath, destination);
-  if (oldSubpagesFolder) {
-    try {
-      await fs.rename(oldSubpagesFolder, nextSubpagesFolder);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-  return { relativePath: relativeToVault(rootPath, destination), name };
-}
-
-async function deleteNode(rootPath, relativePath) {
-  if (!relativePath) throw new Error('The open folder cannot be removed from Inkspace.');
-  const absolutePath = resolveInVault(rootPath, relativePath);
-  const stats = await fs.lstat(absolutePath);
-  await fs.rm(absolutePath, { recursive: stats.isDirectory(), force: false });
-  if (stats.isFile() && isMarkdownPath(absolutePath)) {
-    try {
-      await fs.rm(pageChildrenFolder(absolutePath), { recursive: true, force: false });
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-  return true;
 }
 
 function exportFilename(defaultName, extension) {
   const source = typeof defaultName === 'string' ? path.basename(defaultName) : 'Untitled';
   const stem = source.replace(/\.(md|markdown|html|pdf)$/i, '') || 'Untitled';
-  return `${safeLeafName(stem, 'file name')}${extension}`;
+  return `${safeLeafName(stem)}${extension}`;
 }
 
 function escapeHtml(value) {
@@ -399,24 +235,26 @@ function createExportHtml(title, contentHtml) {
 async function chooseExportPath(defaultName, extension, label) {
   const filename = exportFilename(defaultName, extension);
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: `Export ${label}`,
+    title: `导出 ${label}`,
     defaultPath: path.join(app.getPath('documents'), filename),
     filters: [{ name: label, extensions: [extension.slice(1)] }],
   });
-  return result.canceled || !result.filePath ? null : result.filePath;
+  if (result.canceled || !result.filePath) return null;
+  if (path.extname(result.filePath).toLowerCase() !== extension) throw new Error('文件扩展名与导出格式不符。');
+  return result.filePath;
 }
 
 async function exportMarkdown(defaultName, content) {
   const destination = await chooseExportPath(defaultName, '.md', 'Markdown');
   if (!destination) return null;
-  await fs.writeFile(destination, String(content || ''), 'utf8');
+  await writeChosenFile(destination, String(content || ''));
   return destination;
 }
 
 async function exportHtml(defaultName, title, contentHtml) {
   const destination = await chooseExportPath(defaultName, '.html', 'HTML');
   if (!destination) return null;
-  await fs.writeFile(destination, createExportHtml(title, contentHtml), 'utf8');
+  await writeChosenFile(destination, createExportHtml(title, contentHtml));
   return destination;
 }
 
@@ -448,7 +286,7 @@ async function exportPdf(defaultName, title, contentHtml) {
     printWindow.webContents.on('will-redirect', (event) => event.preventDefault());
     await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(createExportHtml(title, contentHtml))}`);
     const pdf = await printWindow.webContents.printToPDF({ pageSize: 'A4', preferCSSPageSize: true, printBackground: true });
-    await fs.writeFile(destination, pdf);
+    await writeChosenFile(destination, pdf);
     return destination;
   } finally {
     if (!printWindow.isDestroyed()) printWindow.destroy();
@@ -456,15 +294,15 @@ async function exportPdf(defaultName, title, contentHtml) {
 }
 
 function validateExportRequest(request) {
-  if (!request || typeof request !== 'object') throw new Error('Invalid export request.');
+  if (!request || typeof request !== 'object') throw new Error('无效的导出请求。');
   const format = request.format;
-  if (!['md', 'html', 'pdf'].includes(format)) throw new Error('Choose a supported export format.');
+  if (!['md', 'html', 'pdf'].includes(format)) throw new Error('不支持此导出格式。');
   const name = typeof request.name === 'string' ? request.name : 'Untitled';
   const title = typeof request.title === 'string' ? request.title : 'Untitled';
   const markdown = typeof request.markdown === 'string' ? request.markdown : '';
   const html = typeof request.html === 'string' ? request.html : '';
   if (name.length > 160 || title.length > 320 || markdown.length > MAX_EXPORT_TEXT_LENGTH || html.length > MAX_EXPORT_TEXT_LENGTH) {
-    throw new Error('This document is too large to export in one operation.');
+    throw new Error('文档或标题过长，无法一次导出。');
   }
   return { format, name, title, markdown, html };
 }
@@ -496,7 +334,7 @@ async function queueOpenDocument(filePath) {
     };
     sendOpenDocument(request);
   } catch (error) {
-    if (rendererReady) sendCommand('open-document-error', error.message || 'Could not open this file.');
+    if (rendererReady) sendCommand('open-document-error', error.message || '无法打开此文件。');
   }
 }
 
@@ -507,7 +345,7 @@ function queueMarkdownPaths(commandLine) {
 }
 
 async function openDefaultAppSettings() {
-  if (process.platform !== 'win32') throw new Error('Default app settings are only available on Windows.');
+  if (process.platform !== 'win32') throw new Error('仅 Windows 支持设置默认应用。');
   await shell.openExternal('ms-settings:defaultapps');
   return true;
 }
@@ -526,7 +364,7 @@ function createApplicationMenu() {
       submenu: [
         { label: '打开 Markdown 文件...', accelerator: 'Ctrl+O', click: () => sendCommand('open-file') },
         { label: '打开文件夹...', accelerator: 'Ctrl+Shift+O', click: () => sendCommand('open-folder') },
-        { label: '新建页面', accelerator: 'Ctrl+N', click: () => sendCommand('new-note') },
+        { label: '新建文档', accelerator: 'Ctrl+N', click: () => sendCommand('new-note') },
         { label: '新建文件夹', accelerator: 'Ctrl+Shift+N', click: () => sendCommand('new-folder') },
         { type: 'separator' },
         { label: '保存', accelerator: 'Ctrl+S', click: () => sendCommand('save') },
@@ -548,7 +386,10 @@ function createApplicationMenu() {
     },
     {
       label: '视图',
-      submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }],
+      submenu: [
+        ...(!app.isPackaged ? [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }] : []),
+        { role: 'togglefullscreen' },
+      ],
     },
   ]);
   Menu.setApplicationMenu(menu);
@@ -563,7 +404,7 @@ function createWindow() {
     height: 960,
     minWidth: 980,
     minHeight: 680,
-    backgroundColor: '#191919',
+    backgroundColor: '#faf9f6',
     icon: windowIcon,
     show: false,
     title: 'Inkspace',
@@ -621,15 +462,19 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   ipcMain.handle('vault:open-recent', (_event, rootPath) => openRecentVault(rootPath));
   ipcMain.handle('vault:list', (_event, rootPath) => getVault(rootPath));
   ipcMain.handle('document:select', openDocumentDialog);
+  ipcMain.handle('document:new', newDocumentDialog);
   ipcMain.handle('vault:read-document', (_event, rootPath, relativePath) => readDocument(rootPath, relativePath));
   ipcMain.handle('vault:write-document', (_event, rootPath, relativePath, content) => writeDocument(rootPath, relativePath, content));
   ipcMain.handle('document:save-as', (_event, rootPath, relativePath, content) => saveDocumentAs(rootPath, relativePath, content));
   ipcMain.handle('vault:create-document', (_event, rootPath, folderPath, name, parentRelativePath) => createDocument(rootPath, folderPath, name, parentRelativePath));
   ipcMain.handle('vault:create-folder', (_event, rootPath, folderPath, name) => createFolder(rootPath, folderPath, name));
   ipcMain.handle('vault:rename-node', (_event, rootPath, relativePath, name) => renameNode(rootPath, relativePath, name));
-  ipcMain.handle('vault:delete-node', (_event, rootPath, relativePath) => deleteNode(rootPath, relativePath));
+  ipcMain.handle('vault:delete-node', (_event, rootPath, relativePath) => deleteNode(rootPath, relativePath, (file) => shell.trashItem(file)));
   ipcMain.handle('document:export', (_event, request) => exportDocument(request));
-  ipcMain.handle('vault:reveal', (_event, rootPath, relativePath) => shell.showItemInFolder(resolveInVault(rootPath, relativePath)));
+  ipcMain.handle('vault:reveal', async (_event, rootPath, relativePath) => {
+    const file = await resolveInVault(rootPath, relativePath, { allowRoot: true, document: isMarkdownPath(relativePath) });
+    shell.showItemInFolder(file);
+  });
   ipcMain.handle('app:open-default-app-settings', openDefaultAppSettings);
   ipcMain.handle('app:complete-close', () => {
     closeApproved = true;
@@ -644,7 +489,11 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     }
   });
   ipcMain.handle('preferences:get', getPreferences);
-  ipcMain.handle('preferences:save', (_event, changes) => savePreferences(changes));
+  // Only a native folder picker may add entries to the recent-folder allowlist.
+  ipcMain.handle('preferences:save', (_event, changes) => {
+    const { recentVaults, ...display } = changes;
+    return savePreferences(display);
+  });
 
   createWindow();
   queueMarkdownPaths(process.argv);

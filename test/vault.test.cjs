@@ -1,0 +1,104 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const os = require('node:os');
+const fs = require('node:fs/promises');
+const {
+  createDocument, createFolder, deleteNode, grantFolder, prepareDocumentOpen, readDocument,
+  renameNode, resolveInVault, safeLeafName, writeDocument,
+} = require('../electron/vault.cjs');
+
+async function fixture(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(path.join(dir, '随笔.md'), '原始内容');
+  await fs.writeFile(path.join(dir, '第二篇.markdown'), '第二篇');
+  return fs.realpath(dir);
+}
+
+test('opening a file grants access only to that file', async (t) => {
+  const dir = await fixture(t);
+  const { vault, relativePath } = await prepareDocumentOpen(path.join(dir, '随笔.md'));
+  assert.deepEqual(vault.tree.children.map((child) => child.relativePath), ['随笔.md']);
+  assert.equal((await readDocument(dir, relativePath)).content, '原始内容');
+  await writeDocument(dir, relativePath, '字');
+  assert.equal((await readDocument(dir, relativePath)).content, '字');
+  await assert.rejects(readDocument(dir, '第二篇.markdown'));
+  await assert.rejects(createDocument(dir, '', '第三篇'));
+  await assert.rejects(renameNode(dir, relativePath, '新名称'));
+});
+
+test('invalid paths and reserved Windows names are rejected', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  for (const name of ['NUL.md', 'con', 'aux.txt', '..', 'a/b', 'a:b', 'file.']) {
+    assert.throws(() => safeLeafName(name));
+  }
+  for (const relative of ['', '.', '..', 'a/../b', 'C:/随笔.md', '/随笔.md', 'a\\b.md']) {
+    await assert.rejects(resolveInVault(root, relative));
+  }
+  await assert.rejects(deleteNode(root, '.', assert.fail));
+  await assert.rejects(renameNode(root, '.', '别名'));
+});
+
+test('autosave does not recreate a removed file', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  const file = path.join(root, '随笔.md');
+  await fs.unlink(file);
+  await assert.rejects(writeDocument(root, '随笔.md', '未完成'));
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+});
+
+test('duplicate names never replace another document', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  await assert.rejects(renameNode(root, '随笔.md', '第二篇.markdown'));
+  await assert.rejects(createDocument(root, '', '随笔'));
+  assert.equal((await readDocument(root, '第二篇.markdown')).content, '第二篇');
+  assert.equal((await readDocument(root, '随笔.md')).content, '原始内容');
+});
+
+test('renaming a page moves its subpages and removing it uses the trash callback', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  const { relativePath } = await createDocument(root, '', '子页面', '随笔.md');
+  assert.equal(relativePath, '随笔/子页面.md');
+  await renameNode(root, '随笔.md', '日记');
+  assert.equal((await readDocument(root, '日记/子页面.md')).content, '# 子页面\n\n');
+  const items = [];
+  await deleteNode(root, '日记.md', async (item) => items.push(path.basename(item)));
+  assert.deepEqual(items, ['日记', '日记.md']);
+});
+
+test('a same-stem file or an unlisted attachment is never moved along with a note', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  await createFolder(root, '', '随笔');
+  await fs.writeFile(path.join(root, '随笔', '附件.txt'), '保留');
+  await fs.writeFile(path.join(root, '第二篇'), '保留');
+  const items = [];
+  for (const target of ['随笔', '随笔.md', '第二篇.markdown']) {
+    await assert.rejects(deleteNode(root, target, (item) => items.push(item)));
+    await assert.rejects(renameNode(root, target, '新名称'));
+  }
+  assert.deepEqual(items, []);
+});
+
+test('directory links are not followed when opening, saving or creating a subpage', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  const other = await fixture(t);
+  await fs.symlink(other, path.join(root, '随笔'), 'junction');
+  await assert.rejects(readDocument(root, '随笔/随笔.md'));
+  await assert.rejects(writeDocument(root, '随笔/随笔.md', '修改'));
+  await assert.rejects(createDocument(root, '', '测试', '随笔.md'));
+  assert.equal(await fs.readFile(path.join(other, '随笔.md'), 'utf8'), '原始内容');
+});
+
+test('saving a copy can recover a missing source without recreating it', async (t) => {
+  const { authorizedPath, writeChosenFile } = require('../electron/vault.cjs');
+  const dir = await fixture(t);
+  const file = path.join(dir, '随笔.md');
+  const { relativePath } = await prepareDocumentOpen(file);
+  await fs.unlink(file);
+  assert.equal(authorizedPath(dir, relativePath, { document: true }), file);
+  const copy = path.join(dir, '恢复.md');
+  await writeChosenFile(copy, '最新内容');
+  assert.equal(await fs.readFile(copy, 'utf8'), '最新内容');
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+});
