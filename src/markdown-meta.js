@@ -1,19 +1,30 @@
+import { marked } from 'marked';
+
+// Keep source positions for the raw editor, including repeated headings.
+// Textarea selection offsets and Marked both use LF line endings.
 export function extractHeadings(markdown) {
-  return (markdown || '')
-    .split(String.fromCharCode(10))
-    .map((line, index) => {
-      const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
-      return match ? { level: match[1].length, text: match[2], index } : null;
-    })
-    .filter(Boolean);
+  const headings = [];
+  const source = (markdown || '').replace(/\r\n?/g, '\n');
+  const metadata = /^\uFEFF?---\n[\s\S]*?\n---(?:\n|$)/.exec(source);
+  let offset = metadata?.[0].length || 0;
+  for (const block of marked.lexer(source.slice(offset))) {
+    marked.walkTokens([block], (token) => {
+      if (token.type === 'heading') {
+        headings.push({
+          level: token.depth,
+          text: token.text.replace(/(\*\*|__|~~|`)/g, ''),
+          offset: offset + Math.max(0, block.raw.indexOf(token.raw)),
+        });
+      }
+    });
+    offset += block.raw.length;
+  }
+  return headings;
 }
 
 export function countWords(markdown) {
   const plain = (markdown || '')
-    .replace(new RegExp(String.fromCharCode(96) + '{3}[\\s\\S]*?' + String.fromCharCode(96) + '{3}', 'g'), '')
-    .replace(new RegExp('[#>*_' + String.fromCharCode(96) + '~\\[\\]()!-]', 'g'), ' ')
-    .trim();
-
-  if (!plain) return 0;
-  return plain.split(/\s+/).length;
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, '')
+    .replace(/\[([^\]]*)\]\([^)]+\)/g, '$1');
+  return plain.replace(/\p{Script=Han}/gu, ' $& ').match(/[\p{L}\p{N}]+/gu)?.length || 0;
 }
