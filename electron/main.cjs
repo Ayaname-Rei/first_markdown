@@ -67,18 +67,28 @@ async function getPreferences() {
   }
 }
 
-async function savePreferences(changes) {
-  const current = await getPreferences();
-  const next = sanitizePreferences({ ...current, ...changes });
-  await fs.mkdir(path.dirname(preferencePath()), { recursive: true });
-  await fs.writeFile(preferencePath(), JSON.stringify(next, null, 2), 'utf8');
-  return next;
+// Serialize read/modify/write cycles so a rapid theme or font change cannot
+// discard another preference, including a concurrently opened folder.
+let preferenceWrites = Promise.resolve();
+function savePreferences(changes) {
+  const operation = preferenceWrites.then(async () => {
+    const current = await getPreferences();
+    const patch = typeof changes === 'function' ? changes(current) : changes;
+    const next = sanitizePreferences({ ...current, ...patch });
+    await fs.mkdir(path.dirname(preferencePath()), { recursive: true });
+    const temporary = preferencePath() + '.tmp';
+    await fs.writeFile(temporary, JSON.stringify(next, null, 2), 'utf8');
+    await fs.rename(temporary, preferencePath());
+    return next;
+  });
+  preferenceWrites = operation.catch(() => undefined);
+  return operation;
 }
 
-async function rememberVault(rootPath) {
-  const preferences = await getPreferences();
-  const recentVaults = [rootPath, ...preferences.recentVaults.filter((item) => item !== rootPath)].slice(0, 8);
-  return savePreferences({ ...preferences, recentVaults });
+function rememberVault(rootPath) {
+  return savePreferences(({ recentVaults }) => ({
+    recentVaults: [rootPath, ...recentVaults.filter((item) => item !== rootPath)].slice(0, 8),
+  }));
 }
 
 function applyPageHierarchy(tree) {
@@ -377,18 +387,18 @@ function createApplicationMenu() {
         { type: 'separator' },
         { label: '设置 Markdown 默认应用...', click: () => sendCommand('open-default-app-settings') },
         { type: 'separator' },
-        { role: 'close' },
+        { role: 'close', label: '关闭窗口' },
       ],
     },
     {
       label: '编辑',
-      submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }],
+      submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }],
     },
     {
       label: '视图',
       submenu: [
         ...(!app.isPackaged ? [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }] : []),
-        { role: 'togglefullscreen' },
+        { role: 'togglefullscreen', label: '切换全屏' },
       ],
     },
   ]);

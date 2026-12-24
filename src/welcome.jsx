@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { ArrowUpRight, ChevronRight, FilePlus2, FileText, Folder, FolderOpen, History, Moon, Settings2, ShieldCheck, Sun } from 'lucide-react';
 
 export function Brand() {
@@ -13,8 +13,15 @@ export function Brand() {
   );
 }
 
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+function listenForThemeChange(listener) {
+  systemTheme.addEventListener('change', listener);
+  return () => systemTheme.removeEventListener('change', listener);
+}
+
 export function ThemeButton({ theme, onChange }) {
-  const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const systemDark = useSyncExternalStore(listenForThemeChange, () => systemTheme.matches);
+  const dark = theme === 'dark' || (theme === 'system' && systemDark);
   const label = dark ? '切换至浅色' : '切换至深色';
   return (
     <button type="button" className="top-icon" title={label} aria-label={label}

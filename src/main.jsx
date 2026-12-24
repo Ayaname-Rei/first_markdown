@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -40,7 +40,10 @@ import {
   Minus,
   ListOrdered,
   Menu,
-  Moon,
+  SquareCode,
+  WrapText,
+  ListTree,
+  FileClock,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -55,17 +58,16 @@ import {
   Search,
   Settings2,
   Sigma,
-  SlidersHorizontal,
   Strikethrough,
-  Sun,
   Table2,
   Trash2,
   Underline,
   X,
 } from 'lucide-react';
 import { countWords, extractHeadings } from './markdown-meta';
-import { BlockMath, InlineMath } from './live-math';
+import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import './styles.css';
+import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog, shortcuts } from './dialogs';
 
 const LazyMarkdownPreview = lazy(() => import('./markdown-preview'));
 
@@ -85,7 +87,7 @@ const SLASH_COMMANDS = [
   { id: 'numbered', label: '有序列表', detail: '步骤列表', icon: ListOrdered },
   { id: 'tasks', label: '待办清单', detail: '可勾选项目', icon: ListChecks },
   { id: 'quote', label: '引用', detail: '引用内容', icon: Quote },
-  { id: 'code', label: '代码块', detail: '代码片段', icon: Code2 },
+  { id: 'code', label: '代码块', detail: '代码片段', icon: SquareCode },
   { id: 'inline-code', label: '行内代码', detail: '突出显示一小段代码', icon: Code2 },
   { id: 'math', label: '数学公式', detail: '插入块级 LaTeX 公式', icon: Sigma },
   { id: 'rule', label: '分隔线', detail: '插入一条水平分隔线', icon: Minus },
@@ -311,6 +313,7 @@ function App() {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [currentHeading, setCurrentHeading] = useState(0);
   const contentRef = useRef(null);
+  const jumpingToHeading = useRef(false);
   const requestRef = useRef(0);
   const [selectedFolder, setSelectedFolder] = useState('');
   const [expandedFolders, setExpandedFolders] = useState(new Set(['']));
@@ -320,13 +323,11 @@ function App() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState('');
   const [nodeMenu, setNodeMenu] = useState(null);
   const [nameDialog, setNameDialog] = useState(null);
-  const [confirmDialog, setConfirmDialog] = useState(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
-  const [linkDraft, setLinkDraft] = useState({ url: '', text: '' });
+  const [formulaDialog, setFormulaDialog] = useState(null);
+  const [linkDraft, setLinkDraft] = useState(null);
   const [saveState, setSaveState] = useState('idle');
   const [toast, setToast] = useState('');
   const [editorTick, setEditorTick] = useState(0);
@@ -346,6 +347,7 @@ function App() {
   const activeMarkdown = activeDocument?.content || '';
   const deferredMarkdown = useDeferredValue(activeMarkdown);
   const activeView = effectiveDocumentView(activeDocument, preferences);
+  const sourceMode = mode === 'edit' || mode === 'split';
   const previewEnabled = mode === 'split' || mode === 'preview';
   const previewMarkdown = previewEnabled ? deferredMarkdown : '';
   const headings = useMemo(() => extractHeadings(deferredMarkdown), [deferredMarkdown]);
@@ -374,11 +376,11 @@ function App() {
       TableRow,
       TableHeader,
       TableCell,
-      InlineMath,
-      BlockMath,
+      InlineMath.configure({ onEdit: setFormulaDialog }),
+      BlockMath.configure({ onEdit: setFormulaDialog }),
       Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
     ],
-    content: mode === 'edit' ? '' : activeMarkdown,
+    content: sourceMode ? '' : activeMarkdown,
     contentType: 'markdown',
     editorProps: {
       attributes: { class: 'editor-content', spellcheck: 'true' },
@@ -388,10 +390,11 @@ function App() {
         contextmenu: (_view, event) => blockLinkInteraction(event),
       },
     },
-    onUpdate: ({ editor: updatedEditor }) => {
+    onUpdate: ({ editor: updatedEditor, transaction }) => {
       const current = documentRef.current;
-      if (!current || current.session !== activeDocument?.session || mode === 'edit') return;
-      changeContent(preserveUnchangedMath(current.content, updatedEditor.getMarkdown()));
+      if (!current || current.session !== activeDocument?.session || sourceMode) return;
+      const markdown = updatedEditor.getMarkdown();
+      changeContent(transaction.getMeta('formulaEdit') ? markdown : preserveUnchangedMath(current.content, markdown));
       setEditorTick((tick) => tick + 1);
 
       const selection = updatedEditor.state.selection;
@@ -405,7 +408,35 @@ function App() {
       }
     },
     onSelectionUpdate: () => setEditorTick((tick) => tick + 1),
-  }, [activeDocument?.session, mode === 'edit']);
+  }, [activeDocument?.session, sourceMode]);
+
+  // A scroll offset from another layout can cut through a heading after a mode change.
+  useLayoutEffect(() => {
+    const root = contentRef.current;
+    if (!root) return;
+    root.scrollTop = 0;
+    setCurrentHeading(0);
+  }, [mode, activeDocument?.session]);
+
+  function trackReadingPosition(event) {
+    if (jumpingToHeading.current) return;
+    const viewport = event.target;
+    if (viewport.matches('.markdown-source')) {
+      const preview = contentRef.current.querySelector('.mode-split .markdown-preview');
+      const range = viewport.scrollHeight - viewport.clientHeight;
+      if (preview && range > 0) preview.scrollTop = (viewport.scrollTop / range) * (preview.scrollHeight - preview.clientHeight);
+      return;
+    }
+    if (viewport !== contentRef.current && !viewport.matches('.mode-split .markdown-preview')) return;
+    if (sourceMode && viewport === contentRef.current) return;
+    const list = viewport.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    if (!list.length) return;
+    const top = viewport.getBoundingClientRect().top + 48;
+    let index = 0;
+    while (index + 1 < list.length && list[index + 1].getBoundingClientRect().top <= top) index++;
+    if (viewport.scrollTop > 0 && viewport.scrollHeight - viewport.scrollTop <= viewport.clientHeight + 1) index = list.length - 1;
+    setCurrentHeading(index);
+  }
 
   function changeContent(content) {
     const current = documentRef.current;
@@ -462,6 +493,7 @@ function App() {
   useEffect(() => {
     if (!desktop?.onCommand) return undefined;
     return desktop.onCommand((command, payload) => {
+      if (document.querySelector('dialog[open]')) return;
       if (command === 'open-file') openFile();
       if (command === 'open-folder') openVault();
       if (command === 'new-note') openNameDialog('new-file', selectedFolder || parentPath(documentRef.current?.relativePath));
@@ -499,11 +531,21 @@ function App() {
 
   useEffect(() => {
     const handleShortcut = (event) => {
+      if (event.isComposing || document.querySelector('dialog[open]')) return;
       const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && event.shiftKey && event.key.toLowerCase() === 'f' && vault && !vault.singleFile) {
+        event.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === 'k' && activeDocument && mode === 'live' && editor?.isFocused) {
+        event.preventDefault();
+        openLinkDialog();
+        return;
+      }
       if (modifier && event.key.toLowerCase() === 'p') {
         event.preventDefault();
         setCommandOpen(true);
-        setCommandQuery('');
       }
       if (modifier && event.key.toLowerCase() === 'o') {
         event.preventDefault();
@@ -521,15 +563,9 @@ function App() {
         saveCurrentDocument();
       }
       if (event.key === 'Escape') {
-        setSearchOpen(false);
         setNodeMenu(null);
         setSlashOpen(false);
-        setCommandOpen(false);
         setExportMenuOpen(false);
-        setLinkDialogOpen(false);
-        setSettingsOpen(false);
-        setNameDialog(null);
-        setConfirmDialog(null);
         setAppearanceOpen(false);
       }
     };
@@ -602,9 +638,9 @@ function App() {
     setSelectedFolder('');
     setNodeMenu(null);
     setNameDialog(null);
-    setConfirmDialog(null);
+    setFormulaDialog(null);
     setSearchOpen(false);
-    setLinkDialogOpen(false);
+    setLinkDraft(null);
     setSlashOpen(false);
     setCurrentHeading(0);
     documentRef.current = null;
@@ -707,7 +743,7 @@ function App() {
       return;
     }
     setNodeMenu(null);
-    setNameDialog({ type, folderPath: folderPath || '', node, value: type === 'rename' ? node.name : '' });
+    setNameDialog({ type, folderPath: folderPath || '', node, value: type === 'rename' ? (node.kind === 'file' ? fileStem(node.name) : node.name) : '' });
   }
 
   async function submitNameDialog(value) {
@@ -717,35 +753,25 @@ function App() {
     const trimmed = value.trim();
     if (!trimmed) return;
 
-    try {
-      if (dialog.type === 'new-file') {
-        const result = await desktop.createDocument(currentVault.rootPath, dialog.folderPath, trimmed);
-        await refreshVault();
-        setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(result.relativePath)]));
-        await openDocument(result.relativePath);
-        setToast('已新建页面');
-      }
-      if (dialog.type === 'new-subpage') {
-        const result = await desktop.createDocument(currentVault.rootPath, dialog.folderPath, trimmed, dialog.node.relativePath);
-        await refreshVault();
-        setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(result.relativePath)]));
-        await openDocument(result.relativePath);
-        setToast('已新建子页面');
-      }
-      if (dialog.type === 'new-folder') {
-        const result = await desktop.createFolder(currentVault.rootPath, dialog.folderPath, trimmed);
-        await refreshVault();
-        setExpandedFolders((previous) => new Set([...previous, dialog.folderPath, result.relativePath]));
-        setSelectedFolder(result.relativePath);
-        setToast('已新建文件夹');
-      }
-      if (dialog.type === 'rename') {
-        await renameNodeOnDisk(dialog.node, trimmed);
-      }
-      setNameDialog(null);
-    } catch (error) {
-      setToast(error.message || '此名称不可用。');
+    if (dialog.type === 'new-file' || dialog.type === 'new-subpage') {
+      if (!(await flushPendingDocument())) throw new Error('保存失败，请先将文档另存为。');
+      const result = await desktop.createDocument(currentVault.rootPath, dialog.folderPath, trimmed, dialog.node?.relativePath);
+      await refreshVault();
+      setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(result.relativePath)]));
+      await openDocument(result.relativePath);
+      setToast(dialog.type === 'new-subpage' ? '已新建子页面' : '已新建文档');
     }
+    if (dialog.type === 'new-folder') {
+      const result = await desktop.createFolder(currentVault.rootPath, dialog.folderPath, trimmed);
+      await refreshVault();
+      setExpandedFolders((previous) => new Set([...previous, dialog.folderPath, result.relativePath]));
+      setSelectedFolder(result.relativePath);
+      setToast('已新建文件夹');
+    }
+    if (dialog.type === 'rename') {
+      await renameNodeOnDisk(dialog.node, trimmed);
+    }
+    setNameDialog(null);
   }
 
   async function renameNodeOnDisk(node, value) {
@@ -753,7 +779,7 @@ function App() {
     if (!currentVault || !node || !desktop?.renameNode) return;
     const trimmed = value.trim();
     if (!trimmed) return;
-    if (!(await flushPendingDocument())) return;
+    if (!(await flushPendingDocument())) throw new Error('保存失败，请先将文档另存为。');
     const requestedName = node.kind === 'file' ? normalizeName(trimmed, pathExtension(node.relativePath)) : trimmed;
     if (requestedName === node.name) return;
     const result = await desktop.renameNode(currentVault.rootPath, node.relativePath, requestedName);
@@ -781,34 +807,26 @@ function App() {
 
   function requestDelete(node) {
     setNodeMenu(null);
-    setConfirmDialog({
-      title: '移至回收站？',
-      detail: '“' + node.name + '”及其子页面将移至系统回收站。',
-      node,
-    });
+    setNameDialog({ type: 'delete', node });
   }
 
   async function confirmDelete() {
-    const dialog = confirmDialog;
+    const dialog = nameDialog;
     const currentVault = vaultRef.current;
     if (!dialog || !currentVault) return;
-    try {
-      if (!(await flushPendingDocument())) return;
-      await desktop.deleteNode(currentVault.rootPath, dialog.node.relativePath);
-      const current = documentRef.current;
-      const nestedPath = dialog.node.kind === 'file' ? pageChildrenPath(dialog.node.relativePath) : dialog.node.relativePath;
-      if (selectedFolder === nestedPath || selectedFolder.startsWith(nestedPath + '/')) setSelectedFolder('');
-      if (current && (current.relativePath === dialog.node.relativePath || current.relativePath.startsWith(nestedPath + '/'))) {
-        documentRef.current = null;
-        setActiveDocument(null);
-        setSelectedFolder('');
-      }
-      await refreshVault();
-      setConfirmDialog(null);
-      setToast('已移至回收站');
-    } catch (error) {
-      setToast(error.message || '无法删除此项目。');
+    if (!(await flushPendingDocument())) throw new Error('保存失败，请先将文档另存为。');
+    await desktop.deleteNode(currentVault.rootPath, dialog.node.relativePath);
+    const current = documentRef.current;
+    const nestedPath = dialog.node.kind === 'file' ? pageChildrenPath(dialog.node.relativePath) : dialog.node.relativePath;
+    if (selectedFolder === nestedPath || selectedFolder.startsWith(nestedPath + '/')) setSelectedFolder('');
+    if (current && (current.relativePath === dialog.node.relativePath || current.relativePath.startsWith(nestedPath + '/'))) {
+      documentRef.current = null;
+      setActiveDocument(null);
+      setSelectedFolder('');
     }
+    await refreshVault();
+    setNameDialog(null);
+    setToast('已移至回收站');
   }
 
   async function exportActiveDocument(format = 'md') {
@@ -922,7 +940,9 @@ function App() {
       if (preferences[key] === value) delete overrides[key];
       else overrides[key] = value;
     }
-    const next = { ...current, viewOverrides: normalizeViewOverrides(overrides), dirty: true };
+    const viewOverrides = normalizeViewOverrides(overrides);
+    if (JSON.stringify(current.viewOverrides || {}) === JSON.stringify(viewOverrides)) return;
+    const next = { ...current, viewOverrides, dirty: true };
     documentRef.current = next;
     setActiveDocument(next);
     setSaveState('pending');
@@ -931,6 +951,11 @@ function App() {
 
   function runSlashCommand(command) {
     if (!editor) return;
+    if (command.id === 'math') {
+      setSlashOpen(false);
+      setFormulaDialog({ type: 'blockMath', slash: true });
+      return;
+    }
     const selection = editor.state.selection;
     const before = selection.$from.parent.textContent.slice(0, selection.$from.parentOffset);
     const slash = /\/[a-zA-Z]*$/.exec(before);
@@ -946,7 +971,6 @@ function App() {
     if (command.id === 'quote') chain.toggleBlockquote().run();
     if (command.id === 'code') chain.toggleCodeBlock().run();
     if (command.id === 'inline-code') chain.toggleCode().run();
-    if (command.id === 'math') chain.insertContent({ type: 'blockMath', attrs: { formula: 'x^2' } }).run();
     if (command.id === 'rule') chain.setHorizontalRule().run();
     if (command.id === 'table') chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
     setSlashOpen(false);
@@ -977,28 +1001,36 @@ function App() {
     }
   }
 
+  function applyFormula(formula, type) {
+    const { pos, slash } = formulaDialog;
+    const chain = editor.chain().focus().setMeta('formulaEdit', true);
+    if (slash) {
+      const { from } = editor.state.selection;
+      chain.deleteRange({ from: from - slashQuery.length - 1, to: from });
+    }
+    if (pos == null) chain.insertContent({ type, attrs: { formula } }).run();
+    else chain.setNodeSelection(pos).updateAttributes(type, { formula }).run();
+    setFormulaDialog(null);
+  }
+
   function openLinkDialog() {
     if (!editor) return;
+    if (editor.state.selection.empty && editor.isActive('link')) editor.commands.extendMarkRange('link');
     const { from, to } = editor.state.selection;
     const selectedText = editor.state.doc.textBetween(from, to, ' ');
     const previousCharacter = from > 0 ? editor.state.doc.textBetween(from - 1, from, '') : '';
     linkSelectionRef.current = {
       from,
       to,
-      selectedText,
       needsLeadingSpace: from === to && Boolean(previousCharacter) && !/\s/.test(previousCharacter),
     };
     setLinkDraft({ url: editor.getAttributes('link').href || '', text: selectedText });
-    setLinkDialogOpen(true);
   }
 
-  function insertLink() {
+  function insertLink(href, label) {
     if (!editor) return;
-    const rawUrl = linkDraft.url.trim();
-    if (!rawUrl) return;
-    const href = /^(https?:\/\/|mailto:)/i.test(rawUrl) ? rawUrl : 'https://' + rawUrl;
     const selection = linkSelectionRef.current;
-    const text = linkDraft.text.trim() || selection?.selectedText || href;
+    const text = label || href;
     const linkNode = { type: 'text', text, marks: [{ type: 'link', attrs: { href } }] };
     const chain = editor.chain().focus();
     if (selection && selection.from !== selection.to) {
@@ -1007,7 +1039,7 @@ function App() {
       const content = selection?.needsLeadingSpace ? [{ type: 'text', text: ' ' }, linkNode] : linkNode;
       chain.insertContent(content).run();
     }
-    setLinkDialogOpen(false);
+    setLinkDraft(null);
     linkSelectionRef.current = null;
   }
 
@@ -1017,21 +1049,25 @@ function App() {
     const chain = editor.chain().focus();
     if (selection) chain.setTextSelection({ from: selection.from, to: selection.to });
     chain.unsetLink().run();
-    setLinkDialogOpen(false);
+    setLinkDraft(null);
     linkSelectionRef.current = null;
   }
 
   function focusHeading(index) {
     const root = contentRef.current;
     if (!root) return;
-    const container = root.querySelector(mode === 'preview' ? '.markdown-preview' : '.editor-content');
+    // An explicit jump has exact positions in both panes. Ignore the proportional scroll handler for this frame.
+    jumpingToHeading.current = true;
+    requestAnimationFrame(() => { jumpingToHeading.current = false; });
+    const container = root.querySelector(previewEnabled ? '.markdown-preview' : '.editor-content');
     const target = container?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];
-    target?.scrollIntoView({ block: 'start' });
-    if (mode === 'edit') {
-      const source = root.querySelector('textarea');
+    if (target) target.scrollIntoView({ block: 'start' });
+    if (sourceMode) {
+      const source = root.querySelector('.markdown-source');
       const offset = headings[index].offset;
+      source.focus({ preventScroll: true });
       source.setSelectionRange(offset, offset);
-      source.focus();
+      scrollSourceToOffset(source, offset);
     }
     setCurrentHeading(index);
   }
@@ -1044,6 +1080,7 @@ function App() {
   const commandItems = [
     { label: '打开文件', detail: '选择本地 Markdown 文档', icon: FileText, action: openFile },
     { label: '打开文件夹', detail: '选择本地工作区', icon: FolderOpen, action: openVault },
+    { label: '搜索文件', requiresFolder: true, detail: '按文件名或路径查找', icon: Search, action: () => setSearchOpen(true) },
     { label: '新建文档', detail: '创建 Markdown 文件', icon: FilePlus2, action: newNote },
     { label: '新建文件夹', requiresFolder: true, detail: '在工作区创建文件夹', icon: FolderPlus, action: () => openNameDialog('new-folder', selectedFolder || parentPath(activeDocument?.relativePath)) },
     { label: '保存', requiresDocument: true, detail: '保存到本机', icon: Save, action: saveCurrentDocument },
@@ -1059,6 +1096,8 @@ function App() {
   });
 
   if (!desktop?.isDesktop) return <DesktopRequired />;
+  const destination = nameDialog?.type === 'new-subpage'
+    ? pageChildrenPath(nameDialog.node.relativePath) : nameDialog?.folderPath;
 
   return (
     <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, !preferences.sidebarOpen && 'sidebar-collapsed')}>
@@ -1083,7 +1122,7 @@ function App() {
             <div className="vault-label">
               <span title={vault.rootPath}>{vault.singleFile ? '当前文档' : vault.tree.name}</span>
               {!vault.singleFile && <>
-                <IconButton icon={Search} label="搜索文件" onClick={() => setSearchOpen(true)} />
+                <IconButton icon={Search} label="搜索文件" hint="搜索文件 (Ctrl+Shift+F)" onClick={() => setSearchOpen(true)} />
                 <IconButton icon={FolderPlus} label="新建文件夹" onClick={() => openNameDialog('new-folder', selectedFolder)} />
                 <IconButton icon={RefreshCw} label="刷新文件夹" onClick={refreshVault} />
               </>}
@@ -1122,7 +1161,7 @@ function App() {
             <div className="vault-footer">
               <button type="button" onClick={() => setSettingsOpen(true)}><Settings2 size={17} />设置</button>
               <ThemeButton theme={preferences.theme} onChange={updatePreferences} />
-              <IconButton icon={Menu} label="命令面板 (Ctrl+P)" onClick={() => { setCommandQuery(''); setCommandOpen(true); }} />
+              <IconButton icon={Menu} label="命令面板 (Ctrl+P)" onClick={() => setCommandOpen(true)} />
             </div>
           </aside>
           <main className="editor-workspace">
@@ -1144,19 +1183,15 @@ function App() {
                   <ModeSwitch mode={mode} onChange={(value) => { setMode(value); setSlashOpen(false); }} />
                   <div className="appearance-control">
                     <IconButton icon={Palette} label="页面样式" onClick={() => setAppearanceOpen(!appearanceOpen)} expanded={appearanceOpen} />
-                    {appearanceOpen && <DocumentAppearanceControls view={activeView} onChange={updateDocumentView} />}
+                    {appearanceOpen && <DocumentAppearanceControls view={activeView} onChange={updateDocumentView}
+                      customized={Boolean(Object.keys(activeDocument.viewOverrides || {}).length)}
+                      onReset={() => updateDocumentView(effectiveDocumentView(null, preferences))} />}
                   </div>
                   <div className="export-control">
                     <button type="button" className="export-button" onClick={() => setExportMenuOpen(!exportMenuOpen)} aria-expanded={exportMenuOpen} aria-label="导出文档">
                       <Download size={16} /><span>导出</span><ChevronDown size={13} />
                     </button>
-                    {exportMenuOpen && (
-                      <div className="export-menu">
-                        <button type="button" onClick={() => exportActiveDocument('md')}>Markdown (.md)</button>
-                        <button type="button" onClick={() => exportActiveDocument('html')}>HTML (.html)</button>
-                        <button type="button" onClick={() => exportActiveDocument('pdf')}>PDF (.pdf)</button>
-                      </div>
-                    )}
+                    {exportMenuOpen && <ExportMenu onExport={exportActiveDocument} />}
                   </div>
                   <IconButton icon={inspectorOpen ? PanelRightClose : PanelRightOpen}
                     label={inspectorOpen ? '隐藏大纲' : '显示大纲'} onClick={() => setInspectorOpen(!inspectorOpen)} />
@@ -1167,17 +1202,21 @@ function App() {
               <>
                 <section className={classNames('document-shell', inspectorOpen && 'inspector-visible')} key={activeDocument.session}>
                   <div className="writing-area">
-                    {(mode === 'live' || mode === 'split') && <EditorToolbar editor={editor} tick={editorTick} onAddLink={openLinkDialog} onCopyCode={copyActiveCodeBlock} />}
-                    <div className="document-content" ref={contentRef}>
+                    {mode === 'live' && <EditorToolbar editor={editor} tick={editorTick} onAddFormula={() => setFormulaDialog({ type: 'inlineMath' })} onAddLink={openLinkDialog} onCopyCode={copyActiveCodeBlock} />}
+                    <div className="document-content" ref={contentRef} onScrollCapture={trackReadingPosition}>
                       <div className={classNames('document-body', 'mode-' + mode)}>
-                        {mode === 'edit' && <textarea className="markdown-source" aria-label="Markdown 源码" spellCheck={false} value={activeMarkdown} onChange={(event) => changeContent(event.target.value)} />}
-                        {(mode === 'live' || mode === 'split') && (
+                        {sourceMode && <SourcePane markdown={activeMarkdown} onChange={changeContent}
+                          onCursor={(offset) => setCurrentHeading(Math.max(0, headings.findLastIndex((entry) => entry.offset <= offset)))} />}
+                        {mode === 'live' && (
                           <div className="editor-pane">
                             <EditorContent editor={editor} />
-                            {slashOpen && <SlashMenu commands={filteredSlashCommands} onRun={runSlashCommand} editor={editor} />}
+                            {slashOpen && <SlashMenu key={slashQuery} commands={filteredSlashCommands} onRun={runSlashCommand} editor={editor} />}
                           </div>
                         )}
-                        {previewEnabled && <div className="preview-pane"><PreviewSurface markdown={previewMarkdown} /></div>}
+                        {previewEnabled && <div className="preview-pane">
+                          {mode === 'split' && <div className="pane-title"><Eye size={16} />实时预览</div>}
+                          <PreviewSurface markdown={previewMarkdown} />
+                        </div>}
                       </div>
                       {!vault.singleFile && <SubpageList pages={activePageNode?.children?.filter((item) => item.kind === 'file') || []} onOpen={openDocument}
                         onCreate={activePageNode ? () => openNameDialog('new-subpage', parentPath(activeDocument.relativePath), activePageNode) : null} />}
@@ -1198,9 +1237,9 @@ function App() {
               </>
             ) : (
               <div className="empty-workspace">
-                <FolderOpen size={44} />
+                <div className="empty-illustration"><FileText size={63} /><FolderOpen size={86} /></div>
                 <h2>{vault.tree.name}</h2>
-                <p>{vault.tree.children.length ? '在侧栏选择页面，或新建一篇文档。' : '此文件夹还没有 Markdown 文档。'}</p>
+                <p>{findFirstFile(vault.tree) ? '在侧栏选择页面，或新建一篇文档。' : '这里还没有 Markdown 文档。新建一篇，开始记录吧。'}</p>
                 <button className="new-note" type="button" onClick={newNote}><Plus size={16} />新建文档</button>
               </div>
             )}
@@ -1208,12 +1247,15 @@ function App() {
         </>
       )}
 
-      {searchOpen && <SearchOverlay vault={vault} tree={vault?.tree} onOpenFile={(path) => { openDocument(path); setSearchOpen(false); }} onClose={() => setSearchOpen(false)} />}
-      {commandOpen && <CommandPalette query={commandQuery} onQueryChange={setCommandQuery} commands={commandItems} onClose={() => setCommandOpen(false)} />}
-      {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences} onClose={() => setSettingsOpen(false)} />}
-      {nameDialog && <NameDialog dialog={nameDialog} onSubmit={submitNameDialog} onClose={() => setNameDialog(null)} />}
-      {confirmDialog && <ConfirmDialog dialog={confirmDialog} onConfirm={confirmDelete} onClose={() => setConfirmDialog(null)} />}
-      {linkDialogOpen && <LinkDialog draft={linkDraft} onChange={setLinkDraft} onSubmit={insertLink} onRemove={removeLink} onClose={() => { setLinkDialogOpen(false); linkSelectionRef.current = null; }} />}
+      {searchOpen && <SearchOverlay tree={vault?.tree} onOpenFile={openDocument} onClose={() => setSearchOpen(false)} />}
+      {commandOpen && <Picker items={commandItems} onClose={() => setCommandOpen(false)} />}
+      {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences}
+        onDefaults={openDefaultAppSettings} onClose={() => setSettingsOpen(false)} />}
+      {nameDialog && vault && <FileDialog dialog={nameDialog} location={[vault.tree.name, destination].filter(Boolean).join(' / ')}
+        onSubmit={nameDialog.type === 'delete' ? confirmDelete : submitNameDialog} onClose={() => setNameDialog(null)} />}
+      {formulaDialog && <FormulaDialog initial={formulaDialog} onSubmit={applyFormula} onClose={() => setFormulaDialog(null)} />}
+      {linkDraft && <LinkDialog draft={linkDraft} onSubmit={insertLink} onRemove={removeLink}
+        onClose={() => { setLinkDraft(null); linkSelectionRef.current = null; }} />}
       {toast && <div className='toast' role='status'>{toast}</div>}
     </div>
   );
@@ -1231,8 +1273,8 @@ function DesktopRequired() {
   );
 }
 
-function IconButton({ icon: Icon, label, onClick, expanded }) {
-  return <button className="top-icon" type="button" title={label} aria-label={label} aria-expanded={expanded} onClick={onClick}><Icon size={17} /></button>;
+function IconButton({ icon: Icon, label, onClick, expanded, hint }) {
+  return <button className="top-icon" type="button" title={hint || label} aria-label={label} aria-expanded={expanded} onClick={onClick}><Icon size={17} /></button>;
 }
 
 function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, selectedFolder, nodeMenu, onToggleFolder, onOpenFile, onOpenMenu, onCreateFile, onCreateFolder, onCreateSubpage, onRename, onDelete, onReveal }) {
@@ -1245,7 +1287,7 @@ function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, se
   return (
     <div className={classNames('tree-folder', isRoot && 'tree-root')}>
       {!isRoot && <div className={classNames('tree-row', selectedFolder === node.relativePath && 'selected')} style={{ '--depth': depth }}>
-        <button className='tree-main folder-main' type='button' onClick={() => onToggleFolder(node.relativePath)}>
+        <button className='tree-main folder-main' type='button' title={node.name} aria-expanded={expanded} onClick={() => onToggleFolder(node.relativePath)}>
           {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
           {expanded ? <FolderOpen size={15} /> : <Folder size={15} />}
           <span>{node.name}</span>
@@ -1261,7 +1303,7 @@ function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, se
 function FileRow({ node, depth, activePath, nodeMenu, onOpenFile, onOpenMenu, onCreateSubpage, onRename, onDelete, onReveal }) {
   return (
     <div className={classNames('tree-row', 'file-row', activePath === node.relativePath && 'active')} style={{ '--depth': depth }}>
-      <button className='tree-main file-main' type='button' onClick={() => onOpenFile(node.relativePath)}><FileText size={15} /><span>{fileStem(node.name)}</span></button>
+      <button className='tree-main file-main' type='button' title={node.relativePath} onClick={() => onOpenFile(node.relativePath)}><FileText size={15} /><span>{fileStem(node.name)}</span></button>
       {onOpenMenu && <button className="tree-more" type="button" onClick={() => onOpenMenu(node)} title="文件操作" aria-label="文件操作"><MoreHorizontal size={15} /></button>}
       {nodeMenu?.relativePath === node.relativePath && <NodeMenu node={node} onNewSubpage={() => onCreateSubpage(node)} onRename={() => onRename(node)} onDelete={() => onDelete(node)} onReveal={() => onReveal(node)} />}
     </div>
@@ -1269,8 +1311,28 @@ function FileRow({ node, depth, activePath, nodeMenu, onOpenFile, onOpenMenu, on
 }
 
 function NodeMenu({ node, onNewFile, onNewFolder, onNewSubpage, onRename, onDelete, onReveal }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    const anchor = menu.previousElementSibling;
+    const tree = anchor.closest('.tree-scroll');
+    const position = () => {
+      const bounds = tree.getBoundingClientRect();
+      const { right, top, bottom } = anchor.getBoundingClientRect();
+      menu.hidden = top >= bounds.bottom || bottom <= bounds.top;
+      menu.style.left = Math.max(8, right - menu.offsetWidth + 8) + 'px';
+      menu.style.top = (bottom + menu.offsetHeight + 12 < innerHeight ? bottom + 4 : top - menu.offsetHeight - 4) + 'px';
+    };
+    position();
+    tree.addEventListener('scroll', position);
+    window.addEventListener('resize', position);
+    return () => {
+      tree.removeEventListener('scroll', position);
+      window.removeEventListener('resize', position);
+    };
+  }, []);
   return (
-    <div className='node-menu'>
+    <div ref={ref} className='node-menu'>
       {node.kind === 'folder' && <><button type='button' onClick={onNewFile}><FilePlus2 size={15} /> 新建页面</button><button type='button' onClick={onNewFolder}><FolderPlus size={15} /> 新建文件夹</button></>}
       {node.kind === 'file' && <button type='button' onClick={onNewSubpage}><FilePlus2 size={15} /> 新建子页面</button>}
       <button type='button' onClick={onRename}><Pencil size={15} /> 重命名</button>
@@ -1299,17 +1361,48 @@ function ModeSwitch({ mode, onChange }) {
   );
 }
 
-function DocumentAppearanceControls({ view, onChange }) {
+function scrollSourceToOffset(input, offset) {
+  // setSelectionRange moves the caret, but Chromium may leave it offscreen.
+  // Measure the prefix with the same font and wrap width, including wrapped CJK lines.
+  const style = getComputedStyle(input);
+  const mirror = input.cloneNode(false);
+  mirror.value = input.value.slice(0, offset) + '|';
+  Object.assign(mirror.style, {
+    position: 'fixed', inset: '0 auto auto 0', visibility: 'hidden', overflow: 'hidden',
+    width: input.clientWidth + 'px', height: '0', padding: '0 ' + style.paddingRight + ' 0 ' + style.paddingLeft,
+  });
+  input.after(mirror);
+  const top = mirror.scrollHeight - parseFloat(style.lineHeight);
+  mirror.remove();
+  input.scrollTo({ top, left: 0 });
+}
+
+function SourcePane({ markdown, onChange, onCursor }) {
+  const [wrap, setWrap] = useState(true);
+  const [position, setPosition] = useState({ line: 1, column: 1 });
+  function updatePosition({ currentTarget: input }) {
+    const offset = input.selectionStart;
+    onCursor(offset);
+    const prefix = input.value.slice(0, offset);
+    setPosition({ line: prefix.split('\n').length, column: offset - prefix.lastIndexOf('\n') });
+  }
   return (
-    <div className='document-appearance' aria-label='当前页面样式'>
-      <label className='appearance-select' title='当前页面字体'><AlignLeft size={14} />字体<select value={view.font} onChange={(event) => onChange({ font: event.target.value })} aria-label='当前页面字体'><option value='sans'>无衬线</option><option value='display'>艺术</option><option value='serif'>衬线</option></select></label>
-      <label className='appearance-select' title='当前页面字号'><SlidersHorizontal size={14} />字号<select value={view.textSize} onChange={(event) => onChange({ textSize: event.target.value })} aria-label='当前页面字号'><option value='compact'>紧凑</option><option value='normal'>标准</option><option value='large'>大号</option></select></label>
-      <label className='appearance-select' title='当前页面宽度'><Columns2 size={14} />行宽<select value={view.lineWidth} onChange={(event) => onChange({ lineWidth: event.target.value })} aria-label='当前页面宽度'><option value='narrow'>窄</option><option value='standard'>标准</option><option value='wide'>宽</option></select></label>
+    <div className="source-pane">
+      <div className="pane-title">
+        <FileCode2 size={16} />源码
+        <span>行 {position.line}，列 {position.column}</span>
+        <button type="button" onClick={() => setWrap(!wrap)} aria-label="自动换行" title="自动换行" aria-pressed={wrap}>
+          <WrapText size={16} />换行
+        </button>
+      </div>
+      <textarea className="markdown-source" aria-label="Markdown 源码" placeholder="输入 Markdown 内容…"
+        spellCheck={false} wrap={wrap ? 'soft' : 'off'} value={markdown} onSelect={updatePosition}
+        onChange={(event) => { onChange(event.target.value); updatePosition(event); }} />
     </div>
   );
 }
 
-function EditorToolbar({ editor, tick, onAddLink, onCopyCode }) {
+function EditorToolbar({ editor, tick, onAddFormula, onAddLink, onCopyCode }) {
   if (!editor) return <div className='editor-toolbar' />;
   void tick;
   const codeBlockActive = editor.isActive('codeBlock');
@@ -1324,7 +1417,7 @@ function EditorToolbar({ editor, tick, onAddLink, onCopyCode }) {
     { label: '下划线', icon: Underline, active: editor.isActive('underline'), action: () => editor.chain().focus().toggleUnderline().run() },
     { label: '高亮', icon: Highlighter, active: editor.isActive('highlight'), action: () => editor.chain().focus().toggleHighlight().run() },
     { label: '行内代码', icon: Code2, active: editor.isActive('code'), action: () => editor.chain().focus().toggleCode().run() },
-    { label: '插入公式', icon: Sigma, active: editor.isActive('inlineMath') || editor.isActive('blockMath'), action: () => editor.chain().focus().insertContent({ type: 'inlineMath', attrs: { formula: 'x^2' } }).run() },
+    { label: '插入公式', icon: Sigma, active: editor.isActive('inlineMath') || editor.isActive('blockMath'), action: onAddFormula },
     { label: '插入链接', icon: Link2, active: editor.isActive('link'), action: onAddLink },
     { label: '一级标题', icon: Heading1, active: editor.isActive('heading', { level: 1 }), action: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
     { label: '二级标题', icon: Heading2, active: editor.isActive('heading', { level: 2 }), action: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
@@ -1333,7 +1426,7 @@ function EditorToolbar({ editor, tick, onAddLink, onCopyCode }) {
     { label: '有序列表', icon: ListOrdered, active: editor.isActive('orderedList'), action: () => editor.chain().focus().toggleOrderedList().run() },
     { label: '待办清单', icon: ListChecks, active: editor.isActive('taskList'), action: () => editor.chain().focus().toggleTaskList().run() },
     { label: '引用', icon: Quote, active: editor.isActive('blockquote'), action: () => editor.chain().focus().toggleBlockquote().run() },
-    { label: '代码块', icon: Code2, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() },
+    { label: '代码块', icon: SquareCode, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() },
     { label: '分隔线', icon: Minus, active: false, action: () => editor.chain().focus().setHorizontalRule().run() },
     { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   ];
@@ -1343,7 +1436,8 @@ function EditorToolbar({ editor, tick, onAddLink, onCopyCode }) {
         <React.Fragment key={label}>
           {[5, 8, 11, 14].includes(index) && <span className="tool-divider" />}
           <button className={classNames('tool-button', active && 'active')} type="button" onMouseDown={(event) => event.preventDefault()}
-            onClick={action} title={label} aria-label={label}><Icon size={16} /></button>
+            onClick={action} data-tip={shortcuts[label] ? label + ' (' + shortcuts[label] + ')' : label}
+            aria-pressed={active} aria-label={label}><Icon size={17} /></button>
         </React.Fragment>
       ))}
       {codeBlockActive && <div className='code-block-controls' aria-label='代码块工具'>
@@ -1366,11 +1460,46 @@ function EditorToolbar({ editor, tick, onAddLink, onCopyCode }) {
 }
 
 function SlashMenu({ commands, onRun, editor }) {
-  const cursor = editor.view.coordsAtPos(editor.state.selection.from);
-  const pane = editor.view.dom.closest('.editor-pane').getBoundingClientRect();
-  const above = cursor.bottom + 310 > window.innerHeight;
-  const style = { top: (above ? cursor.top - 6 : cursor.bottom + 6) - pane.top, transform: above ? 'translateY(-100%)' : undefined };
-  return <div className='slash-menu' style={style} role='menu'>{commands.map((command) => { const Icon = command.icon; return <button key={command.id} type='button' onMouseDown={(event) => event.preventDefault()} onClick={() => onRun(command)}><Icon size={16} /><span><strong>{command.label}</strong><small>{command.detail}</small></span></button>; })}{!commands.length && <p>没有匹配的内容块</p>}</div>;
+  const menu = useRef(null);
+  const [index, setIndex] = useState(0);
+  useLayoutEffect(() => {
+    if (editor.isDestroyed) return;
+    const cursor = editor.view.coordsAtPos(editor.state.selection.from);
+    const pane = menu.current.parentElement.getBoundingClientRect();
+    const above = cursor.bottom + 310 > window.innerHeight;
+    menu.current.style.top = (above ? cursor.top - 6 : cursor.bottom + 6) - pane.top + 'px';
+    menu.current.style.transform = above ? 'translateY(-100%)' : '';
+  }, [editor, commands]);
+  useLayoutEffect(() => {
+    menu.current.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  }, [index]);
+
+  useEffect(() => {
+    function handleKey(event) {
+      if (!commands.length || event.isComposing || !editor.isFocused || document.querySelector('dialog[open]')) return;
+      if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Enter') onRun(commands[index]);
+      else setIndex((index + (event.key === 'ArrowDown' ? 1 : -1) + commands.length) % commands.length);
+    }
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [commands, index, editor, onRun]);
+
+  return (
+    <div className="slash-menu" ref={menu} role="menu" aria-label="插入内容块">
+      {commands.map((command, i) => {
+        const Icon = command.icon;
+        return <button key={command.id} role="menuitem" type="button" className={index === i ? 'selected' : ''}
+          onMouseMove={() => setIndex(i)} onMouseDown={(event) => event.preventDefault()} onClick={() => onRun(command)}>
+          <Icon size={17} /><span><strong>{command.label}</strong><small>{command.detail}</small></span>
+          <kbd>/{command.id}</kbd>
+        </button>;
+      })}
+      {!commands.length && <p>没有匹配的内容块</p>}
+    </div>
+  );
 }
 
 function PreviewSurface({ markdown }) {
@@ -1392,59 +1521,31 @@ function SubpageList({ pages, onOpen, onCreate }) {
 }
 
 function Inspector({ headings, current, onFocusHeading, document }) {
+  const size = document.size || 0;
   return (
-    <aside className='inspector'>
-      <section><div className='inspector-title'><h2>大纲</h2><span>{headings.length}</span></div>{headings.length ? <nav className='outline-list'>{headings.map((heading, index) => <button key={`${heading.text}-${index}`} type='button' style={{ '--outline-level': heading.level }} aria-current={index === current ? 'location' : undefined} onClick={() => onFocusHeading(index)}>{heading.text}</button>)}</nav> : <p className='quiet-copy'>文档中的标题会显示在这里。</p>}</section>
-      <section><div className='inspector-title'><h2>文件</h2></div><dl className='file-facts'><div><dt>路径</dt><dd title={document.relativePath}>{document.relativePath}</dd></div><div><dt>修改时间</dt><dd>{formatDate(document.modifiedAt)}</dd></div><div><dt>大小</dt><dd>{document.size ? `${Math.max(1, Math.round(document.size / 1024))} KB` : '0 KB'}</dd></div></dl></section>
+    <aside className="inspector">
+      <section>
+        <div className="inspector-title"><ListTree size={17} /><h2>大纲</h2><span>{headings.length}</span></div>
+        {headings.length ? (
+          <nav className="outline-list" aria-label="文档大纲">
+            {headings.map((heading, index) => (
+              <button key={index} type="button" style={{ '--outline-level': heading.level }}
+                title={heading.text} aria-current={index === current ? 'location' : undefined}
+                onClick={() => onFocusHeading(index)}>{heading.text || '未命名标题'}</button>
+            ))}
+          </nav>
+        ) : <p className="quiet-copy">在正文中添加标题，即可在这里快速跳转。</p>}
+      </section>
+      <section>
+        <div className="inspector-title"><FileClock size={17} /><h2>文件信息</h2></div>
+        <dl className="file-facts">
+          <div><dt>文件路径</dt><dd title={document.relativePath}>{document.relativePath}</dd></div>
+          <div><dt>修改时间</dt><dd>{formatDate(document.modifiedAt)}</dd></div>
+          <div><dt>文件大小</dt><dd>{size < 1024 ? size + ' B' : (size / 1024).toFixed(1) + ' KB'}</dd></div>
+        </dl>
+      </section>
     </aside>
   );
-}
-
-function SearchOverlay({ vault, tree, onOpenFile, onClose }) {
-  const [query, setQuery] = useState('');
-  const results = useMemo(() => flattenFiles(tree).filter((file) => file.relativePath.toLowerCase().includes(query.toLowerCase())).slice(0, 20), [tree, query]);
-  return <div className='overlay' onMouseDown={onClose}><section className='search-dialog' role='dialog' aria-modal='true' aria-label='搜索文档' onMouseDown={(event) => event.stopPropagation()}><div className='dialog-search'><Search size={17} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder='搜索文件名或路径' /><button type='button' onClick={onClose} aria-label='关闭搜索'><X size={16} /></button></div><div className='search-result-list'>{results.map((file) => <button key={file.relativePath} type='button' onClick={() => onOpenFile(file.relativePath)}><FileText size={16} /><span>{fileStem(file.name)}<small>{file.relativePath}</small></span></button>)}{!results.length && <p>没有匹配的文档。</p>}</div></section></div>;
-}
-
-function flattenFiles(node, items = []) {
-  if (!node) return items;
-  if (node.kind === 'file') {
-    items.push(node);
-    (node.children || []).forEach((child) => flattenFiles(child, items));
-  } else (node.children || []).forEach((child) => flattenFiles(child, items));
-  return items;
-}
-
-function CommandPalette({ query, onQueryChange, commands, onClose }) {
-  const matches = commands.filter((item) => (item.label + item.detail).toLowerCase().includes(query.toLowerCase()));
-  return <div className='overlay' onMouseDown={onClose}><section className='command-dialog' role='dialog' aria-modal='true' aria-label='命令面板' onMouseDown={(event) => event.stopPropagation()}><div className='dialog-search'><Menu size={17} /><input autoFocus value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder='搜索命令' /><kbd>Esc</kbd></div><div className='command-list'>{matches.map((item) => { const Icon = item.icon; return <button key={item.label} type='button' onClick={() => { item.action(); onClose(); }}><Icon size={17} /><span><strong>{item.label}</strong><small>{item.detail}</small></span></button>; })}</div></section></div>;
-}
-
-function SettingsDialog({ preferences, onChange, onClose }) {
-  return <div className='overlay' onMouseDown={onClose}><section className='settings-dialog' role='dialog' aria-modal='true' aria-label='设置' onMouseDown={(event) => event.stopPropagation()}><header><h2>设置</h2><button className='top-icon' type='button' onClick={onClose} aria-label='关闭设置'><X size={17} /></button></header><section><h3>外观</h3><SettingChoice label='主题' value={preferences.theme} options={[['light', '浅色', Sun], ['dark', '深色', Moon], ['system', '跟随系统', SlidersHorizontal]]} onChange={(theme) => onChange({ theme })} /><SettingChoice label='页面字体' value={preferences.font} options={[['sans', '规范正文', AlignLeft], ['display', '艺术标题', Highlighter], ['serif', '阅读衬线', FileText]]} onChange={(font) => onChange({ font })} /><SettingChoice label='文字大小' value={preferences.textSize} options={[['compact', '紧凑', ChevronDown], ['normal', '标准', AlignLeft], ['large', '大号', ChevronRight]]} onChange={(textSize) => onChange({ textSize })} /><SettingChoice label='页面宽度' value={preferences.lineWidth} options={[['narrow', '窄', ChevronLeftIcon], ['standard', '标准', AlignLeft], ['wide', '宽', ChevronRight]]} onChange={(lineWidth) => onChange({ lineWidth })} /></section><section><h3>本地存储</h3><p className='quiet-copy'>页面正文直接保存在所打开文件夹。子页面保存在父页面同名文件夹中，例如 <code>hello.md</code> 的子页面为 <code>hello\hello_next.md</code>。</p></section></section></div>;
-}
-
-function ChevronLeftIcon(props) {
-  return <ChevronRight {...props} className='mirrored-icon' />;
-}
-
-function SettingChoice({ label, value, options, onChange }) {
-  return <div className='setting-choice'><span>{label}</span><div className='choice-buttons'>{options.map(([id, text, Icon]) => <button key={id} className={value === id ? 'active' : ''} type='button' onClick={() => onChange(id)} title={text}><Icon size={14} /><span>{text}</span></button>)}</div></div>;
-}
-
-function NameDialog({ dialog, onSubmit, onClose }) {
-  const [value, setValue] = useState(dialog.value || '');
-  const labels = { 'new-file': ['新建页面', '页面名称'], 'new-subpage': ['新建子页面', '子页面名称'], 'new-folder': ['新建文件夹', '文件夹名称'], rename: ['重命名', '名称'] };
-  const [title, placeholder] = labels[dialog.type];
-  return <div className='overlay' onMouseDown={onClose}><section className='name-dialog' role='dialog' aria-modal='true' aria-label={title} onMouseDown={(event) => event.stopPropagation()}><header><h2>{title}</h2><button className='top-icon' type='button' onClick={onClose} aria-label='关闭对话框'><X size={17} /></button></header><form onSubmit={(event) => { event.preventDefault(); onSubmit(value); }}><label>{placeholder}<input autoFocus value={value} onChange={(event) => setValue(event.target.value)} placeholder={placeholder} /></label><footer><button className='dialog-button subtle' type='button' onClick={onClose}>取消</button><button className='dialog-button primary' type='submit'>{dialog.type === 'rename' ? '重命名' : '创建'}</button></footer></form></section></div>;
-}
-
-function ConfirmDialog({ dialog, onConfirm, onClose }) {
-  return <div className='overlay' onMouseDown={onClose}><section className='confirm-dialog' role='dialog' aria-modal='true' aria-label={dialog.title} onMouseDown={(event) => event.stopPropagation()}><header><h2>{dialog.title}</h2><button className='top-icon' type='button' onClick={onClose} aria-label='关闭对话框'><X size={17} /></button></header><p>{dialog.detail}</p><footer><button className='dialog-button subtle' type='button' onClick={onClose}>取消</button><button className='dialog-button danger' type='button' onClick={onConfirm}>移至回收站</button></footer></section></div>;
-}
-
-function LinkDialog({ draft, onChange, onSubmit, onRemove, onClose }) {
-  return <div className='overlay' onMouseDown={onClose}><section className='link-dialog' role='dialog' aria-modal='true' aria-label='插入链接' onMouseDown={(event) => event.stopPropagation()}><header><h2>插入链接</h2><button className='top-icon' type='button' onClick={onClose} aria-label='关闭链接对话框'><X size={17} /></button></header><form onSubmit={(event) => { event.preventDefault(); onSubmit(); }}><label>网址<input autoFocus value={draft.url} onChange={(event) => onChange((current) => ({ ...current, url: event.target.value }))} placeholder='https://example.com' /></label><label>文本<input value={draft.text} onChange={(event) => onChange((current) => ({ ...current, text: event.target.value }))} placeholder='链接文字' /></label><footer><button className='dialog-button subtle' type='button' onClick={onRemove}>移除链接</button><button className='dialog-button primary' type='submit'>插入链接</button></footer></form></section></div>;
 }
 
 createRoot(document.getElementById('root')).render(<App />);

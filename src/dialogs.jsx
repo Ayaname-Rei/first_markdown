@@ -1,0 +1,273 @@
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpRight, Check, Command, CornerDownLeft, FileCode2, FilePlus2, FileText, Folder,
+  FolderOpen, FolderPlus, HardDrive, Keyboard, Link2, Monitor, Moon, Palette, Pencil,
+  RotateCcw, Search, SearchX, Sun, Trash2, Unlink, X,
+} from 'lucide-react';
+import { Modal, ModalHeading } from './modal';
+import { fileErrorMessage, filterOptions, flattenFiles, nameError, normalizeLink } from './ui-utils';
+import './dialogs.css';
+
+const themes = [['light', '浅色', Sun], ['dark', '深色', Moon], ['system', '跟随系统', Monitor]];
+const fonts = [['sans', '无衬线'], ['serif', '衬线'], ['display', '书法标题']];
+const sizes = [['compact', '小号'], ['normal', '标准'], ['large', '大号']];
+const widths = [['narrow', '窄'], ['standard', '标准'], ['wide', '宽']];
+const sections = [['外观与排版', Palette], ['快捷键', Keyboard], ['本地文件', HardDrive]];
+
+export const shortcuts = {
+  打开文件: 'Ctrl+O', 打开文件夹: 'Ctrl+Shift+O', 新建文档: 'Ctrl+N', 新建文件夹: 'Ctrl+Shift+N',
+  保存: 'Ctrl+S', 另存为: 'Ctrl+Shift+S', '导出 Markdown': 'Ctrl+Shift+E', 搜索文件: 'Ctrl+Shift+F',
+  命令面板: 'Ctrl+P', 插入链接: 'Ctrl+K', 加粗: 'Ctrl+B', 斜体: 'Ctrl+I', 下划线: 'Ctrl+U', 插入内容块: '/',
+};
+
+function AppearanceOptions({ view, onChange, compact = false }) {
+  return [
+    ['font', '字体', fonts], ['textSize', '字号', sizes], ['lineWidth', '行宽', widths],
+  ].map(([key, label, options]) => (
+    <div className={'option-row ' + key} key={key}>
+      <span>{label}</span>
+      <div role="group" aria-label={(compact ? '当前页面' : '默认') + label} className="choice-buttons">
+        {options.map(([value, text]) => (
+          <button type="button" key={value} aria-pressed={view[key] === value}
+            className={view[key] === value ? 'active' : ''} onClick={() => onChange({ [key]: value })}>
+            {key === 'font' && !compact && <span aria-hidden="true" style={{ fontFamily: 'var(--font-' + value + ')' }}>山水</span>}
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  ));
+}
+
+export function DocumentAppearanceControls({ view, onChange, onReset, customized }) {
+  return (
+    <div className="document-appearance" aria-label="当前页面样式">
+      <header>
+        <strong>页面样式</strong>
+        <button type="button" disabled={!customized} onClick={onReset}><RotateCcw size={14} />恢复默认</button>
+      </header>
+      <AppearanceOptions compact view={view} onChange={onChange} />
+      <p>只影响当前文档，样式会随文件保存。</p>
+    </div>
+  );
+}
+
+export function SettingsDialog({ preferences, onChange, onClose, onDefaults }) {
+  const [section, setSection] = useState(0);
+  return (
+    <Modal className="settings-dialog" title="设置" onClose={onClose}>
+      <aside>
+        <h2>设置</h2>
+        <nav aria-label="设置分类">
+          {sections.map(([title, Icon], index) => (
+            <button type="button" key={title} aria-pressed={section === index} onClick={() => setSection(index)}>
+              <Icon size={17} />{title}
+            </button>
+          ))}
+        </nav>
+      </aside>
+      <section key={section}>
+        <header>
+          <h2>{sections[section][0]}</h2>
+          <button className="top-icon" type="button" onClick={onClose} aria-label="关闭设置"><X size={19} /></button>
+        </header>
+        {section === 0 && <>
+          <h3>界面主题</h3>
+          <div role="group" aria-label="界面主题" className="theme-grid">
+            {themes.map(([value, text, Icon]) => (
+              <button type="button" key={value} aria-pressed={preferences.theme === value} onClick={() => onChange({ theme: value })}>
+                <span aria-hidden="true" className={'theme-sample sample-' + value}><i /><i /><i /><i /></span>
+                <span><Icon size={16} />{text}{preferences.theme === value && <Check size={16} />}</span>
+              </button>
+            ))}
+          </div>
+          <h3>默认排版</h3>
+          <p>修改后自动保存。单独设置过页面样式的文档会保留自己的排版。</p>
+          <AppearanceOptions view={preferences} onChange={onChange} />
+        </>}
+        {section === 1 && <>
+          <p>打开文件夹后可以搜索文件和新建文件夹。编辑时输入 / 可插入内容块。</p>
+          <dl className="shortcut-list">
+            {Object.entries(shortcuts).map(([name, keys]) => (
+              <div key={name}><dt>{name}</dt><dd><kbd>{keys}</kbd></dd></div>
+            ))}
+          </dl>
+        </>}
+        {section === 2 && <div className="file-guide">
+          <h3>自动保存</h3>
+          <p>停止输入后，Inkspace 会把修改写回本地文件。底部显示「已保存」时，修改已写入磁盘。若保存失败，请用「另存为」保留副本。</p>
+          <h3>文档与子页面</h3>
+          <p>子页面保存在与父文档同名的文件夹中。重命名或移至回收站时，同名文件夹也会一起移动。</p>
+          <div className="folder-example">
+            <span><FileText size={16} />旅行手记.md<small>父文档</small></span>
+            <span><FolderOpen size={16} />旅行手记</span>
+            <span><FileText size={16} />沿溪而行.md<small>子页面</small></span>
+          </div>
+          <button className="dialog-button" type="button" onClick={() => { onClose(); onDefaults(); }}>
+            打开 Windows 默认应用设置 <ArrowUpRight size={15} />
+          </button>
+        </div>}
+      </section>
+    </Modal>
+  );
+}
+
+export function SearchOverlay({ tree, onOpenFile, onClose }) {
+  const files = useMemo(() => flattenFiles(tree).map((file) => ({
+    label: file.name.replace(/\.(md|markdown)$/i, ''), detail: file.relativePath, icon: FileText,
+  })), [tree]);
+  return <Picker items={files} files onOpenFile={onOpenFile} onClose={onClose} />;
+}
+
+export function Picker({ items, files, onOpenFile, onClose }) {
+  const [query, setQuery] = useState('');
+  const [index, setIndex] = useState(0);
+  const matches = useMemo(() => filterOptions(items, query), [items, query]);
+  const selected = Math.min(index, matches.length - 1);
+  const list = useRef(null);
+  const input = useRef(null);
+  const Icon = files ? Search : Command;
+  const title = files ? '搜索文件' : '命令面板';
+  const placeholder = files ? '搜索文件名或路径' : '搜索命令';
+  const choose = (item) => {
+    onClose();
+    if (files) onOpenFile(item.detail);
+    else item.action();
+  };
+  const update = (text) => { setQuery(text); setIndex(0); };
+  useLayoutEffect(() => {
+    list.current?.children[selected]?.scrollIntoView({ block: 'nearest' });
+  }, [selected, query]);
+
+  function navigate(event) {
+    if (!matches.length || event.nativeEvent.isComposing) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      choose(matches[selected]);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setIndex((selected + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length);
+    }
+  }
+
+  return (
+    <Modal title={title} className={'picker ' + (files ? 'search-dialog' : 'command-dialog')} onClose={onClose}>
+      <div className="dialog-search">
+        <Icon size={21} />
+        <input ref={input} placeholder={placeholder} aria-label={placeholder} value={query} onKeyDown={navigate}
+          role="combobox" aria-expanded="true" aria-controls="picker-results" aria-activedescendant={selected >= 0 ? 'choice-' + selected : undefined}
+          onChange={(event) => update(event.target.value)} />
+        {query && <button className="top-icon" type="button" aria-label="清空搜索" onClick={() => { update(''); input.current.focus(); }}><X size={16} /></button>}
+        <button type="button" onClick={onClose} aria-label="关闭"><kbd>Esc</kbd></button>
+      </div>
+      <div className="picker-label">{title}<span aria-live="polite">{matches.length} 项</span></div>
+      <div className={files ? 'search-result-list' : 'command-list'} role="listbox" id="picker-results" ref={list} aria-label={title}>
+        {matches.map(({ label, detail, icon: ItemIcon }, i) => (
+          <button key={files ? detail : label} type="button" role="option" id={'choice-' + i} aria-selected={i === selected}
+            tabIndex={-1} onMouseMove={() => setIndex(i)} onClick={() => choose(matches[i])} title={detail}>
+            <ItemIcon size={18} /><span><strong>{label}</strong><small>{detail}</small></span>
+            {!files && shortcuts[label] && <kbd>{shortcuts[label]}</kbd>}
+          </button>
+        ))}
+      </div>
+      {!matches.length && <div className="picker-empty"><SearchX size={30} />
+        <strong>{items.length ? '没有匹配的' + (files ? '文档' : '命令') : '文件夹中还没有文档'}</strong>
+        {query && <button type="button" onClick={() => { update(''); input.current.focus(); }}>清空关键词</button>}
+      </div>}
+      <footer><kbd>↑</kbd><kbd>↓</kbd>选择<kbd><CornerDownLeft size={13} /></kbd>{files ? '打开' : '执行'}</footer>
+    </Modal>
+  );
+}
+
+export function FileDialog({ dialog, onSubmit, onClose, location }) {
+  const [value, setValue] = useState(dialog.value || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const rename = dialog.type === 'rename';
+  const deleting = dialog.type === 'delete';
+  const folder = dialog.type === 'new-folder' || (rename && dialog.node.kind === 'folder');
+  const [title, label, Icon] = {
+    'new-file': ['新建文档', '文档名称', FilePlus2], 'new-folder': ['新建文件夹', '文件夹名称', FolderPlus],
+    'new-subpage': ['新建子页面', '子页面名称', FilePlus2], rename: ['重命名', '新名称', Pencil],
+    delete: ['移至回收站？', '', Trash2],
+  }[dialog.type];
+  const issue = error || nameError(value, folder);
+  const disabled = busy || (!deleting && (!value.trim() || Boolean(issue) || (rename && value.trim() === dialog.value)));
+  async function submit(event) {
+    event.preventDefault();
+    if (disabled) return;
+    setBusy(true);
+    try {
+      await onSubmit(value);
+    } catch (error) {
+      setError(fileErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={title} className={deleting ? 'confirm-dialog' : 'name-dialog'} busy={busy} onClose={onClose}>
+      <ModalHeading title={title} icon={Icon} onClose={onClose} busy={busy} />
+      <form onSubmit={submit}>
+        {deleting ? <>
+          <strong className="delete-name">{dialog.node.relativePath}</strong>
+          <p>{dialog.node.kind === 'folder' ? '文件夹及其中的所有内容' : '文档及同名文件夹中的子页面'}将一起移至系统回收站。</p>
+        </> : <>
+          <label>{label}
+            <input placeholder={label} disabled={busy} value={value} aria-invalid={Boolean(issue)}
+              onChange={(event) => { setError(''); setValue(event.target.value); }} />
+          </label>
+          <p className="file-location" title={location}><Folder size={16} />{location}</p>
+          {!folder && !rename && <p>未填写扩展名时会自动添加 .md</p>}
+          {rename && dialog.node?.children?.length > 0 && <p>子页面的路径也会一并更新。</p>}
+        </>}
+        {issue && <p role="alert">{issue}</p>}
+        <footer>
+          <button className="dialog-button" type="button" disabled={busy} data-initial={deleting || undefined} onClick={onClose}>取消</button>
+          <button className={'dialog-button ' + (deleting ? 'danger' : 'primary')} type="submit" disabled={disabled}>
+            {deleting ? '移至回收站' : rename ? '重命名' : '创建'}
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+export function LinkDialog({ draft, onSubmit, onRemove, onClose }) {
+  const [url, setUrl] = useState(draft.url);
+  const [text, setText] = useState(draft.text);
+  const title = draft.url ? '编辑链接' : '插入链接';
+  const href = normalizeLink(url);
+  return (
+    <Modal className="link-dialog" title={title} onClose={onClose}>
+      <ModalHeading title={title} icon={Link2} onClose={onClose} />
+      <form onSubmit={(event) => { event.preventDefault(); if (href) onSubmit(href, text.trim()); }}>
+        <label>网址<input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com" /></label>
+        {url.trim() && !href && <p role="alert">请输入有效的网页地址或 mailto 邮件地址。</p>}
+        <label>显示文字<input value={text} onChange={(event) => setText(event.target.value)} placeholder="留空时显示网址" /></label>
+        <footer>
+          {draft.url && <button type="button" className="remove-link" onClick={onRemove}><Unlink size={15} />移除链接</button>}
+          <button type="button" className="dialog-button" onClick={onClose}>取消</button>
+          <button type="submit" className="dialog-button primary" disabled={!href}>{draft.url ? '保存修改' : title}</button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+export function ExportMenu({ onExport }) {
+  return (
+    <div className="export-menu">
+      {[
+        ['md', 'Markdown (.md)', '保存源文件副本', FileText],
+        ['html', 'HTML (.html)', '在浏览器中阅读', FileCode2],
+        ['pdf', 'PDF (.pdf)', '保留排版，适合打印', FileText],
+      ].map(([format, label, description, Icon]) => (
+        <button type="button" key={format} aria-label={label} onClick={() => onExport(format)}>
+          <Icon size={19} /><span><strong>{label}</strong><small>{description}</small></span>
+        </button>
+      ))}
+    </div>
+  );
+}
