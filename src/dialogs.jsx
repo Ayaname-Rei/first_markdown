@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight, Check, Command, CornerDownLeft, FileCode2, FilePlus2, FileText, Folder,
   FolderOpen, FolderPlus, HardDrive, Keyboard, Link2, Monitor, Moon, Palette, Pencil,
@@ -17,7 +17,7 @@ const sections = [['外观与排版', Palette], ['快捷键', Keyboard], ['本�
 export const shortcuts = {
   打开文件: 'Ctrl+O', 打开文件夹: 'Ctrl+Shift+O', 新建文档: 'Ctrl+N', 新建文件夹: 'Ctrl+Shift+N',
   保存: 'Ctrl+S', 另存为: 'Ctrl+Shift+S', '导出 Markdown': 'Ctrl+Shift+E', 搜索文件: 'Ctrl+Shift+F',
-  文内查找: 'Ctrl+F', 查找和替换: 'Ctrl+H', 专注写作: 'F8', 退出专注: 'Esc',
+  切换标签: 'Ctrl+Tab', 关闭标签: 'Ctrl+F4', 文内查找: 'Ctrl+F', 查找和替换: 'Ctrl+H', 专注写作: 'F8', 退出专注: 'Esc',
   命令面板: 'Ctrl+P', 插入链接: 'Ctrl+K', 加粗: 'Ctrl+B', 斜体: 'Ctrl+I', 下划线: 'Ctrl+U', 插入内容块: '/',
 };
 
@@ -96,7 +96,7 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults }) {
         </>}
         {section === 2 && <div className="file-guide">
           <h3>自动保存</h3>
-          <p>停止输入后，Inkspace 会把修改写回本地文件。底部显示「已保存」时，修改已写入磁盘。若保存失败，请用「另存为」保留副本。</p>
+          <p>停止输入后自动保存。检测到外部修改时会暂停写入，点击「查看差异」可以另存副本。点击状态栏的「版本」查看本次工作区最近的保存记录，关闭工作区后清除。</p>
           <h3>文档与子页面</h3>
           <p>子页面保存在与父文档同名的文件夹中。重命名或移至回收站时，同名文件夹也会一起移动。</p>
           <div className="folder-example">
@@ -113,26 +113,58 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults }) {
   );
 }
 
-export function SearchOverlay({ tree, onOpenFile, onClose }) {
+export function SearchOverlay({ tree, rootPath, active, onOpenFile, onClose }) {
   const files = useMemo(() => flattenFiles(tree).map((file) => ({
     label: file.name.replace(/\.(md|markdown)$/i, ''), detail: file.relativePath, icon: FileText,
   })), [tree]);
-  return <Picker items={files} files onOpenFile={onOpenFile} onClose={onClose} />;
+  return <Picker items={files} files rootPath={rootPath} active={active} onOpenFile={onOpenFile} onClose={onClose} />;
 }
 
-export function Picker({ items, files, onOpenFile, onClose }) {
+export function Picker({ items, files, heading, rootPath, active, onOpenFile, onClose }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
-  const matches = useMemo(() => filterOptions(items, query), [items, query]);
+  const [fullText, setFullText] = useState(false);
+  const [scan, setScan] = useState({ rows: [] });
+  const term = query.trim();
+  const filtered = useMemo(() => filterOptions(items, query), [items, query]);
+  const matches = fullText ? (term && scan.term === term ? scan.rows : []) : filtered;
+  const pending = fullText && term && (scan.term !== term || !scan.done);
+  useEffect(() => {
+    if (!fullText || !term) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const rows = [];
+      let failed = 0;
+      const lower = term.toLowerCase();
+      for (let i = 0; i < items.length && !cancelled; i += 6) {
+        const batch = await Promise.all(items.slice(i, i + 6).map(async (file) => {
+          try {
+            const text = active?.relativePath === file.detail ? active.content
+              : (await window.inkspace.readDocument(rootPath, file.detail)).content;
+            const offset = text.toLowerCase().indexOf(lower);
+            if (offset < 0) return;
+            const line = text.slice(0, offset).split('\n').length;
+            const snippet = text.slice(Math.max(0, offset - 24), offset + term.length + 48).replace(/\s+/g, ' ');
+            return { ...file, snippet, line };
+          } catch { failed++; }
+        }));
+        if (cancelled) return;
+        rows.push(...batch.filter(Boolean));
+        if (i % 60 === 0) setScan({ term, rows: rows.slice(), done: false });
+      }
+      if (!cancelled) setScan({ term, rows, done: true, failed });
+    }, 220);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [items, term, fullText, active, rootPath]);
   const selected = Math.min(index, matches.length - 1);
   const list = useRef(null);
   const input = useRef(null);
   const Icon = files ? Search : Command;
-  const title = files ? '搜索文件' : '命令面板';
-  const placeholder = files ? '搜索文件名或路径' : '搜索命令';
+  const title = heading || (files ? '搜索文件' : '命令面板');
+  const placeholder = fullText ? '搜索工作区全文' : files ? '搜索文件名或路径' : '搜索命令';
   const choose = (item) => {
     onClose();
-    if (files) onOpenFile(item.detail);
+    if (files) onOpenFile(item.detail, fullText ? term : undefined);
     else item.action();
   };
   const update = (text) => { setQuery(text); setIndex(0); };
@@ -161,27 +193,36 @@ export function Picker({ items, files, onOpenFile, onClose }) {
         {query && <button className="top-icon" type="button" aria-label="清空搜索" onClick={() => { update(''); input.current.focus(); }}><X size={16} /></button>}
         <button type="button" onClick={onClose} aria-label="关闭"><kbd>Esc</kbd></button>
       </div>
-      <div className="picker-label">{title}<span aria-live="polite">{matches.length} 项</span></div>
+      <div className="picker-label">
+        {rootPath ? <div className="choice-buttons" role="group" aria-label="搜索范围">
+          {['文件名', '全文'].map((label, i) => <button type="button" key={label}
+            className={fullText === Boolean(i) ? 'active' : ''} aria-pressed={fullText === Boolean(i)}
+            onClick={() => { setFullText(Boolean(i)); setIndex(0); input.current.focus(); }}>{label}</button>)}
+        </div> : title}
+        <span aria-live="polite">{pending ? '搜索中 · ' : ''}{matches.length} 项{fullText && term && scan.failed ? ' · 跳过 ' + scan.failed + ' 篇' : ''}</span>
+      </div>
       <div className={files ? 'search-result-list' : 'command-list'} role="listbox" id="picker-results" ref={list} aria-label={title}>
-        {matches.map(({ label, detail, icon: ItemIcon }, i) => (
+        {matches.map(({ label, detail, icon: ItemIcon, snippet, line }, i) => (
           <button key={files ? detail : label} type="button" role="option" id={'choice-' + i} aria-selected={i === selected}
             tabIndex={-1} onMouseMove={() => setIndex(i)} onClick={() => choose(matches[i])} title={detail}>
-            <ItemIcon size={18} /><span><strong>{label}</strong><small>{detail}</small></span>
+            <ItemIcon size={18} /><span><strong>{label}</strong><small>{detail}{line ? ' · 第 ' + line + ' 行' : ''}</small>
+              {snippet && <small className="match-snippet">{snippet}</small>}</span>
             {!files && shortcuts[label] && <kbd>{shortcuts[label]}</kbd>}
           </button>
         ))}
       </div>
       {!matches.length && <div className="picker-empty"><SearchX size={30} />
-        <strong>{items.length ? '没有匹配的' + (files ? '文档' : '命令') : '文件夹中还没有文档'}</strong>
+        <strong>{pending ? '正在搜索…' : fullText && !term ? '输入关键词，搜索此文件夹内的 Markdown 原文' : items.length ? '没有匹配的' + (files ? '文档' : '命令') : '文件夹中还没有文档'}</strong>
         {query && <button type="button" onClick={() => { update(''); input.current.focus(); }}>清空关键词</button>}
       </div>}
-      <footer><kbd>↑</kbd><kbd>↓</kbd>选择<kbd><CornerDownLeft size={13} /></kbd>{files ? '打开' : '执行'}</footer>
+      <footer><kbd>↑</kbd><kbd>↓</kbd>选择<kbd><CornerDownLeft size={13} /></kbd>{fullText ? '在源码中定位' : files ? '打开' : '执行'}</footer>
     </Modal>
   );
 }
 
 export function FileDialog({ dialog, onSubmit, onClose, location }) {
   const [value, setValue] = useState(dialog.value || '');
+  const [template, setTemplate] = useState('plain');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const rename = dialog.type === 'rename';
@@ -199,7 +240,7 @@ export function FileDialog({ dialog, onSubmit, onClose, location }) {
     if (disabled) return;
     setBusy(true);
     try {
-      await onSubmit(value);
+      await onSubmit(value, template);
     } catch (error) {
       setError(fileErrorMessage(error));
     } finally {
@@ -220,7 +261,17 @@ export function FileDialog({ dialog, onSubmit, onClose, location }) {
               onChange={(event) => { setError(''); setValue(event.target.value); }} />
           </label>
           <p className="file-location" title={location}><Folder size={16} />{location}</p>
-          {!folder && !rename && <p>未填写扩展名时会自动添加 .md</p>}
+          {!folder && !rename && <>
+            <p>未填写扩展名时会自动添加 .md</p>
+            <div className="template-options">
+              <strong>文档模板</strong>
+              <div className="choice-buttons" role="group" aria-label="文档模板">
+                {[['plain', '空白'], ['diary', '日记'], ['meeting', '会议纪要'], ['study', '学习笔记']].map(([id, text]) =>
+                  <button key={id} type="button" aria-pressed={id === template} className={id === template ? 'active' : ''}
+                    onClick={() => setTemplate(id)}>{text}</button>)}
+              </div>
+            </div>
+          </>}
           {rename && dialog.node?.children?.length > 0 && <p>子页面的路径也会一并更新。</p>}
         </>}
         {issue && <p role="alert">{issue}</p>}

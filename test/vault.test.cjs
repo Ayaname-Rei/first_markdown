@@ -21,7 +21,7 @@ test('opening a file grants access only to that file', async (t) => {
   const { vault, relativePath } = await prepareDocumentOpen(path.join(dir, '随笔.md'));
   assert.deepEqual(vault.tree.children.map((child) => child.relativePath), ['随笔.md']);
   assert.equal((await readDocument(dir, relativePath)).content, '原始内容');
-  await writeDocument(dir, relativePath, '字');
+  await writeDocument(dir, relativePath, '字', (await readDocument(dir, relativePath)).revision);
   assert.equal((await readDocument(dir, relativePath)).content, '字');
   await assert.rejects(readDocument(dir, '第二篇.markdown'));
   await assert.rejects(createDocument(dir, '', '第三篇'));
@@ -101,4 +101,54 @@ test('saving a copy can recover a missing source without recreating it', async (
   await writeChosenFile(copy, '最新内容');
   assert.equal(await fs.readFile(copy, 'utf8'), '最新内容');
   await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+});
+
+test('autosave detects same-size external edits and keeps both versions available', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  const name = '随笔.md';
+  const start = await readDocument(root, name);
+  await fs.writeFile(path.join(root, name), '外部内容');
+  await fs.utimes(path.join(root, name), new Date(), new Date(start.modifiedAt));
+  const stale = await writeDocument(root, name, '草稿', start.revision);
+  assert.equal(stale.conflict, true);
+  assert.equal((await readDocument(root, name)).content, '外部内容');
+  assert.equal((await writeDocument(root, name, '无版本')).conflict, true);
+  const current = await readDocument(root, name);
+  const next = await writeDocument(root, name, '新稿', current.revision);
+  assert.equal(next.revision, (await readDocument(root, name)).revision);
+  await writeDocument(root, name, '', next.revision);
+  assert.equal((await readDocument(root, name)).content, '');
+});
+
+test('files with invalid UTF-8 cannot be silently rewritten as replacement characters', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  await fs.writeFile(path.join(root, '随笔.md'), Buffer.from([0xff, 0x80]));
+  await assert.rejects(readDocument(root, '随笔.md'), /UTF-8/);
+});
+
+test('image attachments stay within an explicitly opened workspace', async (t) => {
+  const { readImage, storeImage } = require('../electron/images.cjs');
+  const root = await fixture(t);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  await prepareDocumentOpen(path.join(root, '随笔.md'));
+  await assert.rejects(storeImage(root, '随笔.md', png));
+  await grantFolder(root);
+  const child = await createDocument(root, '', '笔记', '随笔.md');
+  const ref = await storeImage(root, child.relativePath, png);
+  assert.ok(ref.startsWith('../.inkspace-images/'));
+  assert.equal(await readImage(root, child.relativePath, ref), 'data:image/png;base64,' + png.toString('base64'));
+  for (const invalid of ['https://example.com/a.png', '../../outside.png', 'file:///a.png', '笔记.md']) {
+    await assert.rejects(readImage(root, child.relativePath, invalid));
+  }
+  await assert.rejects(storeImage(root, child.relativePath, Buffer.from('text')));
+});
+
+test('templates apply only on creation and do not change an existing file', async (t) => {
+  const root = await grantFolder(await fixture(t));
+  const file = await createDocument(root, '', '研讨会', '', 'meeting');
+  const text = (await readDocument(root, file.relativePath)).content;
+  assert.ok(text.startsWith('# 研讨会'));
+  assert.ok(text.includes('## 会议结论'));
+  await assert.rejects(createDocument(root, '', '研讨会', '', 'diary'));
+  assert.equal((await readDocument(root, file.relativePath)).content, text);
 });

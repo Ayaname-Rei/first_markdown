@@ -80,14 +80,14 @@ export function FindBar({ request, mode, editor, markdown, source, contentRef, o
     const observer = new MutationObserver(refresh);
     observer.observe(root.querySelector('.preview-pane'), { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [query, sensitive, markdown, contentRef, preview]);
+  }, [query, sensitive, markdown, contentRef, preview, mode]);
 
   useLayoutEffect(() => {
     if (raw) {
       source?.highlight(matches, current);
       return () => source?.highlight([], -1);
     }
-    if (preview || (editor && !editor.isDestroyed)) {
+    if (preview || (editor && !editor.isDestroyed && editor.view.dom.isConnected)) {
       return showRanges(matches, current, editor, contentRef.current);
     }
   }, [matches, current, editor, raw, preview, source, contentRef]);

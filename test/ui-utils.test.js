@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fileErrorMessage, filterOptions, flattenFiles, nameError, normalizeLink } from '../src/ui-utils.js';
+import { fileErrorMessage, filterOptions, flattenFiles, nameError, normalizeLink, pageCandidates } from '../src/ui-utils.js';
 
 test('file name feedback checks Windows restrictions and visible page names', () => {
   for (const name of ['山居笔记', '文稿.md', '一.二.markdown', '2026-03-01']) assert.equal(nameError(name, false), '');
@@ -36,4 +36,16 @@ test('search includes all pages, nested paths and multiple query terms', () => {
   assert.equal(filterOptions(items, '归档 note').length, 30);
   assert.equal(filterOptions(items, 'note-29 文档')[0].detail, '归档/Note-29.md');
   assert.equal(filterOptions(items, '不存在').length, 0);
+});
+
+test('wiki links resolve only against visible pages and preserve ambiguous choices', () => {
+  const tree = { kind: 'folder', children: [
+    { kind: 'file', name: '资料.md', relativePath: '资料.md', children: [
+      { kind: 'file', name: '提纲.markdown', relativePath: '资料/提纲.markdown' },
+    ] },
+    { kind: 'file', name: '提纲.md', relativePath: '提纲.md' },
+  ] };
+  assert.equal(pageCandidates(tree, '提纲').length, 2);
+  assert.equal(pageCandidates(tree, '资料/提纲')[0].relativePath, '资料/提纲.markdown');
+  assert.deepEqual(pageCandidates(tree, '../提纲'), []);
 });

@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "dist:win": "npm run build && electron-builder --win nsis portable",
     "test": "node --test",
-    "test:ui": "npm run build && node scripts/editor-smoke.cjs"
+    "test:ui": "npm run build && node scripts/editor-smoke.cjs && node scripts/document-safety.cjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -21,8 +21,10 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.5",
+    "@tiptap/core": "^3.35.3",
     "@tiptap/extension-highlight": "^3.35.3",
     "@tiptap/extension-link": "^3.35.3",
+    "@tiptap/extension-paragraph": "^3.35.3",
     "@tiptap/extension-placeholder": "^3.35.3",
     "@tiptap/extension-table": "^3.35.3",
     "@tiptap/extension-table-cell": "^3.35.3",

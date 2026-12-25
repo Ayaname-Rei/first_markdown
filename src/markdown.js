@@ -1,20 +1,6 @@
 import DOMPurify from 'dompurify';
 import katex from 'katex';
-import { marked } from 'marked';
-
-marked.setOptions({
-  gfm: true,
-  breaks: true,
-});
-
-// Keep wide tables independently scrollable without moving the rest of the preview.
-const renderer = new marked.Renderer();
-renderer.table = function (token) {
-  return '<div class="tableWrapper">' + marked.Renderer.prototype.table.call(this, token) + '</div>';
-};
-
-const MATH_TOKEN = 'INKSPACE_MATH_TOKEN_';
-const BLOCK_TOKEN = 'INKSPACE_BLOCK_TOKEN_';
+import { Marked, marked } from 'marked';
 
 function escapeHtml(value) {
   return String(value || '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -30,121 +16,117 @@ function renderFormula(source, displayMode = false) {
   }
 }
 
-function replaceMath(source, blocks) {
-  const parts = String(source || '').split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g);
-  return parts.map((part, index) => {
-    if (index % 2 === 1) return part;
-    let next = part.replace(/^\s*\$\$\s*\r?\n([\s\S]*?)\r?\n\s*\$\$\s*$/gm, (_match, formula) => {
-      const token = `${BLOCK_TOKEN}${blocks.length}__`;
-      blocks.push({ token, html: `<div class="math-block" aria-label="数学公式">${renderFormula(formula, true)}</div>` });
-      return `\n\n${token}\n\n`;
-    });
-    next = next.replace(/(?<!\\)\$(?!\$)([^$\n]+?)(?<!\\)\$(?!\$)/g, (_match, formula) => {
-      const token = `${MATH_TOKEN}${blocks.length}__`;
-      blocks.push({ token, html: `<span class="math-inline" aria-label="数学公式">${renderFormula(formula)}</span>` });
-      return token;
-    });
-    return next;
-  }).join('');
-}
-
-function replaceFrontmatter(source, blocks) {
-  const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
-  if (!match) return source;
-  const rows = match[1].split(/\r?\n/).map((line) => {
-    const separator = line.indexOf(':');
-    if (separator < 1) return '';
-    const key = line.slice(0, separator).trim();
-    const value = line.slice(separator + 1).trim();
-    return key ? `<div><span>${escapeHtml(key)}</span><code>${escapeHtml(value)}</code></div>` : '';
-  }).filter(Boolean).join('');
-  const token = `${BLOCK_TOKEN}${blocks.length}__`;
-  blocks.push({ token, html: `<section class="markdown-frontmatter" aria-label="文档属性">${rows}</section>` });
-  return `${token}\n\n${source.slice(match[0].length)}`;
-}
-
-function replaceCallouts(source, blocks) {
-  const lines = String(source || '').split(/\r?\n/);
-  const output = [];
-  for (let index = 0; index < lines.length;) {
-    const header = /^>\s*\[!([A-Za-z]+)\]([+-])?\s*(.*)$/.exec(lines[index]);
-    if (!header) {
-      output.push(lines[index]);
-      index += 1;
-      continue;
-    }
-    const body = [];
-    index += 1;
-    while (index < lines.length && /^>\s?/.test(lines[index])) {
-      body.push(lines[index].replace(/^>\s?/, ''));
-      index += 1;
-    }
-    const type = header[1].toLowerCase();
-    const title = header[3] || type[0].toUpperCase() + type.slice(1);
-    const allowedTypes = new Set(['note', 'info', 'tip', 'success', 'important', 'warning', 'caution', 'quote', 'example']);
-    const safeType = allowedTypes.has(type) ? type : 'note';
-    const bodyHtml = renderMarkdown(body.join('\n'));
-    const token = `${BLOCK_TOKEN}${blocks.length}__`;
-    blocks.push({ token, html: `<aside class="markdown-callout callout-${safeType}" data-callout="${safeType}"><strong>${escapeHtml(title)}</strong><div>${bodyHtml}</div></aside>` });
-    output.push(token, '');
-  }
-  return output.join('\n');
-}
-
-function replaceFootnotes(source, blocks) {
+// Run custom syntax in the lexer. Marked consumes fenced/indented code and
+// code spans first, so examples are never rewritten by a global substitution.
+function parserForDocument() {
   const definitions = new Map();
-  const withoutDefinitions = String(source || '').replace(/^\[\^([^\]]+)\]:\s*(.+)$/gm, (_match, id, text) => {
-    definitions.set(id, text.trim());
-    return '';
+  const references = [];
+  const renderer = new marked.Renderer();
+  renderer.table = function (token) {
+    return '<div class="tableWrapper">' + marked.Renderer.prototype.table.call(this, token) + '</div>';
+  };
+  renderer.image = ({ text, href }) =>
+    '<span class="verbatim-inline image-ref" data-note-image="' + escapeHtml(href)
+    + '" data-alt="' + escapeHtml(text) + '" title="' + escapeHtml(href) + '">图片 · ' + escapeHtml(text || '未命名') + '</span>';
+  const parser = new Marked({
+    gfm: true, breaks: true, renderer,
+    extensions: [
+      {
+        name: 'formulaBlock', level: 'block',
+        start: (src) => src.search(/^ {0,3}\$\$[ \t]*\n/m),
+        tokenizer(src) {
+          const match = /^ {0,3}\$\$[ \t]*\n([\s\S]*?)\n[ \t]*\$\$[ \t]*(?:\n|$)/.exec(src);
+          if (match) return { type: 'formulaBlock', raw: match[0], formula: match[1] };
+        },
+        renderer: ({ formula }) => '<div class="math-block" aria-label="数学公式">' + renderFormula(formula, true) + '</div>',
+      },
+      {
+        name: 'formulaInline', level: 'inline', start: (src) => src.indexOf('$'),
+        tokenizer(src) {
+          const match = /^\$(?!\$)((?:\\.|[^$\n\\])+?)\$(?!\$)/.exec(src);
+          if (match) return { type: 'formulaInline', raw: match[0], formula: match[1] };
+        },
+        renderer: ({ formula }) => '<span class="math-inline" aria-label="数学公式">' + renderFormula(formula) + '</span>',
+      },
+      {
+        name: 'pageLink', level: 'inline', start: (src) => src.indexOf('[['),
+        tokenizer(src) {
+          const match = /^\[\[([^\]|#\n]+)(?:\|([^\]\n]+))?\]\]/.exec(src);
+          if (match && match[1].trim()) return { type: 'pageLink', raw: match[0],
+            page: match[1].trim(), label: (match[2] || match[1]).trim() };
+        },
+        renderer: ({ page, label }) => '<a class="wiki-link" href="#page-' + encodeURIComponent(page)
+          + '" title="打开 ' + escapeHtml(page) + '">' + escapeHtml(label) + '</a>',
+      },
+      {
+        name: 'noticeBlock', level: 'block', start: (src) => src.search(/^> *\[!/m),
+        tokenizer(src) {
+          const header = /^> *\[!([a-z]+)\][+-]?[ \t]*([^\n]*)(?:\n|$)/i.exec(src);
+          if (!header) return;
+          const body = /^(?:>[^\n]*(?:\n|$))*/.exec(src.slice(header[0].length))[0];
+          const type = header[1].toLowerCase();
+          const kind = /^(note|info|tip|success|important|warning|caution|quote|example)$/.test(type) ? type : 'note';
+          const title = header[2] || type[0].toUpperCase() + type.slice(1);
+          return { type: 'noticeBlock', raw: header[0] + body, title, kind,
+            tokens: this.lexer.blockTokens(body.replace(/^> ?/gm, ''), []) };
+        },
+        renderer({ title, kind, tokens }) {
+          return '<aside class="markdown-callout callout-' + kind + '" data-callout="' + kind
+            + '"><strong>' + escapeHtml(title) + '</strong><div>' + this.parser.parse(tokens) + '</div></aside>';
+        },
+      },
+      {
+        name: 'footnoteDefinition', level: 'block', start: (src) => src.search(/^\[\^/m),
+        tokenizer(src) {
+          const match = /^\[\^([^\]\n]+)\]:[ \t]*([^\n]+)(?:\n|$)/.exec(src);
+          if (!match) return;
+          definitions.set(match[1], match[2].trim());
+          return { type: 'footnoteDefinition', raw: match[0] };
+        },
+        renderer: () => '',
+      },
+      {
+        name: 'footnoteReference', level: 'inline', start: (src) => src.indexOf('[^'),
+        tokenizer(src) {
+          const match = /^\[\^([^\]\n]+)\]/.exec(src);
+          if (match) return { type: 'footnoteReference', raw: match[0], id: match[1] };
+        },
+        renderer({ raw, id }) {
+          if (!definitions.has(id)) return escapeHtml(raw);
+          const index = references.indexOf(id);
+          const n = index < 0 ? references.push(id) : index + 1;
+          return '<sup class="footnote-ref"><a ' + (index < 0 ? 'id="ref-' + n + '" ' : '')
+            + 'href="#fn-' + n + '">[' + n + ']</a></sup>';
+        },
+      },
+    ],
   });
-  if (!definitions.size) return withoutDefinitions;
-  let body = withoutDefinitions;
-  const used = [];
-  body = body.replace(/\[\^([^\]]+)\]/g, (_match, id) => {
-    if (!definitions.has(id)) return _match;
-    const number = used.indexOf(id) >= 0 ? used.indexOf(id) + 1 : used.push(id);
-    const token = `${MATH_TOKEN}footnote_${id}__`;
-    blocks.push({ token, html: `<sup class="footnote-ref"><a href="#fn-${escapeHtml(id)}">[${number}]</a></sup>` });
-    return token;
-  });
-  const items = used.map((id) => `<li id="fn-${escapeHtml(id)}">${escapeHtml(definitions.get(id))}</li>`).join('');
-  if (items) {
-    const token = `${BLOCK_TOKEN}${blocks.length}__`;
-    blocks.push({ token, html: `<section class="markdown-footnotes" aria-label="脚注"><ol>${items}</ol></section>` });
-    body += `\n\n${token}`;
-  }
-  return body;
-}
-
-function replaceWikiLinks(source) {
-  const parts = String(source || '').split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g);
-  return parts.map((part, index) => {
-    if (index % 2 === 1) return part;
-    return part.replace(/\[\[([^\]|#]+)(?:\|([^\]]+))?\]\]/g, (_match, target, label) => {
-      const page = String(target || '').trim();
-      const text = String(label || page).trim();
-      if (!page) return _match;
-      return `<a class="wiki-link" href="#page-${encodeURIComponent(page)}" title="本地页面链接">${escapeHtml(text)}</a>`;
-    });
-  }).join('');
-}
-
-function prepareMarkdown(markdown) {
-  const blocks = [];
-  let source = replaceFrontmatter(String(markdown || ''), blocks);
-  source = replaceCallouts(source, blocks);
-  source = replaceFootnotes(source, blocks);
-  source = replaceWikiLinks(source);
-  source = replaceMath(source, blocks);
-  return { source, blocks };
+  return (source) => {
+    let html = parser.parse(source);
+    if (references.length) {
+      const items = references.map((id, i) => '<li id="fn-' + (i + 1) + '">[' + (i + 1) + '] '
+        + escapeHtml(definitions.get(id)) + ' <a href="#ref-' + (i + 1) + '" aria-label="返回正文">↩</a></li>');
+      html += '<section class="markdown-footnotes" aria-label="脚注"><ol>' + items.join('') + '</ol></section>';
+    }
+    return html;
+  };
 }
 
 export function renderMarkdown(markdown) {
-  const prepared = prepareMarkdown(markdown);
-  let raw = marked.parse(prepared.source, { renderer });
-  prepared.blocks.forEach(({ token, html }) => {
-    raw = raw.replaceAll(`<p>${token}</p>`, html).replaceAll(token, html);
-  });
+  let source = String(markdown || '');
+  const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
+  let header = '';
+  if (match) {
+    const rows = match[1].split(/\r?\n/).map((line) => {
+      const split = line.indexOf(':');
+      const key = split < 1 ? '' : line.slice(0, split).trim();
+      return '<div><span>' + escapeHtml(key) + '</span><code>' + escapeHtml(line.slice(key ? split + 1 : 0).trim()) + '</code></div>';
+    }).join('');
+    header = '<section class="markdown-frontmatter" aria-label="文档属性">' + rows + '</section>';
+    source = source.slice(match[0].length);
+  }
+  const raw = header + parserForDocument()(source);
+
   return DOMPurify.sanitize(raw, {
     ALLOWED_TAGS: [
       'a', 'annotation', 'aside', 'b', 'blockquote', 'br', 'code', 'del', 'div', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',

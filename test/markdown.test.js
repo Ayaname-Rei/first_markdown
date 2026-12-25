@@ -17,3 +17,8 @@ test('outline skips metadata and fenced code, preserving repeated headings', () 
   assert.equal(headings[0].offset, text.indexOf('# 文档'));
   assert.equal(headings[2].offset, text.lastIndexOf('## 重复'));
 });
+
+test('outline offsets still include reference definitions before a heading', () => {
+  const text = '# 笔记\n\n[ref]: https://example.org\n\n[^1]: 脚注\n\n## 下一节\n';
+  assert.equal(extractHeadings(text).at(-1).offset, text.indexOf('## 下一节'));
+});

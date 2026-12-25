@@ -8,6 +8,9 @@ export function extractHeadings(markdown) {
   const metadata = /^\uFEFF?---\n[\s\S]*?\n---(?:\n|$)/.exec(source);
   let offset = metadata?.[0].length || 0;
   for (const block of marked.lexer(source.slice(offset))) {
+    // Reference definitions are recorded as links and omitted from the token list.
+    const rawOffset = source.indexOf(block.raw, offset);
+    if (rawOffset >= 0) offset = rawOffset;
     marked.walkTokens([block], (token) => {
       if (token.type === 'heading') {
         headings.push({

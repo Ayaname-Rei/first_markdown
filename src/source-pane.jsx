@@ -34,6 +34,9 @@ const matchField = StateField.define({
 
 function sourceActions(view) {
   return {
+    blockTop(offset) {
+      return view.lineBlockAt(Math.min(offset, view.state.doc.length)).top + view.documentPadding.top;
+    },
     selectedText() {
       const { from, to } = view.state.selection.main;
       return view.state.sliceDoc(from, to);
@@ -96,7 +99,7 @@ export default function SourcePane({ markdown: initialText, onChange, onCursor, 
             const text = doc.toString();
             handlers.current.onChange(crlf ? text.replaceAll('\n', '\r\n') : text);
           }
-          handlers.current.onCursor(offset);
+          handlers.current.onCursor(offset, update.state.sliceDoc(selection.main.from, selection.main.to));
         }),
       ],
     });

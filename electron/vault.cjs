@@ -1,6 +1,9 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 
+const { createHash } = require('node:crypto');
+const revision = (data) => createHash('sha256').update(data).digest('hex');
+
 const folders = new Set();
 const documents = new Set();
 const isMarkdownPath = (filePath) => /\.(md|markdown)$/i.test(filePath);
@@ -94,13 +97,16 @@ async function readDocument(root, relativePath) {
   try {
     const stats = await handle.stat();
     if (!stats.isFile()) throw new Error('请选择 Markdown 文件。');
-    return { content: await handle.readFile('utf8'), modifiedAt: stats.mtimeMs, size: stats.size };
+    const bytes = await handle.readFile();
+    const content = bytes.toString('utf8');
+    if (!Buffer.from(content).equals(bytes)) throw new Error('此文件不是有效的 UTF-8 文本，请转换编码后再打开。');
+    return { content, revision: revision(bytes), modifiedAt: stats.mtimeMs, size: stats.size };
   } finally {
     await handle.close();
   }
 }
 
-async function writeDocument(root, relativePath, content) {
+async function writeDocument(root, relativePath, content, expectedRevision) {
   if (typeof content !== 'string') throw new Error('文档内容必须为文本。');
   const file = await resolveInVault(root, relativePath, { document: true });
   // r+ never recreates a note removed while an autosave was pending.
@@ -108,10 +114,24 @@ async function writeDocument(root, relativePath, content) {
   try {
     const stats = await handle.stat();
     if (!stats.isFile() || stats.nlink !== 1) throw new Error('不能写入此文件，请另存为。');
-    await handle.writeFile(content, 'utf8');
-    await handle.truncate(Buffer.byteLength(content));
+    // Check the bytes, not just timestamp/size. Also verify the path still names
+    // this handle: sync clients often replace a file instead of editing in place.
+    const disk = await handle.readFile();
+    const current = await fs.lstat(file);
+    if (current.dev !== stats.dev || current.ino !== stats.ino || current.size !== disk.length
+        || current.mtimeMs !== stats.mtimeMs || revision(disk) !== expectedRevision) {
+      return { conflict: true };
+    }
+    const bytes = Buffer.from(content);
+    // readFile moved the descriptor offset. Always write at explicit offsets.
+    for (let at = 0; at < bytes.length;) {
+      const { bytesWritten } = await handle.write(bytes, at, bytes.length - at, at);
+      if (!bytesWritten) throw new Error('写入中断，请另存副本。');
+      at += bytesWritten;
+    }
+    await handle.truncate(bytes.length);
     const saved = await handle.stat();
-    return { modifiedAt: saved.mtimeMs, size: saved.size };
+    return { revision: revision(bytes), modifiedAt: saved.mtimeMs, size: saved.size };
   } finally {
     await handle.close();
   }
@@ -121,7 +141,13 @@ function shouldSkipDirectory(name) {
   return name === 'node_modules' || name.startsWith('.');
 }
 
-async function createDocument(root, folderPath, name, parentRelativePath = '') {
+const templates = new Map([
+  ['diary', '## 今天发生了什么\n\n\n## 今日感受\n\n\n## 明日计划\n\n- [ ] \n'],
+  ['meeting', '## 参会人员\n\n\n## 讨论要点\n\n\n## 会议结论\n\n\n## 待办事项\n\n- [ ] \n'],
+  ['study', '## 学习目标\n\n\n## 核心概念\n\n\n## 示例与思考\n\n\n## 待复习\n\n- [ ] \n'],
+]);
+
+async function createDocument(root, folderPath, name, parentRelativePath = '', template = 'plain') {
   const leaf = safeLeafName(name);
   const filename = isMarkdownPath(leaf) ? leaf : leaf + '.md';
   pageChildrenFolder(filename);
@@ -134,7 +160,7 @@ async function createDocument(root, folderPath, name, parentRelativePath = '') {
     await resolveInVault(root, relativeToVault(root, folder));
   }
   const file = path.join(folder, filename);
-  await fs.writeFile(file, '# ' + path.parse(filename).name + '\n\n', { encoding: 'utf8', flag: 'wx' });
+  await fs.writeFile(file, '# ' + path.parse(filename).name + '\n\n' + (templates.get(template) || ''), { encoding: 'utf8', flag: 'wx' });
   return { relativePath: relativeToVault(root, file), name: filename };
 }
 

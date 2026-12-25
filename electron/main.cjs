@@ -8,6 +8,7 @@ const {
   resolveInVault, readDocument, writeDocument, createDocument, createFolder, shouldSkipDirectory,
   renameNode, deleteNode,
 } = require('./vault.cjs');
+const { storeImage, readImage } = require('./images.cjs');
 const MAX_VAULT_NODES = 10000;
 const MAX_EXPORT_TEXT_LENGTH = 5 * 1024 * 1024;
 const DEFAULT_PREFERENCES = {
@@ -208,14 +209,14 @@ async function openDocumentDialog() {
   return prepareDocumentOpen(result.filePaths[0]);
 }
 
-async function saveDocumentAs(rootPath, relativePath, content) {
+async function saveDocumentAs(rootPath, relativePath, content, copyOnly) {
   // Saving a copy must still work when the source was removed outside Inkspace.
   const sourcePath = authorizedPath(rootPath, relativePath, { document: true });
   if (typeof content !== 'string') throw new Error('文档内容必须为文本。');
 
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: '另存为',
-    defaultPath: sourcePath,
+    title: copyOnly ? '另存副本' : '另存为',
+    defaultPath: copyOnly ? sourcePath.replace(/\.(md|markdown)$/i, ' - 副本.$1') : sourcePath,
     filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
     properties: ['showOverwriteConfirmation'],
   });
@@ -224,7 +225,16 @@ async function saveDocumentAs(rootPath, relativePath, content) {
   const destination = path.resolve(result.filePath);
   if (!isMarkdownPath(destination)) throw new Error('请使用 .md 或 .markdown 扩展名。');
 
-  await writeChosenFile(destination, content);
+  if (copyOnly) {
+    try {
+      await fs.writeFile(destination, content, { flag: 'wx' });
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new Error('副本不能覆盖已有文件，请选择新的文件名。');
+      throw error;
+    }
+  } else {
+    await writeChosenFile(destination, content);
+  }
   return prepareDocumentOpen(destination);
 }
 
@@ -239,7 +249,7 @@ function escapeHtml(value) {
 }
 
 function createExportHtml(title, contentHtml) {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"><title>${escapeHtml(title)}</title><style>body{max-width:820px;margin:48px auto;padding:0 42px;color:#37352f;background:#fff;font:16px/1.7 -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI","Noto Sans CJK SC",sans-serif}h1{font-size:2em;margin:0 0 .7em}h2{margin-top:1.8em}h3{margin-top:1.45em}h4,h5,h6{margin-top:1.25em}a{color:#2383e2;text-decoration:underline}blockquote{margin:1.2em 0;padding-left:1em;border-left:3px solid #d9d9d7;color:#787774}pre{overflow:auto;padding:14px;border-radius:3px;background:#f7f7f5}code{font-family:"Cascadia Mono",Consolas,monospace}table{width:100%;border-collapse:collapse}td,th{padding:7px 9px;border:1px solid #e9e9e7;text-align:left}th{background:#f7f7f5}.math-inline{display:inline-block;font-family:"Cambria Math","STIX Two Math",serif;vertical-align:-.12em}.math-block{display:block;overflow-x:auto;margin:1.25em 0;padding:.75em 1em;border:1px solid #e9e9e7;border-radius:4px;background:#f7f7f5;text-align:center}.math-block math{font-size:1.08em}.markdown-frontmatter{display:grid;gap:4px;margin:0 0 1.5em;padding:10px 12px;border:1px solid #e9e9e7;border-left:3px solid #2383e2;border-radius:4px;background:#fafaf9;font-size:12px}.markdown-frontmatter div{display:flex;gap:10px}.markdown-frontmatter span{min-width:86px;font-weight:650;color:#787774}.markdown-frontmatter code{background:transparent}.markdown-callout{margin:1.15em 0;padding:11px 13px;border:1px solid #e9e9e7;border-left:3px solid #2383e2;border-radius:4px;background:#fafaf9}.markdown-callout>strong{display:block;margin-bottom:5px;color:#2383e2;font-size:12px;text-transform:uppercase}.markdown-callout>div>:first-child{margin-top:0}.markdown-callout>div>:last-child{margin-bottom:0}.callout-tip,.callout-success{border-left-color:#54a77f}.callout-warning,.callout-caution{border-left-color:#c78635}.markdown-footnotes{margin-top:2.2em;padding-top:.8em;border-top:1px solid #e9e9e7;color:#787774;font-size:.86em}@page{size:A4;margin:18mm}@media print{body{max-width:none;margin:0;padding:0}}</style></head><body>${contentHtml}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"><title>${escapeHtml(title)}</title><style>body{max-width:820px;margin:48px auto;padding:0 42px;color:#37352f;background:#fff;font:16px/1.7 -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI","Noto Sans CJK SC",sans-serif}img{max-width:100%;height:auto}h1{font-size:2em;margin:0 0 .7em}h2{margin-top:1.8em}h3{margin-top:1.45em}h4,h5,h6{margin-top:1.25em}a{color:#2383e2;text-decoration:underline}blockquote{margin:1.2em 0;padding-left:1em;border-left:3px solid #d9d9d7;color:#787774}pre{overflow:auto;padding:14px;border-radius:3px;background:#f7f7f5}code{font-family:"Cascadia Mono",Consolas,monospace}table{width:100%;border-collapse:collapse}td,th{padding:7px 9px;border:1px solid #e9e9e7;text-align:left}th{background:#f7f7f5}.math-inline{display:inline-block;font-family:"Cambria Math","STIX Two Math",serif;vertical-align:-.12em}.math-block{display:block;overflow-x:auto;margin:1.25em 0;padding:.75em 1em;border:1px solid #e9e9e7;border-radius:4px;background:#f7f7f5;text-align:center}.math-block math{font-size:1.08em}.markdown-frontmatter{display:grid;gap:4px;margin:0 0 1.5em;padding:10px 12px;border:1px solid #e9e9e7;border-left:3px solid #2383e2;border-radius:4px;background:#fafaf9;font-size:12px}.markdown-frontmatter div{display:flex;gap:10px}.markdown-frontmatter span{min-width:86px;font-weight:650;color:#787774}.markdown-frontmatter code{background:transparent}.markdown-callout{margin:1.15em 0;padding:11px 13px;border:1px solid #e9e9e7;border-left:3px solid #2383e2;border-radius:4px;background:#fafaf9}.markdown-callout>strong{display:block;margin-bottom:5px;color:#2383e2;font-size:12px;text-transform:uppercase}.markdown-callout>div>:first-child{margin-top:0}.markdown-callout>div>:last-child{margin-bottom:0}.callout-tip,.callout-success{border-left-color:#54a77f}.callout-warning,.callout-caution{border-left-color:#c78635}.markdown-footnotes{margin-top:2.2em;padding-top:.8em;border-top:1px solid #e9e9e7;color:#787774;font-size:.86em}@page{size:A4;margin:18mm}@media print{body{max-width:none;margin:0;padding:0}}</style></head><body>${contentHtml}</body></html>`;
 }
 
 async function chooseExportPath(defaultName, extension, label) {
@@ -468,15 +478,17 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   );
   createApplicationMenu();
 
+  ipcMain.handle('image:read', (_event, root, note, href) => readImage(root, note, href));
+  ipcMain.handle('image:store', (_event, root, note, bytes) => storeImage(root, note, bytes));
   ipcMain.handle('vault:select', openVaultDialog);
   ipcMain.handle('vault:open-recent', (_event, rootPath) => openRecentVault(rootPath));
   ipcMain.handle('vault:list', (_event, rootPath) => getVault(rootPath));
   ipcMain.handle('document:select', openDocumentDialog);
   ipcMain.handle('document:new', newDocumentDialog);
   ipcMain.handle('vault:read-document', (_event, rootPath, relativePath) => readDocument(rootPath, relativePath));
-  ipcMain.handle('vault:write-document', (_event, rootPath, relativePath, content) => writeDocument(rootPath, relativePath, content));
-  ipcMain.handle('document:save-as', (_event, rootPath, relativePath, content) => saveDocumentAs(rootPath, relativePath, content));
-  ipcMain.handle('vault:create-document', (_event, rootPath, folderPath, name, parentRelativePath) => createDocument(rootPath, folderPath, name, parentRelativePath));
+  ipcMain.handle('vault:write-document', (_event, rootPath, relativePath, content, revision) => writeDocument(rootPath, relativePath, content, revision));
+  ipcMain.handle('document:save-as', (_event, rootPath, relativePath, content, copyOnly) => saveDocumentAs(rootPath, relativePath, content, copyOnly));
+  ipcMain.handle('vault:create-document', (_event, rootPath, folderPath, name, parentRelativePath, template) => createDocument(rootPath, folderPath, name, parentRelativePath, template));
   ipcMain.handle('vault:create-folder', (_event, rootPath, folderPath, name) => createFolder(rootPath, folderPath, name));
   ipcMain.handle('vault:rename-node', (_event, rootPath, relativePath, name) => renameNode(rootPath, relativePath, name));
   ipcMain.handle('vault:delete-node', (_event, rootPath, relativePath) => deleteNode(rootPath, relativePath, (file) => shell.trashItem(file)));
