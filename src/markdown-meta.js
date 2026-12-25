@@ -1,7 +1,7 @@
 import { marked } from 'marked';
 
 // Keep source positions for the raw editor, including repeated headings.
-// Textarea selection offsets and Marked both use LF line endings.
+// CodeMirror positions and Marked both use LF line endings.
 export function extractHeadings(markdown) {
   const headings = [];
   const source = (markdown || '').replace(/\r\n?/g, '\n');
@@ -27,4 +27,10 @@ export function countWords(markdown) {
     .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, '')
     .replace(/\[([^\]]*)\]\([^)]+\)/g, '$1');
   return plain.replace(/\p{Script=Han}/gu, ' $& ').match(/[\p{L}\p{N}]+/gu)?.length || 0;
+}
+
+export function preserveLineEndings(original, markdown) {
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  const text = markdown.replace(/\r\n?/g, '\n').replaceAll('\n', eol);
+  return original.endsWith('\n') && text && !text.endsWith('\n') ? text + eol : text;
 }

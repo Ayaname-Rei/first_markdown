@@ -11,9 +11,16 @@
     "start": "npm run desktop",
     "preview": "vite preview",
     "dist:win": "npm run build && electron-builder --win nsis portable",
-    "test": "node --test"
+    "test": "node --test",
+    "test:ui": "npm run build && node scripts/editor-smoke.cjs"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
     "@tiptap/extension-highlight": "^3.35.3",
     "@tiptap/extension-link": "^3.35.3",
     "@tiptap/extension-placeholder": "^3.35.3",
@@ -25,6 +32,7 @@
     "@tiptap/extension-task-list": "^3.35.3",
     "@tiptap/extension-underline": "^3.35.3",
     "@tiptap/markdown": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
     "dompurify": "^3.5.2",
@@ -38,6 +46,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^43.10.1",
     "electron-builder": "^26.15.3",
+    "playwright-core": "^1.62.1",
     "vite": "^6.4.6"
   },
   "build": {

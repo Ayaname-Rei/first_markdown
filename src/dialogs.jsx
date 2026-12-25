@@ -17,6 +17,7 @@ const sections = [['外观与排版', Palette], ['快捷键', Keyboard], ['本�
 export const shortcuts = {
   打开文件: 'Ctrl+O', 打开文件夹: 'Ctrl+Shift+O', 新建文档: 'Ctrl+N', 新建文件夹: 'Ctrl+Shift+N',
   保存: 'Ctrl+S', 另存为: 'Ctrl+Shift+S', '导出 Markdown': 'Ctrl+Shift+E', 搜索文件: 'Ctrl+Shift+F',
+  文内查找: 'Ctrl+F', 查找和替换: 'Ctrl+H', 专注写作: 'F8', 退出专注: 'Esc',
   命令面板: 'Ctrl+P', 插入链接: 'Ctrl+K', 加粗: 'Ctrl+B', 斜体: 'Ctrl+I', 下划线: 'Ctrl+U', 插入内容块: '/',
 };
 

@@ -2,6 +2,7 @@
 
 Inkspace uses the following open-source projects. Their package license files remain in node\_modules after installation.
 
+- CodeMirror 6 and Lezer (Markdown source editing and syntax highlighting), with style-mod, crelt and find-cluster-break. MIT licenses and copyright notices are included in [licenses/CodeMirror-MIT.txt](licenses/CodeMirror-MIT.txt).
 - Tiptap and its extensions: MIT. [https://github.com/ueberdosis/tiptap](https://github.com/ueberdosis/tiptap)
 - React and React DOM: MIT. [https://github.com/facebook/react](https://github.com/facebook/react)
 - Vite and the React Vite plugin: MIT. [https://github.com/vitejs/vite](https://github.com/vitejs/vite)

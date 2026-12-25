@@ -144,7 +144,8 @@ function blockTokenizer(src) {
 
 export const BlockMath = Node.create({
   name: 'blockMath',
-  priority: 1100,
+  // Let Paragraph (1000) remain the default block in empty cells and lists.
+  priority: 990,
   group: 'block',
   atom: true,
   selectable: true,

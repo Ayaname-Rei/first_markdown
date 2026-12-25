@@ -41,7 +41,10 @@ import {
   ListOrdered,
   Menu,
   SquareCode,
-  WrapText,
+  Scan,
+  Minimize2,
+  FileSearch,
+  Link2Off,
   ListTree,
   FileClock,
   MoreHorizontal,
@@ -64,11 +67,16 @@ import {
   Underline,
   X,
 } from 'lucide-react';
-import { countWords, extractHeadings } from './markdown-meta';
+import { countWords, extractHeadings, preserveLineEndings } from './markdown-meta';
 import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import './styles.css';
 import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog, shortcuts } from './dialogs';
 
+import { FindBar } from './find-bar';
+import { TableDialog, TableTools } from './table-tools';
+import './writing-tools.css';
+
+const SourcePane = lazy(() => import('./source-pane'));
 const LazyMarkdownPreview = lazy(() => import('./markdown-preview'));
 
 const DEFAULT_PREFERENCES = {
@@ -91,7 +99,7 @@ const SLASH_COMMANDS = [
   { id: 'inline-code', label: '行内代码', detail: '突出显示一小段代码', icon: Code2 },
   { id: 'math', label: '数学公式', detail: '插入块级 LaTeX 公式', icon: Sigma },
   { id: 'rule', label: '分隔线', detail: '插入一条水平分隔线', icon: Minus },
-  { id: 'table', label: '表格', detail: '三列三行表格', icon: Table2 },
+  { id: 'table', label: '表格', detail: '选择行数和列数', icon: Table2 },
 ];
 
 const CODE_BLOCK_LANGUAGES = [
@@ -320,6 +328,12 @@ function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [mode, setMode] = useState('live');
+  const [source, setSource] = useState(null);
+  const [syncScroll, setSyncScroll] = useState(true);
+  const following = useRef(new WeakMap());
+  const [findRequest, setFindRequest] = useState(null);
+  const [focusMode, setFocusMode] = useState(false);
+  const [tableDialog, setTableDialog] = useState(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -338,6 +352,7 @@ function App() {
   const saveTimerRef = useRef();
   const saveChainRef = useRef(Promise.resolve());
   const linkSelectionRef = useRef(null);
+  const richBaseline = useRef(null);
   const openRequestChainRef = useRef(Promise.resolve());
   const closingRef = useRef(false);
   const fileDialogOpenRef = useRef(false);
@@ -372,7 +387,7 @@ function App() {
       Highlight,
       TaskList,
       TaskItem.configure({ nested: true }),
-      Table.configure({ resizable: false }),
+      Table.configure({ resizable: false, renderWrapper: true }),
       TableRow,
       TableHeader,
       TableCell,
@@ -393,14 +408,26 @@ function App() {
     onUpdate: ({ editor: updatedEditor, transaction }) => {
       const current = documentRef.current;
       if (!current || current.session !== activeDocument?.session || sourceMode) return;
-      const markdown = updatedEditor.getMarkdown();
-      changeContent(transaction.getMeta('formulaEdit') ? markdown : preserveUnchangedMath(current.content, markdown));
+      // Serialization can normalize whitespace and list markers. An undo back
+      // to the original tree should restore the original bytes instead.
+      if (richBaseline.current?.editor !== updatedEditor) {
+        richBaseline.current = { editor: updatedEditor, doc: transaction.before, text: current.content };
+      }
+      const baseline = richBaseline.current;
+      if (updatedEditor.state.doc.eq(baseline.doc)) {
+        changeContent(baseline.text);
+      } else {
+        const markdown = updatedEditor.getMarkdown();
+        const next = transaction.getMeta('formulaEdit') ? markdown : preserveUnchangedMath(current.content, markdown);
+        changeContent(preserveLineEndings(baseline.text, next));
+      }
       setEditorTick((tick) => tick + 1);
+      if (transaction.getMeta('findReplace')) return;
 
       const selection = updatedEditor.state.selection;
       const line = selection.$from.parent.textContent.slice(0, selection.$from.parentOffset);
       const match = /\/([a-zA-Z]*)$/.exec(line);
-      if (match && !updatedEditor.isActive('codeBlock') && !/\S\/[a-zA-Z]*$/.test(line)) {
+      if (match && !updatedEditor.isActive('codeBlock') && !updatedEditor.isActive('table') && !/\S\/[a-zA-Z]*$/.test(line)) {
         setSlashQuery(match[1].toLowerCase());
         setSlashOpen(true);
       } else {
@@ -418,15 +445,31 @@ function App() {
     setCurrentHeading(0);
   }, [mode, activeDocument?.session]);
 
+  useLayoutEffect(() => {
+    setFindRequest(null);
+    richBaseline.current = null;
+    if (!activeDocument) setFocusMode(false);
+  }, [activeDocument?.session]);
+
   function trackReadingPosition(event) {
     if (jumpingToHeading.current) return;
     const viewport = event.target;
-    if (viewport.matches('.markdown-source')) {
-      const preview = contentRef.current.querySelector('.mode-split .markdown-preview');
-      const range = viewport.scrollHeight - viewport.clientHeight;
-      if (preview && range > 0) preview.scrollTop = (viewport.scrollTop / range) * (preview.scrollHeight - preview.clientHeight);
-      return;
+    const fromSource = viewport.matches('.cm-scroller');
+    const fromPreview = viewport.matches('.mode-split .markdown-preview');
+    if (mode === 'split' && syncScroll && (fromSource || fromPreview)) {
+      const expected = following.current.get(viewport);
+      following.current.delete(viewport);
+      // Ignore the paired scroll event, including Chromium's sub-pixel rounding.
+      if (expected == null || Math.abs(viewport.scrollTop - expected) > 1) {
+        const other = contentRef.current.querySelector(fromSource ? '.markdown-preview' : '.cm-scroller');
+        const range = viewport.scrollHeight - viewport.clientHeight;
+        if (other && range > 0) {
+          other.scrollTop = viewport.scrollTop / range * (other.scrollHeight - other.clientHeight);
+          following.current.set(other, other.scrollTop);
+        }
+      }
     }
+    if (fromSource) return;
     if (viewport !== contentRef.current && !viewport.matches('.mode-split .markdown-preview')) return;
     if (sourceMode && viewport === contentRef.current) return;
     const list = viewport.querySelectorAll('h1,h2,h3,h4,h5,h6');
@@ -529,6 +572,38 @@ function App() {
     if (desktop?.signalReady) desktop.signalReady();
   }, []);
 
+  function openFind(replace = false) {
+    if (!activeDocument) return;
+    const selection = window.getSelection();
+    const selected = sourceMode ? source?.selectedText()
+      : mode === 'live' && editor ? editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to, '\n')
+      : contentRef.current?.contains(selection?.anchorNode) ? selection.toString() : '';
+    const seed = selected && selected.length <= 300 && !/[\r\n]/.test(selected) ? selected : '';
+    if (replace && mode === 'preview') setMode('edit');
+    setFindRequest({ replace, seed });
+    setSlashOpen(false);
+    setAppearanceOpen(false);
+    setExportMenuOpen(false);
+    setNodeMenu(null);
+  }
+
+  useEffect(() => {
+    function handleWritingShortcut(event) {
+      if (!activeDocument || event.isComposing || document.querySelector('dialog[open]')) return;
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && (key === 'f' || key === 'h')) {
+        event.preventDefault();
+        event.stopPropagation();
+        openFind(key === 'h');
+      } else if (key === 'f8') {
+        event.preventDefault();
+        setFocusMode((enabled) => !enabled);
+      }
+    }
+    window.addEventListener('keydown', handleWritingShortcut, true);
+    return () => window.removeEventListener('keydown', handleWritingShortcut, true);
+  });
+
   useEffect(() => {
     const handleShortcut = (event) => {
       if (event.isComposing || document.querySelector('dialog[open]')) return;
@@ -563,6 +638,7 @@ function App() {
         saveCurrentDocument();
       }
       if (event.key === 'Escape') {
+        if (!findRequest && !nodeMenu && !slashOpen && !appearanceOpen && !exportMenuOpen) setFocusMode(false);
         setNodeMenu(null);
         setSlashOpen(false);
         setExportMenuOpen(false);
@@ -639,6 +715,8 @@ function App() {
     setNodeMenu(null);
     setNameDialog(null);
     setFormulaDialog(null);
+    setTableDialog(null);
+    setFocusMode(false);
     setSearchOpen(false);
     setLinkDraft(null);
     setSlashOpen(false);
@@ -951,6 +1029,11 @@ function App() {
 
   function runSlashCommand(command) {
     if (!editor) return;
+    if (command.id === 'table') {
+      setSlashOpen(false);
+      setTableDialog('slash');
+      return;
+    }
     if (command.id === 'math') {
       setSlashOpen(false);
       setFormulaDialog({ type: 'blockMath', slash: true });
@@ -972,7 +1055,6 @@ function App() {
     if (command.id === 'code') chain.toggleCodeBlock().run();
     if (command.id === 'inline-code') chain.toggleCode().run();
     if (command.id === 'rule') chain.setHorizontalRule().run();
-    if (command.id === 'table') chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
     setSlashOpen(false);
   }
 
@@ -999,6 +1081,19 @@ function App() {
     } catch {
       setToast('复制失败，请使用 Ctrl/Cmd+C');
     }
+  }
+
+  function applyTable(rows, cols) {
+    const chain = editor.chain().focus();
+    if (tableDialog === 'delete') chain.deleteTable().run();
+    else {
+      if (tableDialog === 'slash') {
+        const { from } = editor.state.selection;
+        chain.deleteRange({ from: from - slashQuery.length - 1, to: from });
+      }
+      chain.insertTable({ rows, cols, withHeaderRow: true }).run();
+    }
+    setTableDialog(null);
   }
 
   function applyFormula(formula, type) {
@@ -1062,13 +1157,7 @@ function App() {
     const container = root.querySelector(previewEnabled ? '.markdown-preview' : '.editor-content');
     const target = container?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];
     if (target) target.scrollIntoView({ block: 'start' });
-    if (sourceMode) {
-      const source = root.querySelector('.markdown-source');
-      const offset = headings[index].offset;
-      source.focus({ preventScroll: true });
-      source.setSelectionRange(offset, offset);
-      scrollSourceToOffset(source, offset);
-    }
+    if (sourceMode) source?.select(headings[index].offset);
     setCurrentHeading(index);
   }
 
@@ -1083,6 +1172,9 @@ function App() {
     { label: '搜索文件', requiresFolder: true, detail: '按文件名或路径查找', icon: Search, action: () => setSearchOpen(true) },
     { label: '新建文档', detail: '创建 Markdown 文件', icon: FilePlus2, action: newNote },
     { label: '新建文件夹', requiresFolder: true, detail: '在工作区创建文件夹', icon: FolderPlus, action: () => openNameDialog('new-folder', selectedFolder || parentPath(activeDocument?.relativePath)) },
+    { label: '文内查找', requiresDocument: true, detail: '在当前文档中查找文字', icon: FileSearch, action: () => openFind() },
+    { label: '查找和替换', requiresDocument: true, detail: '替换当前文档中的文字', icon: Search, action: () => openFind(true) },
+    { label: focusMode ? '退出专注' : '专注写作', requiresDocument: true, detail: '切换两侧面板与格式栏', icon: Scan, action: () => setFocusMode(!focusMode) },
     { label: '保存', requiresDocument: true, detail: '保存到本机', icon: Save, action: saveCurrentDocument },
     { label: '另存为', requiresDocument: true, detail: '另存到其他位置', icon: Save, action: saveDocumentAs },
     { label: '在资源管理器中显示', requiresDocument: true, detail: '定位当前文件', icon: Folder, action: revealActiveDocument },
@@ -1100,7 +1192,7 @@ function App() {
     ? pageChildrenPath(nameDialog.node.relativePath) : nameDialog?.folderPath;
 
   return (
-    <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, !preferences.sidebarOpen && 'sidebar-collapsed')}>
+    <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, (!preferences.sidebarOpen || focusMode) && 'sidebar-collapsed', focusMode && 'focus-mode')}>
       {!vault ? (
         <WelcomeScreen preferences={preferences} onNew={newNote} onOpenFile={openFile}
           onOpenVault={openVault} onOpenRecent={openVault} onOpenDefaultAppSettings={openDefaultAppSettings}
@@ -1166,7 +1258,7 @@ function App() {
           </aside>
           <main className="editor-workspace">
             <header className="document-topbar">
-              {!preferences.sidebarOpen && <IconButton icon={PanelLeftOpen} label={sidebarLabel} onClick={toggleSidebar} />}
+              {!focusMode && !preferences.sidebarOpen && <IconButton icon={PanelLeftOpen} label={sidebarLabel} onClick={toggleSidebar} />}
               <div className="document-crumb">
                 <FolderOpen size={16} />
                 <span title={vault.rootPath}>{vault.tree.name}</span>
@@ -1180,33 +1272,47 @@ function App() {
               </div>
               {activeDocument && (
                 <div className="document-status">
-                  <ModeSwitch mode={mode} onChange={(value) => { setMode(value); setSlashOpen(false); }} />
-                  <div className="appearance-control">
-                    <IconButton icon={Palette} label="页面样式" onClick={() => setAppearanceOpen(!appearanceOpen)} expanded={appearanceOpen} />
-                    {appearanceOpen && <DocumentAppearanceControls view={activeView} onChange={updateDocumentView}
-                      customized={Boolean(Object.keys(activeDocument.viewOverrides || {}).length)}
-                      onReset={() => updateDocumentView(effectiveDocumentView(null, preferences))} />}
-                  </div>
-                  <div className="export-control">
-                    <button type="button" className="export-button" onClick={() => setExportMenuOpen(!exportMenuOpen)} aria-expanded={exportMenuOpen} aria-label="导出文档">
-                      <Download size={16} /><span>导出</span><ChevronDown size={13} />
+                  <IconButton icon={FileSearch} label="文内查找" caption="查找" hint="文内查找 (Ctrl+F)" onClick={() => findRequest ? setFindRequest(null) : openFind()} expanded={Boolean(findRequest)} />
+                  {focusMode ? (
+                    <button type="button" className="exit-focus" title="退出专注 (F8)" onClick={() => setFocusMode(false)}>
+                      <Minimize2 size={16} />退出专注 <kbd>Esc</kbd>
                     </button>
-                    {exportMenuOpen && <ExportMenu onExport={exportActiveDocument} />}
-                  </div>
-                  <IconButton icon={inspectorOpen ? PanelRightClose : PanelRightOpen}
-                    label={inspectorOpen ? '隐藏大纲' : '显示大纲'} onClick={() => setInspectorOpen(!inspectorOpen)} />
+                  ) : <>
+                    <ModeSwitch mode={mode} onChange={(value) => { setMode(value); setSlashOpen(false); }} />
+                    <div className="appearance-control">
+                      <IconButton icon={Palette} label="页面样式" onClick={() => setAppearanceOpen(!appearanceOpen)} expanded={appearanceOpen} />
+                      {appearanceOpen && <DocumentAppearanceControls view={activeView} onChange={updateDocumentView}
+                        customized={Boolean(Object.keys(activeDocument.viewOverrides || {}).length)}
+                        onReset={() => updateDocumentView(effectiveDocumentView(null, preferences))} />}
+                    </div>
+                    <div className="export-control">
+                      <button type="button" className="export-button" onClick={() => setExportMenuOpen(!exportMenuOpen)} aria-expanded={exportMenuOpen} aria-label="导出文档">
+                        <Download size={16} /><span>导出</span><ChevronDown size={13} />
+                      </button>
+                      {exportMenuOpen && <ExportMenu onExport={exportActiveDocument} />}
+                    </div>
+                    <IconButton icon={Scan} label="专注写作" caption="专注" hint="专注写作 (F8)" onClick={() => setFocusMode(true)} />
+                    <IconButton icon={inspectorOpen ? PanelRightClose : PanelRightOpen}
+                      label={inspectorOpen ? '隐藏大纲' : '显示大纲'} onClick={() => setInspectorOpen(!inspectorOpen)} />
+                  </>}
                 </div>
               )}
             </header>
             {activeDocument ? (
               <>
-                <section className={classNames('document-shell', inspectorOpen && 'inspector-visible')} key={activeDocument.session}>
+                <section className={classNames('document-shell', inspectorOpen && !focusMode && 'inspector-visible')} key={activeDocument.session}>
                   <div className="writing-area">
-                    {mode === 'live' && <EditorToolbar editor={editor} tick={editorTick} onAddFormula={() => setFormulaDialog({ type: 'inlineMath' })} onAddLink={openLinkDialog} onCopyCode={copyActiveCodeBlock} />}
+                    {mode === 'live' && !focusMode && <EditorToolbar editor={editor} onTable={() => setTableDialog('new')} tick={editorTick} onAddFormula={() => setFormulaDialog({ type: 'inlineMath' })} onAddLink={openLinkDialog} onCopyCode={copyActiveCodeBlock} />}
+                    {mode === 'live' && !focusMode && editor?.isActive('table') && <TableTools editor={editor} onDelete={() => setTableDialog('delete')} />}
+                    {findRequest && <FindBar request={findRequest} key={mode} mode={mode} editor={editor}
+                      markdown={activeMarkdown} source={source} contentRef={contentRef} onMessage={setToast}
+                      onClose={() => setFindRequest(null)} />}
                     <div className="document-content" ref={contentRef} onScrollCapture={trackReadingPosition}>
                       <div className={classNames('document-body', 'mode-' + mode)}>
-                        {sourceMode && <SourcePane markdown={activeMarkdown} onChange={changeContent}
-                          onCursor={(offset) => setCurrentHeading(Math.max(0, headings.findLastIndex((entry) => entry.offset <= offset)))} />}
+                        {sourceMode && <Suspense fallback={<div className="pane-title">正在加载源码…</div>}>
+                          <SourcePane onReady={setSource} markdown={activeMarkdown} onChange={changeContent}
+                          onCursor={(offset) => setCurrentHeading(Math.max(0, headings.findLastIndex((entry) => entry.offset <= offset)))} />
+                        </Suspense>}
                         {mode === 'live' && (
                           <div className="editor-pane">
                             <EditorContent editor={editor} />
@@ -1214,15 +1320,20 @@ function App() {
                           </div>
                         )}
                         {previewEnabled && <div className="preview-pane">
-                          {mode === 'split' && <div className="pane-title"><Eye size={16} />实时预览</div>}
+                          {mode === 'split' && <div className="pane-title"><Eye size={16} />实时预览
+                            <button type="button" className="sync-scroll" aria-pressed={syncScroll} aria-label="同步滚动"
+                              title={syncScroll ? '关闭同步滚动' : '开启同步滚动'} onClick={() => setSyncScroll(!syncScroll)}>
+                              {syncScroll ? <Link2 size={16} /> : <Link2Off size={16} />}同步滚动
+                            </button>
+                          </div>}
                           <PreviewSurface markdown={previewMarkdown} />
                         </div>}
                       </div>
-                      {!vault.singleFile && <SubpageList pages={activePageNode?.children?.filter((item) => item.kind === 'file') || []} onOpen={openDocument}
+                      {!focusMode && !vault.singleFile && <SubpageList pages={activePageNode?.children?.filter((item) => item.kind === 'file') || []} onOpen={openDocument}
                         onCreate={activePageNode ? () => openNameDialog('new-subpage', parentPath(activeDocument.relativePath), activePageNode) : null} />}
                     </div>
                   </div>
-                  {inspectorOpen && <Inspector headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument} />}
+                  {inspectorOpen && !focusMode && <Inspector headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument} />}
                 </section>
                 <footer className="status-bar">
                   <button type="button" className={classNames('save-indicator', saveState)} onClick={saveCurrentDocument} title="立即保存 (Ctrl+S)" aria-live="polite">
@@ -1253,6 +1364,7 @@ function App() {
         onDefaults={openDefaultAppSettings} onClose={() => setSettingsOpen(false)} />}
       {nameDialog && vault && <FileDialog dialog={nameDialog} location={[vault.tree.name, destination].filter(Boolean).join(' / ')}
         onSubmit={nameDialog.type === 'delete' ? confirmDelete : submitNameDialog} onClose={() => setNameDialog(null)} />}
+      {tableDialog && <TableDialog deleting={tableDialog === 'delete'} onApply={applyTable} onClose={() => setTableDialog(null)} />}
       {formulaDialog && <FormulaDialog initial={formulaDialog} onSubmit={applyFormula} onClose={() => setFormulaDialog(null)} />}
       {linkDraft && <LinkDialog draft={linkDraft} onSubmit={insertLink} onRemove={removeLink}
         onClose={() => { setLinkDraft(null); linkSelectionRef.current = null; }} />}
@@ -1273,8 +1385,13 @@ function DesktopRequired() {
   );
 }
 
-function IconButton({ icon: Icon, label, onClick, expanded, hint }) {
-  return <button className="top-icon" type="button" title={hint || label} aria-label={label} aria-expanded={expanded} onClick={onClick}><Icon size={17} /></button>;
+function IconButton({ icon: Icon, label, onClick, expanded, hint, caption }) {
+  return (
+    <button className={classNames('top-icon', caption && 'caption-button')} type="button"
+      title={hint || label} aria-label={label} aria-expanded={expanded} onClick={onClick}>
+      <Icon size={17} />{caption && <span>{caption}</span>}
+    </button>
+  );
 }
 
 function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, selectedFolder, nodeMenu, onToggleFolder, onOpenFile, onOpenMenu, onCreateFile, onCreateFolder, onCreateSubpage, onRename, onDelete, onReveal }) {
@@ -1361,48 +1478,7 @@ function ModeSwitch({ mode, onChange }) {
   );
 }
 
-function scrollSourceToOffset(input, offset) {
-  // setSelectionRange moves the caret, but Chromium may leave it offscreen.
-  // Measure the prefix with the same font and wrap width, including wrapped CJK lines.
-  const style = getComputedStyle(input);
-  const mirror = input.cloneNode(false);
-  mirror.value = input.value.slice(0, offset) + '|';
-  Object.assign(mirror.style, {
-    position: 'fixed', inset: '0 auto auto 0', visibility: 'hidden', overflow: 'hidden',
-    width: input.clientWidth + 'px', height: '0', padding: '0 ' + style.paddingRight + ' 0 ' + style.paddingLeft,
-  });
-  input.after(mirror);
-  const top = mirror.scrollHeight - parseFloat(style.lineHeight);
-  mirror.remove();
-  input.scrollTo({ top, left: 0 });
-}
-
-function SourcePane({ markdown, onChange, onCursor }) {
-  const [wrap, setWrap] = useState(true);
-  const [position, setPosition] = useState({ line: 1, column: 1 });
-  function updatePosition({ currentTarget: input }) {
-    const offset = input.selectionStart;
-    onCursor(offset);
-    const prefix = input.value.slice(0, offset);
-    setPosition({ line: prefix.split('\n').length, column: offset - prefix.lastIndexOf('\n') });
-  }
-  return (
-    <div className="source-pane">
-      <div className="pane-title">
-        <FileCode2 size={16} />源码
-        <span>行 {position.line}，列 {position.column}</span>
-        <button type="button" onClick={() => setWrap(!wrap)} aria-label="自动换行" title="自动换行" aria-pressed={wrap}>
-          <WrapText size={16} />换行
-        </button>
-      </div>
-      <textarea className="markdown-source" aria-label="Markdown 源码" placeholder="输入 Markdown 内容…"
-        spellCheck={false} wrap={wrap ? 'soft' : 'off'} value={markdown} onSelect={updatePosition}
-        onChange={(event) => { onChange(event.target.value); updatePosition(event); }} />
-    </div>
-  );
-}
-
-function EditorToolbar({ editor, tick, onAddFormula, onAddLink, onCopyCode }) {
+function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onCopyCode }) {
   if (!editor) return <div className='editor-toolbar' />;
   void tick;
   const codeBlockActive = editor.isActive('codeBlock');
@@ -1428,15 +1504,15 @@ function EditorToolbar({ editor, tick, onAddFormula, onAddLink, onCopyCode }) {
     { label: '引用', icon: Quote, active: editor.isActive('blockquote'), action: () => editor.chain().focus().toggleBlockquote().run() },
     { label: '代码块', icon: SquareCode, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() },
     { label: '分隔线', icon: Minus, active: false, action: () => editor.chain().focus().setHorizontalRule().run() },
-    { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+    { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: onTable, disabled: editor.isActive('table') },
   ];
   return (
     <div className='editor-toolbar' aria-label='格式工具'>
-      {tools.map(({ label, active, action, icon: Icon }, index) => (
+      {tools.map(({ label, active, action, disabled, icon: Icon }, index) => (
         <React.Fragment key={label}>
           {[5, 8, 11, 14].includes(index) && <span className="tool-divider" />}
           <button className={classNames('tool-button', active && 'active')} type="button" onMouseDown={(event) => event.preventDefault()}
-            onClick={action} data-tip={shortcuts[label] ? label + ' (' + shortcuts[label] + ')' : label}
+            onClick={action} disabled={disabled} data-tip={shortcuts[label] ? label + ' (' + shortcuts[label] + ')' : label}
             aria-pressed={active} aria-label={label}><Icon size={17} /></button>
         </React.Fragment>
       ))}

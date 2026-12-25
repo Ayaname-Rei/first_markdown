@@ -335,9 +335,10 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
 .document-content:has(.source-pane) .subpage-section { margin: 0 auto; padding: 12px 24px; }
 .document-content:has(.source-pane) .subpage-heading { margin: 0; }
 .document-body.mode-edit, .document-body.mode-split {
-  flex: 1 0 calc(100% - 58px); min-height: 0; width: 100%; display: grid;
+  flex: 1 0 100%; min-height: 0; width: 100%; display: grid;
   grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr);
 }
+.document-body:is(.mode-edit,.mode-split):has(+ .subpage-section) { flex-basis: calc(100% - 58px); }
 .document-body.mode-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .source-pane, .mode-split .preview-pane { min-width: 0; display: flex; flex-direction: column; }
 .mode-split .preview-pane { border-left: 1px solid var(--line-strong); }
@@ -351,13 +352,6 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
 .pane-title button { display: flex; gap: 5px; padding: 5px 8px; align-items: center; border-radius: 6px; font-size: 12px; }
 .pane-title button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .pane-title button:hover { box-shadow: inset 0 0 0 1px var(--accent); }
-.markdown-source {
-  display: block; width: 100%; min-height: 0; flex: 1; resize: none; padding: 24px; border: 0; outline: 0;
-  background: var(--paper); tab-size: 2; caret-color: var(--accent); font: 15px/1.85 var(--font-mono), var(--font-sans);
-}
-.mode-edit .markdown-source { padding-inline: max(32px, (100% - var(--page-width)) / 2); }
-.text-large .markdown-source { font-size: 17px; }
-.text-compact .markdown-source { font-size: 14px; }
 .editor-pane { position: relative; }
 .mode-live .editor-pane, .editor-pane > div:first-child { min-height: 100%; }
 .editor-content, .markdown-preview { color: var(--ink); font-size: 16px; line-height: 1.85; outline: 0; }
@@ -473,7 +467,6 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
 .markdown-footnotes li { margin: 0.28em 0; }
 .footnote-ref { padding: 0 0.12em; font-size: 0.78em; vertical-align: super; }
 .footnote-ref a { text-decoration: none; }
-.tableWrapper, .markdown-preview table { max-width: 100%; overflow-x: auto; }
 .editor-content table,
 .markdown-preview table { width: 100%; margin: 1em 0; border-collapse: collapse; font-family: var(--font-sans); font-size: 0.9em; }
 .editor-content th,
@@ -596,7 +589,7 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
   .mode-switch button svg { display: none; }
   .mode-switch button { width: 49px; }
   .pane-title { padding-inline: 10px; gap: 5px; }
-  .mode-split .markdown-source, .mode-split .markdown-preview { padding: 16px; }
+  .mode-split .markdown-preview { padding: 16px; }
   .welcome-screen { --inset: 9vw; }
 }
 @media (max-height: 750px) {
