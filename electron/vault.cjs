@@ -163,6 +163,10 @@ async function writeDocument(root, relativePath, content, expectedRevision, save
     }
     let saved;
     if (typeof content === 'string') {
+      // Windows will not replace a destination while we still have it
+      // open. The staging code rechecks both identity and revision by path.
+      await handle.close();
+      handle = null;
       saved = await replaceDocument(file, bytes, stats, expectedRevision);
       if (!saved) return { conflict: true };
     } else {

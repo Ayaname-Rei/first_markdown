@@ -41,9 +41,12 @@ jobs:
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag and package version differ" }
+      - name: Check Windows save and recovery paths
+        run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
       - run: npm ci
       - run: npm run build
       - run: node scripts/editor-smoke.cjs
+        timeout-minutes: 3
       - run: npx --no-install electron-builder --win nsis portable --publish never
       - name: Install, launch and close Inkspace
         env:
@@ -111,7 +114,8 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          previous=$(git describe --abbrev=0 --tags --match 'v[0-9]*' --exclude "v$version" HEAD)
+          # v0.2.2 did not pass Windows validation and was never published.
+          previous=$(git describe --abbrev=0 --tags --match 'v[0-9]*' --exclude "v$version" --exclude v0.2.2 HEAD)
           npm ci
           npm run build
           git worktree add --detach previous "$previous"
