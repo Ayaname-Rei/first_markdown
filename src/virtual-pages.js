@@ -3,7 +3,7 @@ import { Markdown } from '@tiptap/markdown';
 import { EditorState, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { canJoin } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import { isPaged, livePages, packBlocks, pageIndex, pageSize, pageType,
+import { isPaged, livePages, packBlocks, pageIndex, pageSize, pageThreshold, pageType,
   estimatedHeight, unwrapSlice } from './page-model.js';
 
 const windowKey = new PluginKey('longDocumentWindow');
@@ -22,7 +22,7 @@ export const PagedMarkdown = Markdown.extend({
   onBeforeCreate() {
     this.parent();
     const initial = this.editor.options.content;
-    if (initial?.content?.length >= pageSize * 4) {
+    if (initial?.content?.length >= pageThreshold) {
       this.editor.options.content = { type: 'doc', content: packBlocks(initial.content) };
     }
   },
@@ -64,7 +64,7 @@ function rebalance(transactions, _old, state) {
   if (!transactions.some((tr) => tr.docChanged)) return;
   const tr = state.tr;
   if (!isPaged(state.doc)) {
-    if (state.doc.childCount < pageSize * 4) {
+    if (state.doc.childCount < pageThreshold) {
       if (!state.doc.lastChild.isTextblock && state.doc.lastChild.isAtom) {
         return tr.insert(state.doc.content.size, state.schema.nodes.paragraph.create());
       }
@@ -297,8 +297,8 @@ export function connectPages(editor, viewport) {
   };
   controllers.set(surface, controller);
   const observer = new ResizeObserver(resize);
+  // ResizeObserver runs before paint, after the editor has its final width.
   observer.observe(surface);
-  resize();
   return () => {
     controllers.delete(surface);
     observer.disconnect();

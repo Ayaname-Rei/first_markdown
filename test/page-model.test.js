@@ -5,7 +5,7 @@ import { EditorState, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { MarkdownManager } from '@tiptap/markdown';
 import { packBlocks, isPaged, flatBlocks, livePages, pageIndex, pageSummary,
-  estimatedHeight, unwrapSlice, pageSize } from '../src/page-model.js';
+  estimatedHeight, unwrapSlice, pageSize, mayNeedPages, pageThreshold } from '../src/page-model.js';
 import { LayoutPage, LongDocument } from '../src/virtual-pages.js';
 import { richSnapshot } from '../src/rich-markdown.js';
 
@@ -62,4 +62,15 @@ test('a multi-block edit serializes a normal Markdown document without layout no
   assert.ok(text.includes('段落 509'));
   assert.ok(!text.includes('layoutPage'));
   assert.equal(manager.parse(text).content.length, json.content.length + 1);
+});
+
+test('medium notes keep a bounded initial view and the full editable block order', () => {
+  assert.equal(mayNeedPages('a\n'.repeat(pageThreshold - 2)), false);
+  assert.equal(mayNeedPages('a\r\n'.repeat(pageThreshold - 1)), true);
+  const blocks = json.content.slice(0, pageThreshold);
+  const note = schema.nodeFromJSON({ type: 'doc', content: packBlocks(blocks) });
+  const first = livePages(note.childCount, 0, TextSelection.atStart(note));
+  assert.ok(first.has(0) && first.has(note.childCount - 1));
+  assert.ok([...first].reduce((sum, i) => sum + note.child(i).childCount, 0) <= pageThreshold / 2);
+  assert.deepEqual(flatBlocks(note).toJSON(), schema.nodeFromJSON({ type: 'doc', content: blocks }).content.toJSON());
 });

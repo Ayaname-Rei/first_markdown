@@ -3,11 +3,27 @@ import { Fragment, Slice } from '@tiptap/pm/model';
 export const pageSize = 32;
 export const pageType = 'layoutPage';
 
+export const pageThreshold = 4 * pageSize;
+
+// Reject short inputs before installing pagination. The actual number of
+// top-level blocks is checked after parsing (a big table can be one block).
+export function mayNeedPages(source) {
+  let end = -1;
+  for (let i = 1; i < pageThreshold; i++) {
+    end = source.indexOf('\n', end + 1);
+    if (end < 0) return false;
+  }
+  return true;
+}
+
 // Only group whole top-level blocks. Lists, tables, code and atoms stay intact.
 export function packBlocks(content) {
   const pages = [];
-  for (let i = 0; i < content.length; i += pageSize) {
-    pages.push({ type: pageType, content: content.slice(i, i + pageSize) });
+  // For medium notes, keep the first window smaller than the document
+  // even with the two neighbours and last page needed for navigation.
+  const size = content.length < 2 * pageThreshold ? pageSize / 2 : pageSize;
+  for (let i = 0; i < content.length; i += size) {
+    pages.push({ type: pageType, content: content.slice(i, i + size) });
   }
   return pages;
 }

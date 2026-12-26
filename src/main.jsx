@@ -93,6 +93,7 @@ import { languageName } from './highlight';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
 import { emptyNavigation, remapNavigation, visitDocument } from './document-navigation';
+import { mayNeedPages } from './page-model';
 import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
 import { blockIndex, partAt } from './block-index';
 import { syntaxStatus, toggleSyntax } from './code-paint';
@@ -485,7 +486,9 @@ function App({ initialPreferences, startupError }) {
     }
   }
 
-  const paged = large && mountRich;
+  // Keep the preferred editing mode independent of rich-text pagination.
+  const paged = useMemo(() => mountRich && (large || mayNeedPages(initialRichText)), [mountRich, large, initialRichText]);
+  const longLayout = large || (paged && mode === 'live');
   const [richSession, setRichSession] = useState(null);
   const editor = mountRich && richSession?.session === activeDocument.session ? richSession.editor : null;
   const extensions = useMemo(() => !mountRich ? [] : [
@@ -1877,8 +1880,8 @@ function App({ initialPreferences, startupError }) {
                       onClose={() => setFindRequest(null)} />}
                     {(large || (mode === 'live' && Boolean(blockLayout(editor)?.blocks.length))) && !sourceMode && !focusMode && <ReadingBar key={activeDocument.session} mode={mode} editor={editor}
                       contentRef={contentRef} current={currentHeading} headings={headings} jump={focusHeading} />}
-                    <div className={classNames('document-content', large && !sourceMode && 'long-scroll')} ref={contentRef} onScrollCapture={trackReadingPosition}>
-                      <div className={classNames('document-body', 'mode-' + mode, large && 'long-document')}>
+                    <div className={classNames('document-content', longLayout && !sourceMode && 'long-scroll')} ref={contentRef} onScrollCapture={trackReadingPosition}>
+                      <div className={classNames('document-body', 'mode-' + mode, longLayout && 'long-document')}>
                         {sourceMode && <Suspense fallback={<div className="pane-title">正在加载源码…</div>}>
                           <SourcePane large={large} onReady={setSource} markdown={activeMarkdown} onChange={changeContent}
                           onCursor={(offset, selected) => {
@@ -1886,7 +1889,7 @@ function App({ initialPreferences, startupError }) {
                             setCurrentHeading(Math.max(0, headings.findLastIndex((entry) => entry.offset <= offset)));
                           }} />
                         </Suspense>}
-                        {(mode === 'live' || (large && mountRich)) && (
+                        {(mode === 'live' || paged) && (
                           <div className="editor-pane" hidden={mode !== 'live'} onPasteCapture={receiveImage} onDropCapture={receiveImage}
                             onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
                             {editor && <RichContent editor={editor} onKeyDownCapture={(event) => {
