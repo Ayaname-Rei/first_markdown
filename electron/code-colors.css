@@ -1,0 +1,26 @@
+:root {
+  --syntax-key: #7745a0;
+  --syntax-name: #20599b;
+  --syntax-string: #156950;
+  --syntax-number: #a34519;
+  --syntax-comment: #627369;
+}
+:root[data-theme="dark"] {
+  --syntax-key: #d8afff;
+  --syntax-name: #8ac7ff;
+  --syntax-string: #92deb2;
+  --syntax-number: #ffba8c;
+  --syntax-comment: #9cafac;
+}
+:is(pre, .cm-content) :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta, .hljs-doctag, .hljs-section) { color: var(--syntax-key); font-weight: 600; }
+:is(pre, .cm-content) :is(.hljs-title, .hljs-name, .hljs-built_in, .hljs-attr, .hljs-attribute, .hljs-type, .hljs-selector-class) { color: var(--syntax-name); }
+:is(pre, .cm-content) :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-symbol, .hljs-template-tag) { color: var(--syntax-string); }
+:is(pre, .cm-content) :is(.hljs-number, .hljs-literal, .hljs-deletion, .hljs-variable, .hljs-bullet) { color: var(--syntax-number); }
+:is(pre, .cm-content) :is(.hljs-comment, .hljs-quote) { color: var(--syntax-comment); font-style: italic; }
+.diagram-output { display: grid; justify-items: center; background: #fff; border: 1px solid var(--line, #dce4df); border-radius: 10px; padding: 16px; margin: 1em 0; break-inside: avoid; }
+.diagram-output img { max-width: 100%; height: auto; min-width: 0; }
+.diagram-error { display: block; padding: 12px; font: 13px/1.65 monospace; color: var(--danger, #ac4237); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media print {
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diagram-output img { max-height: 230mm; object-fit: contain; }
+}

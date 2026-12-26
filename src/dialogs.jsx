@@ -7,19 +7,13 @@ import {
 import { Modal, ModalHeading } from './modal';
 import { fileErrorMessage, filterOptions, flattenFiles, nameError, normalizeLink } from './ui-utils';
 import './dialogs.css';
+import { useShortcuts, ShortcutSettings } from './shortcuts';
 
 const themes = [['light', '浅色', Sun], ['dark', '深色', Moon], ['system', '跟随系统', Monitor]];
 const fonts = [['sans', '无衬线'], ['serif', '衬线'], ['display', '书法标题']];
 const sizes = [['compact', '小号'], ['normal', '标准'], ['large', '大号']];
 const widths = [['narrow', '窄'], ['standard', '标准'], ['wide', '宽']];
 const sections = [['外观与排版', Palette], ['快捷键', Keyboard], ['本地文件', HardDrive]];
-
-export const shortcuts = {
-  打开文件: 'Ctrl+O', 打开文件夹: 'Ctrl+Shift+O', 新建文档: 'Ctrl+N', 新建文件夹: 'Ctrl+Shift+N',
-  保存: 'Ctrl+S', 另存为: 'Ctrl+Shift+S', '导出 Markdown': 'Ctrl+Shift+E', 搜索文件: 'Ctrl+Shift+F',
-  切换标签: 'Ctrl+Tab', 关闭标签: 'Ctrl+F4', 文内查找: 'Ctrl+F', 查找和替换: 'Ctrl+H', 专注写作: 'F8', 退出专注: 'Esc',
-  命令面板: 'Ctrl+P', 插入链接: 'Ctrl+K', 加粗: 'Ctrl+B', 斜体: 'Ctrl+I', 下划线: 'Ctrl+U', 插入内容块: '/',
-};
 
 function AppearanceOptions({ view, onChange, compact = false }) {
   return [
@@ -86,17 +80,15 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults }) {
           <p>修改后自动保存。单独设置过页面样式的文档会保留自己的排版。</p>
           <AppearanceOptions view={preferences} onChange={onChange} />
         </>}
-        {section === 1 && <>
-          <p>打开文件夹后可以搜索文件和新建文件夹。编辑时输入 / 可插入内容块。</p>
-          <dl className="shortcut-list">
-            {Object.entries(shortcuts).map(([name, keys]) => (
-              <div key={name}><dt>{name}</dt><dd><kbd>{keys}</kbd></dd></div>
-            ))}
-          </dl>
-        </>}
+        {section === 1 && <ShortcutSettings onChange={onChange} />}
         {section === 2 && <div className="file-guide">
           <h3>自动保存</h3>
-          <p>停止输入后自动保存。检测到外部修改时会暂停写入，点击「查看差异」可以另存副本。点击状态栏的「版本」查看本次工作区最近的保存记录，关闭工作区后清除。</p>
+          <p>停止输入后自动保存。检测到外部修改时会暂停写入，点击「查看差异」可以另存副本。点击状态栏的「版本」可以对比历史内容和恢复副本。</p>
+          <div className="history-setting">
+            <label><input type="checkbox" checked={preferences.historyEnabled !== false}
+              onChange={(event) => onChange({ historyEnabled: event.target.checked })} />自动保留历史版本</label>
+            <p>原文保存在本机应用数据目录内，不加密。每篇最多 30 版，单版最多 4 MB，总量 64 MB。关闭后不再新增，已有记录可在「版本」中清除。</p>
+          </div>
           <h3>文档与子页面</h3>
           <p>子页面保存在与父文档同名的文件夹中。重命名或移至回收站时，同名文件夹也会一起移动。</p>
           <div className="folder-example">
@@ -121,6 +113,7 @@ export function SearchOverlay({ tree, rootPath, active, onOpenFile, onClose }) {
 }
 
 export function Picker({ items, files, heading, rootPath, active, onOpenFile, onClose }) {
+  const shortcuts = useShortcuts();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [fullText, setFullText] = useState(false);
@@ -254,7 +247,7 @@ export function FileDialog({ dialog, onSubmit, onClose, location }) {
       <form onSubmit={submit}>
         {deleting ? <>
           <strong className="delete-name">{dialog.node.relativePath}</strong>
-          <p>{dialog.node.kind === 'folder' ? '文件夹及其中的所有内容' : '文档及同名文件夹中的子页面'}将一起移至系统回收站。</p>
+          <p>{dialog.node.kind === 'folder' ? '文件夹及其中的所有内容' : '文档及同名文件夹中的子页面'}将一起移至系统回收站，相关历史版本会被清除。</p>
         </> : <>
           <label>{label}
             <input placeholder={label} disabled={busy} value={value} aria-invalid={Boolean(issue)}

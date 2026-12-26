@@ -1,5 +1,6 @@
 import { Node } from '@tiptap/core';
 import Paragraph from '@tiptap/extension-paragraph';
+import { imageSize } from './image-size.js';
 import { showImage } from './images.js';
 
 // Keep syntax that the common Markdown schema would otherwise flatten. The
@@ -82,24 +83,40 @@ export const ImageReference = MarkdownLiteral.extend({
   name: 'imageReference',
   markdownTokenName: 'image',
   markdownTokenizer: null,
-  addOptions: () => ({ context: () => null }),
-  addAttributes: () => ({ raw: { default: '' }, alt: { default: '' }, href: { default: '' } }),
+  addOptions: () => ({ context: () => null, onResize: null }),
+  addAttributes: () => ({ raw: { default: '' }, alt: { default: '' }, href: { default: '' }, width: { default: null } }),
   addNodeView() {
-    return ({ node }) => {
-      const { raw, alt, href } = node.attrs;
+    return ({ node, getPos }) => {
+      const { raw, alt, href, width } = node.attrs;
       const dom = document.createElement('span');
       dom.className = 'verbatim-inline image-ref';
       dom.textContent = '图片 · ' + (alt || '未命名');
       dom.title = raw;
       const context = this.options.context();
-      if (context) void showImage(dom, context.root, context.note, href, alt);
+      if (context) showImage(dom, context.root, context.note, href, alt, width).then((img) => {
+        if (!img) return;
+        dom.title = '调整图片尺寸 · ' + alt;
+        dom.tabIndex = 0;
+        dom.setAttribute('role', 'button');
+        dom.setAttribute('aria-label', dom.title);
+        const resize = (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const pos = getPos();
+          if (pos != null) this.options.onResize({ pos, node, alt, width, src: img.src,
+            natural: img.naturalWidth, height: img.naturalHeight });
+        };
+        dom.onmousedown = (event) => event.preventDefault();
+        dom.onclick = resize;
+        dom.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') resize(event); };
+      });
       return { dom, ignoreMutation: () => true };
     };
   },
   renderHTML({ node }) {
     return ['span', { class: 'verbatim-inline image-ref', title: node.attrs.raw }, '图片 · ' + (node.attrs.alt || '未命名')];
   },
-  parseMarkdown: (token, helpers) => helpers.createNode('imageReference', { raw: token.raw, alt: token.text, href: token.href }),
+  parseMarkdown: (token, helpers) => helpers.createNode('imageReference', { raw: token.raw, ...imageSize(token.text), href: token.href }),
 });
 
 const types = {

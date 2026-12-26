@@ -9,6 +9,11 @@ const {
   renameNode, deleteNode,
 } = require('./vault.cjs');
 const { storeImage, readImage } = require('./images.cjs');
+const { openHistory } = require('./history.cjs');
+let historyDb;
+const getHistory = () => historyDb ??= openHistory(path.join(app.getPath('userData'), 'history.sqlite'));
+app.on('will-quit', () => historyDb?.close());
+
 const MAX_VAULT_NODES = 10000;
 const MAX_EXPORT_TEXT_LENGTH = 5 * 1024 * 1024;
 const DEFAULT_PREFERENCES = {
@@ -56,7 +61,9 @@ function sanitizePreferences(value) {
     ? source.recentVaults.filter((item) => typeof item === 'string' && path.isAbsolute(item)).slice(0, 8)
     : [];
 
-  return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults };
+  const shortcuts = Object.fromEntries(Object.entries(source.shortcuts || {})
+    .filter(([name, combo]) => name.length <= 48 && typeof combo === 'string' && combo.length < 40).slice(0, 64));
+  return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults, shortcuts, historyEnabled: source.historyEnabled !== false };
 }
 
 async function getPreferences() {
@@ -248,8 +255,10 @@ function escapeHtml(value) {
   return String(value || '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 }
 
+const codeStyles = require('node:fs').readFileSync(path.join(__dirname, 'code-colors.css'), 'utf8');
+
 function createExportHtml(title, contentHtml) {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"><title>${escapeHtml(title)}</title><style>body{max-width:820px;margin:48px auto;padding:0 42px;color:#37352f;background:#fff;font:16px/1.7 -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI","Noto Sans CJK SC",sans-serif}img{max-width:100%;height:auto}h1{font-size:2em;margin:0 0 .7em}h2{margin-top:1.8em}h3{margin-top:1.45em}h4,h5,h6{margin-top:1.25em}a{color:#2383e2;text-decoration:underline}blockquote{margin:1.2em 0;padding-left:1em;border-left:3px solid #d9d9d7;color:#787774}pre{overflow:auto;padding:14px;border-radius:3px;background:#f7f7f5}code{font-family:"Cascadia Mono",Consolas,monospace}table{width:100%;border-collapse:collapse}td,th{padding:7px 9px;border:1px solid #e9e9e7;text-align:left}th{background:#f7f7f5}.math-inline{display:inline-block;font-family:"Cambria Math","STIX Two Math",serif;vertical-align:-.12em}.math-block{display:block;overflow-x:auto;margin:1.25em 0;padding:.75em 1em;border:1px solid #e9e9e7;border-radius:4px;background:#f7f7f5;text-align:center}.math-block math{font-size:1.08em}.markdown-frontmatter{display:grid;gap:4px;margin:0 0 1.5em;padding:10px 12px;border:1px solid #e9e9e7;border-left:3px solid #2383e2;border-radius:4px;background:#fafaf9;font-size:12px}.markdown-frontmatter div{display:flex;gap:10px}.markdown-frontmatter span{min-width:86px;font-weight:650;color:#787774}.markdown-frontmatter code{background:transparent}.markdown-callout{margin:1.15em 0;padding:11px 13px;border:1px solid #e9e9e7;border-left:3px solid #2383e2;border-radius:4px;background:#fafaf9}.markdown-callout>strong{display:block;margin-bottom:5px;color:#2383e2;font-size:12px;text-transform:uppercase}.markdown-callout>div>:first-child{margin-top:0}.markdown-callout>div>:last-child{margin-bottom:0}.callout-tip,.callout-success{border-left-color:#54a77f}.callout-warning,.callout-caution{border-left-color:#c78635}.markdown-footnotes{margin-top:2.2em;padding-top:.8em;border-top:1px solid #e9e9e7;color:#787774;font-size:.86em}@page{size:A4;margin:18mm}@media print{body{max-width:none;margin:0;padding:0}}</style></head><body>${contentHtml}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"><title>${escapeHtml(title)}</title><style>body{max-width:820px;margin:48px auto;padding:0 42px;color:#37352f;background:#fff;font:16px/1.7 -apple-system,BlinkMacSystemFont,"Microsoft YaHei UI","Noto Sans CJK SC",sans-serif}img{max-width:100%;height:auto}h1{font-size:2em;margin:0 0 .7em}h2{margin-top:1.8em}h3{margin-top:1.45em}h4,h5,h6{margin-top:1.25em}a{color:#2383e2;text-decoration:underline}blockquote{margin:1.2em 0;padding-left:1em;border-left:3px solid #d9d9d7;color:#787774}pre{overflow:auto;padding:14px;border-radius:3px;background:#f7f7f5}code{font-family:"Cascadia Mono",Consolas,monospace}table{width:100%;border-collapse:collapse}td,th{padding:7px 9px;border:1px solid #e9e9e7;text-align:left}th{background:#f7f7f5}.math-inline{display:inline-block;font-family:"Cambria Math","STIX Two Math",serif;vertical-align:-.12em}.math-block{display:block;overflow-x:auto;margin:1.25em 0;padding:.75em 1em;border:1px solid #e9e9e7;border-radius:4px;background:#f7f7f5;text-align:center}.math-block math{font-size:1.08em}.markdown-frontmatter{display:grid;gap:4px;margin:0 0 1.5em;padding:10px 12px;border:1px solid #e9e9e7;border-left:3px solid #2383e2;border-radius:4px;background:#fafaf9;font-size:12px}.markdown-frontmatter div{display:flex;gap:10px}.markdown-frontmatter span{min-width:86px;font-weight:650;color:#787774}.markdown-frontmatter code{background:transparent}.markdown-callout{margin:1.15em 0;padding:11px 13px;border:1px solid #e9e9e7;border-left:3px solid #2383e2;border-radius:4px;background:#fafaf9}.markdown-callout>strong{display:block;margin-bottom:5px;color:#2383e2;font-size:12px;text-transform:uppercase}.markdown-callout>div>:first-child{margin-top:0}.markdown-callout>div>:last-child{margin-bottom:0}.callout-tip,.callout-success{border-left-color:#54a77f}.callout-warning,.callout-caution{border-left-color:#c78635}.markdown-footnotes{margin-top:2.2em;padding-top:.8em;border-top:1px solid #e9e9e7;color:#787774;font-size:.86em}@page{size:A4;margin:18mm}@media print{body{max-width:none;margin:0;padding:0}}${codeStyles}</style></head><body>${contentHtml}</body></html>`;
 }
 
 async function chooseExportPath(defaultName, extension, label) {
@@ -285,7 +294,8 @@ async function exportPdf(defaultName, title, contentHtml) {
     show: false,
     webPreferences: {
       contextIsolation: true,
-      images: false,
+      // Only embedded image data is allowed by the export CSP.
+      images: true,
       javascript: false,
       nodeIntegration: false,
       partition: `inkspace-export-${process.pid}-${Date.now()}`,
@@ -304,12 +314,21 @@ async function exportPdf(defaultName, title, contentHtml) {
     printWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     printWindow.webContents.on('will-navigate', (event) => event.preventDefault());
     printWindow.webContents.on('will-redirect', (event) => event.preventDefault());
-    await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(createExportHtml(title, contentHtml))}`);
+    // Chromium truncates large data: navigations, including valid documents
+    // with a few embedded images. Serve the page in this private session only.
+    const url = 'inkspace-print://local/document';
+    exportSession.protocol.handle('inkspace-print', (request) => request.url === url
+      ? new Response(createExportHtml(title, contentHtml), { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+      : new Response(null, { status: 404 }));
+    await printWindow.loadURL(url);
     const pdf = await printWindow.webContents.printToPDF({ pageSize: 'A4', preferCSSPageSize: true, printBackground: true });
     await writeChosenFile(destination, pdf);
     return destination;
   } finally {
-    if (!printWindow.isDestroyed()) printWindow.destroy();
+    if (!printWindow.isDestroyed()) {
+      printWindow.webContents.session.protocol.unhandle('inkspace-print');
+      printWindow.destroy();
+    }
   }
 }
 
@@ -377,21 +396,23 @@ function focusMainWindow() {
   mainWindow.focus();
 }
 
+// The renderer owns remappable shortcuts, including file operations. Native
+// accelerators would otherwise swallow key presses before recording or dispatch.
 function createApplicationMenu() {
   const menu = Menu.buildFromTemplate([
     {
       label: '文件',
       submenu: [
-        { label: '打开 Markdown 文件...', accelerator: 'Ctrl+O', click: () => sendCommand('open-file') },
-        { label: '打开文件夹...', accelerator: 'Ctrl+Shift+O', click: () => sendCommand('open-folder') },
-        { label: '新建文档', accelerator: 'Ctrl+N', click: () => sendCommand('new-note') },
-        { label: '新建文件夹', accelerator: 'Ctrl+Shift+N', click: () => sendCommand('new-folder') },
+        { label: '打开 Markdown 文件...', click: () => sendCommand('open-file') },
+        { label: '打开文件夹...', click: () => sendCommand('open-folder') },
+        { label: '新建文档', click: () => sendCommand('new-note') },
+        { label: '新建文件夹', click: () => sendCommand('new-folder') },
         { type: 'separator' },
-        { label: '保存', accelerator: 'Ctrl+S', click: () => sendCommand('save') },
-        { label: '另存为...', accelerator: 'Ctrl+Shift+S', click: () => sendCommand('save-as') },
+        { label: '保存', click: () => sendCommand('save') },
+        { label: '另存为...', click: () => sendCommand('save-as') },
         { label: '在资源管理器中显示', click: () => sendCommand('reveal-active-document') },
         { type: 'separator' },
-        { label: '导出 Markdown...', accelerator: 'Ctrl+Shift+E', click: () => sendCommand('export-markdown') },
+        { label: '导出 Markdown...', click: () => sendCommand('export-markdown') },
         { label: '导出 HTML...', click: () => sendCommand('export-html') },
         { label: '导出 PDF...', click: () => sendCommand('export-pdf') },
         { type: 'separator' },
@@ -486,12 +507,35 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   ipcMain.handle('document:select', openDocumentDialog);
   ipcMain.handle('document:new', newDocumentDialog);
   ipcMain.handle('vault:read-document', (_event, rootPath, relativePath) => readDocument(rootPath, relativePath));
-  ipcMain.handle('vault:write-document', (_event, rootPath, relativePath, content, revision) => writeDocument(rootPath, relativePath, content, revision));
+  for (const action of ['list', 'read', 'clear']) {
+    ipcMain.handle('history:' + action, async (_event, root, note, id) => {
+      const file = await resolveInVault(root, note, { document: true });
+      return getHistory()[action](file, id);
+    });
+  }
+  ipcMain.handle('vault:write-document', async (_event, root, note, content, revision) => {
+    await preferenceWrites;
+    const { historyEnabled } = await getPreferences();
+    return writeDocument(root, note, content, revision,
+      historyEnabled === false ? null : (file, bytes) => getHistory().save(file, bytes));
+  });
   ipcMain.handle('document:save-as', (_event, rootPath, relativePath, content, copyOnly) => saveDocumentAs(rootPath, relativePath, content, copyOnly));
   ipcMain.handle('vault:create-document', (_event, rootPath, folderPath, name, parentRelativePath, template) => createDocument(rootPath, folderPath, name, parentRelativePath, template));
   ipcMain.handle('vault:create-folder', (_event, rootPath, folderPath, name) => createFolder(rootPath, folderPath, name));
-  ipcMain.handle('vault:rename-node', (_event, rootPath, relativePath, name) => renameNode(rootPath, relativePath, name));
-  ipcMain.handle('vault:delete-node', (_event, rootPath, relativePath) => deleteNode(rootPath, relativePath, (file) => shell.trashItem(file)));
+  ipcMain.handle('vault:rename-node', async (_event, root, note, name) => {
+    const result = await renameNode(root, note, name);
+    if (note !== result.relativePath) {
+      try { getHistory().move(path.join(root, note), path.join(root, result.relativePath), result.isFile); }
+      catch { result.historyIssue = '文件已重命名，历史版本迁移失败。'; }
+    }
+    return result;
+  });
+  ipcMain.handle('vault:delete-node', async (_event, root, note) => {
+    const isFile = await deleteNode(root, note, (file) => shell.trashItem(file));
+    try { getHistory().move(path.join(root, note), null, isFile); }
+    catch { return { historyIssue: '文件已移至回收站，历史版本清理失败。' }; }
+    return {};
+  });
   ipcMain.handle('document:export', (_event, request) => exportDocument(request));
   ipcMain.handle('vault:reveal', async (_event, rootPath, relativePath) => {
     const file = await resolveInVault(rootPath, relativePath, { allowRoot: true, document: isMarkdownPath(relativePath) });

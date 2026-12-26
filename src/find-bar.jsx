@@ -1,3 +1,4 @@
+import { useShortcuts } from './shortcuts';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, CaseSensitive, ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import { closeHistory } from '@tiptap/pm/history';
@@ -46,6 +47,7 @@ function showRanges(matches, index, editor, viewport) {
 }
 
 export function FindBar({ request, mode, editor, markdown, source, contentRef, onClose, onMessage }) {
+  const shortcuts = useShortcuts();
   const [query, setQuery] = useState(request.seed);
   const [replacement, setReplacement] = useState('');
   const [sensitive, setSensitive] = useState(false);
@@ -156,7 +158,7 @@ export function FindBar({ request, mode, editor, markdown, source, contentRef, o
     <section className="find-bar" role="search" aria-label="文内查找">
       <div className="find-row">
         {!preview && <button type="button" className="top-icon" aria-expanded={expanded} aria-label="展开替换"
-          title="查找和替换 (Ctrl+H)" onClick={() => { setExpanded(!expanded); setConfirmAll(false); }}>
+          title={'查找和替换 (' + shortcuts.查找和替换 + ')'} onClick={() => { setExpanded(!expanded); setConfirmAll(false); }}>
           {expanded ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
         </button>}
         <div className="find-field">

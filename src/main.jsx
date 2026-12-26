@@ -66,20 +66,30 @@ import {
   Table2,
   Trash2,
   Underline,
+  Workflow,
   X,
 } from 'lucide-react';
 import { countWords, extractHeadings, preserveLineEndings } from './markdown-meta';
 import { ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, serializeEdits, sourceSlices } from './rich-markdown';
 import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import './styles.css';
-import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog, shortcuts } from './dialogs';
+import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog } from './dialogs';
 
 import { FindBar } from './find-bar';
 import { TableDialog, TableTools } from './table-tools';
 import './writing-tools.css';
-import { RevisionDialog, rememberRevision } from './revisions';
+import { RevisionDialog } from './revisions';
 import './workspace.css';
+import './features.css';
+import { CodeFeatures } from './code-blocks';
+import { DiagramDialog } from './diagram-dialog';
+import { fillDiagrams } from './diagrams';
+import { languageName } from './highlight';
+import { ShortcutContext, useShortcuts } from './shortcuts';
+import { bindingsFor, defaults, keyCombo } from './shortcut-map';
 import { readPosition, restorePosition } from './reading-position';
+import { ImageSizeDialog } from './image-size.jsx';
+import { sizedReference } from './image-size.js';
 import { clearImages, fillImages } from './images';
 import { DocumentTabs, SelectionTools, Inspector } from './workspace-tools';
 import { fileStem, pageCandidates } from './ui-utils';
@@ -103,6 +113,7 @@ const SLASH_COMMANDS = [
   { id: 'numbered', label: '有序列表', detail: '步骤列表', icon: ListOrdered },
   { id: 'tasks', label: '待办清单', detail: '可勾选项目', icon: ListChecks },
   { id: 'quote', label: '引用', detail: '引用内容', icon: Quote },
+  { id: 'mermaid', label: '插入图表', detail: 'Mermaid 流程图、时序图等', icon: Workflow },
   { id: 'code', label: '代码块', detail: '代码片段', icon: SquareCode },
   { id: 'inline-code', label: '行内代码', detail: '突出显示一小段代码', icon: Code2 },
   { id: 'math', label: '数学公式', detail: '插入块级 LaTeX 公式', icon: Sigma },
@@ -127,6 +138,8 @@ const CODE_BLOCK_LANGUAGES = [
   ['cpp', 'C++'],
   ['csharp', 'C#'],
   ['sql', 'SQL'],
+  ['go', 'Go'],
+  ['rust', 'Rust'],
   ['yaml', 'YAML'],
   ['xml', 'XML'],
   ['mermaid', 'Mermaid'],
@@ -314,6 +327,7 @@ function currentCodeBlock(editor) {
 
 function App() {
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+  const shortcuts = useMemo(() => bindingsFor(preferences.shortcuts), [preferences.shortcuts]);
   const [vault, setVault] = useState(null);
   const [activeDocument, setActiveDocument] = useState(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -337,6 +351,8 @@ function App() {
   const nextFind = useRef(null);
   const [findRequest, setFindRequest] = useState(null);
   const [focusMode, setFocusMode] = useState(false);
+  const [diagramDraft, setDiagramDraft] = useState(null);
+  const [imageSizing, setImageSizing] = useState(null);
   const [tableDialog, setTableDialog] = useState(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -356,7 +372,6 @@ function App() {
   const documentRef = useRef(activeDocument);
   const saveTimerRef = useRef();
   const diskRef = useRef(null);
-  const revisions = useRef([]);
   const [revisionView, setRevisionView] = useState(null);
   const [conflict, setConflict] = useState(null);
   const saveChainRef = useRef(Promise.resolve());
@@ -390,13 +405,14 @@ function App() {
       StarterKit.configure({
         paragraph: false,
         heading: { levels: [1, 2, 3, 4, 5, 6] },
-        codeBlock: { enableTabIndentation: true, tabSize: 2 },
+        codeBlock: false,
         link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
         // Keep a writable paragraph after atom nodes such as display math.
         trailingNode: { node: 'paragraph' },
       }),
       Placeholder.configure({ placeholder: '开始写作，或输入 / 插入内容…' }),
       Highlight,
+      CodeFeatures.configure({ enableTabIndentation: true, tabSize: 2, onEdit: setDiagramDraft }),
       TaskList,
       TaskItem.configure({ nested: true }),
       Table.configure({ resizable: false, renderWrapper: true }),
@@ -405,6 +421,7 @@ function App() {
       TableCell,
       MarkdownBlock, MarkdownLiteral,
       ImageReference.configure({
+        onResize: setImageSizing,
         context: () => vaultRef.current?.singleFile ? null : {
           root: vaultRef.current?.rootPath, note: documentRef.current?.relativePath,
         },
@@ -504,6 +521,7 @@ function App() {
   }, [mode, activeDocument?.session, source, headings]);
 
   useLayoutEffect(() => {
+    setImageSizing(null);
     setFindRequest(nextFind.current);
     nextFind.current = null;
     setSourceSelection('');
@@ -648,65 +666,52 @@ function App() {
   }
 
   useEffect(() => {
-    function handleWritingShortcut(event) {
-      if (!activeDocument || event.isComposing || document.querySelector('dialog[open]')) return;
-      const key = event.key.toLowerCase();
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && (key === 'f' || key === 'h')) {
+    function handleShortcut(event) {
+      if (event.isComposing || document.querySelector('dialog[open]')) return;
+      const combo = keyCombo(event);
+      const action = Object.keys(shortcuts).find((name) => shortcuts[name] === combo);
+      const rich = mode === 'live' && editor?.isFocused && activeDocument;
+      if (!action && rich && [defaults.加粗, defaults.斜体, defaults.下划线].includes(combo)) {
+        // Suppress Tiptap's old bindings after remapping a mark.
         event.preventDefault();
         event.stopPropagation();
-        openFind(key === 'h');
-      } else if (key === 'f8') {
-        event.preventDefault();
-        setFocusMode((enabled) => !enabled);
-      }
-    }
-    window.addEventListener('keydown', handleWritingShortcut, true);
-    return () => window.removeEventListener('keydown', handleWritingShortcut, true);
-  });
-
-  useEffect(() => {
-    const handleShortcut = (event) => {
-      if (event.isComposing || document.querySelector('dialog[open]')) return;
-      const modifier = event.ctrlKey || event.metaKey;
-      if (modifier && event.key === 'Tab' && tabs.length > 1) {
-        event.preventDefault();
-        const current = tabs.findIndex((tab) => tab.path === activeDocument?.relativePath);
-        openDocument(tabs[(current + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length].path);
         return;
       }
-      if (modifier && event.key === 'F4' && activeDocument && !vault.singleFile) {
+      if (action) {
         event.preventDefault();
-        closeTab(activeDocument.relativePath);
-        return;
-      }
-      if (modifier && event.shiftKey && event.key.toLowerCase() === 'f' && vault && !vault.singleFile) {
-        event.preventDefault();
-        setSearchOpen(true);
-        return;
-      }
-      if (modifier && event.key.toLowerCase() === 'k' && activeDocument && mode === 'live' && editor?.isFocused) {
-        event.preventDefault();
-        openLinkDialog();
-        return;
-      }
-      if (modifier && event.key.toLowerCase() === 'p') {
-        event.preventDefault();
-        setCommandOpen(true);
-      }
-      if (modifier && event.key.toLowerCase() === 'o') {
-        event.preventDefault();
-        if (event.shiftKey) openVault();
-        else openFile();
-        return;
-      }
-      if (modifier && event.shiftKey && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        saveDocumentAs();
-        return;
-      }
-      if (modifier && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        saveCurrentDocument();
+        event.stopPropagation();
+        if (event.repeat) return;
+        switch (action) {
+          case '打开文件': return void openFile();
+          case '打开文件夹': return void openVault();
+          case '新建文档': return newNote();
+          case '新建文件夹': return openNameDialog('new-folder', selectedFolder);
+          case '命令面板': return setCommandOpen(true);
+          case '设置': return setSettingsOpen(true);
+          case '搜索文件': if (vault && !vault.singleFile) setSearchOpen(true); return;
+        }
+        if (!activeDocument) return;
+        switch (action) {
+          case '切换标签':
+          case '上一标签': {
+            const current = tabs.findIndex((tab) => tab.path === activeDocument.relativePath);
+            if (tabs.length > 1) openDocument(tabs[(current + (action === '上一标签' ? -1 : 1) + tabs.length) % tabs.length].path);
+            return;
+          }
+          case '关闭标签': if (!vault.singleFile) closeTab(activeDocument.relativePath); return;
+          case '保存': return void saveCurrentDocument();
+          case '另存为': return void saveDocumentAs();
+          case '导出 Markdown': return void exportActiveDocument('md');
+          case '文内查找': return openFind();
+          case '查找和替换': return openFind(true);
+          case '专注写作': return setFocusMode((value) => !value);
+          case '历史版本': return showHistory();
+          case '插入图表': if (mode === 'live') openDiagram(); return;
+          case '插入链接': if (rich) openLinkDialog(); return;
+          case '加粗': if (rich) editor.chain().focus().toggleBold().run(); return;
+          case '斜体': if (rich) editor.chain().focus().toggleItalic().run(); return;
+          case '下划线': if (rich) editor.chain().focus().toggleUnderline().run(); return;
+        }
       }
       if (event.key === 'Escape') {
         if (!findRequest && !nodeMenu && !slashOpen && !appearanceOpen && !exportMenuOpen) setFocusMode(false);
@@ -716,8 +721,8 @@ function App() {
         setAppearanceOpen(false);
       }
     };
-    window.addEventListener('keydown', handleShortcut);
-    return () => window.removeEventListener('keydown', handleShortcut);
+    window.addEventListener('keydown', handleShortcut, true);
+    return () => window.removeEventListener('keydown', handleShortcut, true);
   });
 
   function queueSave(rootPath, relativePath, content, viewOverrides = {}) {
@@ -751,7 +756,7 @@ function App() {
           setSaveState('conflict');
           return false;
         }
-        if (disk.content !== nextText) rememberRevision(revisions.current, relativePath, disk.content);
+        if (result.historyIssue) setToast(result.historyIssue);
         disk.content = nextText;
         disk.revision = result.revision;
         const current = documentRef.current;
@@ -802,7 +807,6 @@ function App() {
 
   function resetWorkspace(next) {
     clearImages();
-    revisions.current = [];
     positions.current.clear();
     pendingPosition.current = null;
     setTabs([]);
@@ -810,6 +814,8 @@ function App() {
     diskRef.current = null;
     setConflict(null);
     setRevisionView(null);
+    setImageSizing(null);
+    setDiagramDraft(null);
     vaultRef.current = next;
     setVault(next);
     setSearchQuery('');
@@ -884,6 +890,8 @@ function App() {
       diskRef.current = { revision: payload.revision, content: payload.content };
       setConflict(null);
       setRevisionView(null);
+      setImageSizing(null);
+      setDiagramDraft(null);
       const parsed = readDocumentView(payload.content);
       const next = { session: request, relativePath, ...parsed, modifiedAt: payload.modifiedAt, size: payload.size, dirty: false };
       documentRef.current = next;
@@ -1011,7 +1019,6 @@ function App() {
     const after = node.kind === 'file' ? pageChildrenPath(result.relativePath) : result.relativePath;
     const renamed = (path) => path === node.relativePath ? result.relativePath
       : path.startsWith(before + '/') ? after + path.slice(before.length) : path;
-    for (const item of revisions.current) item.path = renamed(item.path);
     positions.current = new Map([...positions.current].map(([path, pos]) => [renamed(path), pos]));
     setTabs((list) => list.map((tab) => ({ ...tab, path: renamed(tab.path) })));
     if (current?.relativePath === node.relativePath || current?.relativePath.startsWith(before + '/')) {
@@ -1026,7 +1033,7 @@ function App() {
       setSelectedFolder(after + selectedFolder.slice(before.length));
     }
     await refreshVault();
-    setToast('已重命名');
+    setToast(result.historyIssue || '已重命名');
   }
 
   function requestRename(node) {
@@ -1043,11 +1050,10 @@ function App() {
     const currentVault = vaultRef.current;
     if (!dialog || !currentVault) return;
     if (!(await flushPendingDocument())) throw new Error('保存失败，请先将文档另存为。');
-    await desktop.deleteNode(currentVault.rootPath, dialog.node.relativePath);
+    const result = await desktop.deleteNode(currentVault.rootPath, dialog.node.relativePath);
     const current = documentRef.current;
     const nestedPath = dialog.node.kind === 'file' ? pageChildrenPath(dialog.node.relativePath) : dialog.node.relativePath;
     const removed = (path) => path === dialog.node.relativePath || path.startsWith(nestedPath + '/');
-    revisions.current = revisions.current.filter((item) => !removed(item.path));
     setTabs((list) => list.filter((tab) => !removed(tab.path)));
     for (const path of positions.current.keys()) if (removed(path)) positions.current.delete(path);
     if (selectedFolder === nestedPath || selectedFolder.startsWith(nestedPath + '/')) setSelectedFolder('');
@@ -1058,7 +1064,7 @@ function App() {
     }
     await refreshVault();
     setNameDialog(null);
-    setToast('已移至回收站');
+    setToast(result.historyIssue || '已移至回收站');
   }
 
   async function exportActiveDocument(format = 'md') {
@@ -1072,6 +1078,7 @@ function App() {
         const container = document.createElement('article');
         container.innerHTML = (await import('./markdown')).renderMarkdown(current.content);
         if (!folder.singleFile) await fillImages(container, folder.rootPath, current.relativePath);
+        await fillDiagrams(container);
         html = container.innerHTML;
       }
       const destination = await desktop.exportDocument({
@@ -1087,6 +1094,11 @@ function App() {
     } finally {
       setExportMenuOpen(false);
     }
+  }
+
+  async function showHistory() {
+    if (diskRef.current?.conflict) return setRevisionView('conflict');
+    if (await flushPendingDocument()) setRevisionView('history');
   }
 
   async function saveRevisionCopy(contents) {
@@ -1215,7 +1227,32 @@ function App() {
     queueSave(currentVault.rootPath, next.relativePath, next.content, next.viewOverrides);
   }
 
+  function openDiagram(slash = false) {
+    if (!editor || editor.isDestroyed || mode !== 'live') return;
+    if (editor.isActive('table')) return setToast('请在表格外插入图表。');
+    setSlashOpen(false);
+    const { $from, from, to } = editor.state.selection;
+    const block = currentCodeBlock(editor);
+    if (block) {
+      const pos = $from.parent === block ? $from.before() : from;
+      const end = pos + block.nodeSize;
+      if (languageName(block.attrs.language) === 'mermaid') {
+        setDiagramDraft({ from: pos, to: end, text: block.textContent });
+      } else setDiagramDraft({ from: end, to: end });
+    } else setDiagramDraft({ from: slash ? from - slashQuery.length - 1 : from, to });
+  }
+
+  function applyDiagram(text) {
+    const { from, to } = diagramDraft;
+    setDiagramDraft(null);
+    const attrs = diagramDraft.text != null ? editor.state.doc.nodeAt(from)?.attrs : { language: 'mermaid' };
+    editor.chain().focus().insertContentAt({ from, to }, {
+      type: 'codeBlock', attrs, content: [{ type: 'text', text }],
+    }).run();
+  }
+
   function runSlashCommand(command) {
+    if (command.id === 'mermaid') return openDiagram(true);
     if (!editor) return;
     if (command.id === 'table') {
       setSlashOpen(false);
@@ -1294,6 +1331,21 @@ function App() {
     if (pos == null) chain.insertContent({ type, attrs: { formula } }).run();
     else chain.setNodeSelection(pos).updateAttributes(type, { formula }).run();
     setFormulaDialog(null);
+  }
+
+  function resizeImage(width) {
+    const { pos, node } = imageSizing;
+    setImageSizing(null);
+    if (!editor || editor.isDestroyed || editor.state.doc.nodeAt(pos) !== node) return;
+    const { state, view } = editor;
+    const location = state.doc.resolve(pos);
+    let inTable = false;
+    for (let i = location.depth; i > 0; i--) if (location.node(i).type.name === 'table') inTable = true;
+    let raw;
+    try { raw = sizedReference(node.attrs.raw, width, inTable); }
+    catch (error) { setToast(error.message); return; }
+    view.dispatch(state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, width, raw }));
+    view.focus();
   }
 
   function receiveImage(event) {
@@ -1407,6 +1459,8 @@ function App() {
     { label: '文内查找', requiresDocument: true, detail: '在当前文档中查找文字', icon: FileSearch, action: () => openFind() },
     { label: '查找和替换', requiresDocument: true, detail: '替换当前文档中的文字', icon: Search, action: () => openFind(true) },
     { label: focusMode ? '退出专注' : '专注写作', requiresDocument: true, detail: '切换两侧面板与格式栏', icon: Scan, action: () => setFocusMode(!focusMode) },
+    ...(mode === 'live' ? [{ label: '插入图表', requiresDocument: true, detail: '编辑 Mermaid 图表', icon: Workflow, action: () => openDiagram() }] : []),
+    { label: '历史版本', requiresDocument: true, detail: '对比或恢复本地历史版本', icon: FileClock, action: showHistory },
     { label: '保存', requiresDocument: true, detail: '保存到本机', icon: Save, action: saveCurrentDocument },
     { label: '另存为', requiresDocument: true, detail: '另存到其他位置', icon: Save, action: saveDocumentAs },
     { label: '在资源管理器中显示', requiresDocument: true, detail: '定位当前文件', icon: Folder, action: revealActiveDocument },
@@ -1424,6 +1478,7 @@ function App() {
     ? pageChildrenPath(nameDialog.node.relativePath) : nameDialog?.folderPath;
 
   return (
+    <ShortcutContext.Provider value={shortcuts}>
     <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, (!preferences.sidebarOpen || focusMode) && 'sidebar-collapsed', focusMode && 'focus-mode')}>
       {!vault ? (
         <WelcomeScreen preferences={preferences} onNew={newNote} onOpenFile={openFile}
@@ -1437,16 +1492,16 @@ function App() {
               <IconButton icon={PanelLeftClose} label={sidebarLabel} onClick={toggleSidebar} />
             </div>
             <button className="new-note" type="button" onClick={newNote}>
-              <SquarePen size={16} />新建文档<kbd aria-hidden="true">Ctrl + N</kbd>
+              <SquarePen size={16} />新建文档<kbd aria-hidden="true">{shortcuts.新建文档}</kbd>
             </button>
             <div className="vault-actions">
-              <button type="button" onClick={openFile} title="打开文件 (Ctrl+O)"><FileText size={16} />打开文件</button>
-              <button type="button" onClick={openVault} title="打开文件夹 (Ctrl+Shift+O)"><FolderOpen size={16} />打开文件夹</button>
+              <button type="button" onClick={openFile} title={'打开文件 (' + shortcuts.打开文件 + ')'}><FileText size={16} />打开文件</button>
+              <button type="button" onClick={openVault} title={'打开文件夹 (' + shortcuts.打开文件夹 + ')'}><FolderOpen size={16} />打开文件夹</button>
             </div>
             <div className="vault-label">
               <span title={vault.rootPath}>{vault.singleFile ? '当前文档' : vault.tree.name}</span>
               {!vault.singleFile && <>
-                <IconButton icon={Search} label="搜索文件" hint="搜索文件 (Ctrl+Shift+F)" onClick={() => setSearchOpen(true)} />
+                <IconButton icon={Search} label="搜索文件" hint={'搜索文件 (' + shortcuts.搜索文件 + ')'} onClick={() => setSearchOpen(true)} />
                 <IconButton icon={FolderPlus} label="新建文件夹" onClick={() => openNameDialog('new-folder', selectedFolder)} />
                 <IconButton icon={RefreshCw} label="刷新文件夹" onClick={refreshVault} />
               </>}
@@ -1485,7 +1540,7 @@ function App() {
             <div className="vault-footer">
               <button type="button" onClick={() => setSettingsOpen(true)}><Settings2 size={17} />设置</button>
               <ThemeButton theme={preferences.theme} onChange={updatePreferences} />
-              <IconButton icon={Menu} label="命令面板 (Ctrl+P)" onClick={() => setCommandOpen(true)} />
+              <IconButton icon={Menu} label={'命令面板 (' + shortcuts.命令面板 + ')'} onClick={() => setCommandOpen(true)} />
             </div>
           </aside>
           <main className="editor-workspace">
@@ -1504,9 +1559,9 @@ function App() {
               </div>
               {activeDocument && (
                 <div className="document-status">
-                  <IconButton icon={FileSearch} label="文内查找" caption="查找" hint="文内查找 (Ctrl+F)" onClick={() => findRequest ? setFindRequest(null) : openFind()} expanded={Boolean(findRequest)} />
+                  <IconButton icon={FileSearch} label="文内查找" caption="查找" hint={'文内查找 (' + shortcuts.文内查找 + ')'} onClick={() => findRequest ? setFindRequest(null) : openFind()} expanded={Boolean(findRequest)} />
                   {focusMode ? (
-                    <button type="button" className="exit-focus" title="退出专注 (F8)" onClick={() => setFocusMode(false)}>
+                    <button type="button" className="exit-focus" title={'退出专注 (' + shortcuts.专注写作 + ')'} onClick={() => setFocusMode(false)}>
                       <Minimize2 size={16} />退出专注 <kbd>Esc</kbd>
                     </button>
                   ) : <>
@@ -1523,7 +1578,7 @@ function App() {
                       </button>
                       {exportMenuOpen && <ExportMenu onExport={exportActiveDocument} />}
                     </div>
-                    <IconButton icon={Scan} label="专注写作" caption="专注" hint="专注写作 (F8)" onClick={() => setFocusMode(true)} />
+                    <IconButton icon={Scan} label="专注写作" caption="专注" hint={'专注写作 (' + shortcuts.专注写作 + ')'} onClick={() => setFocusMode(true)} />
                     <IconButton icon={inspectorOpen ? PanelRightClose : PanelRightOpen}
                       label={inspectorOpen ? '隐藏大纲' : '显示大纲'} onClick={() => setInspectorOpen(!inspectorOpen)} />
                   </>}
@@ -1543,7 +1598,7 @@ function App() {
                     </div>}
                     {mode === 'live' && !focusMode && <EditorToolbar editor={editor} onTable={() => setTableDialog('new')} tick={editorTick} onAddFormula={() => setFormulaDialog({ type: 'inlineMath' })} onAddLink={openLinkDialog}
                       onImage={() => vault.singleFile ? setToast('请通过「打开文件夹」管理图片附件。') : imageInput.current.click()}
-                      onCopyCode={copyActiveCodeBlock} />}
+                      onDiagram={() => openDiagram()} onCopyCode={copyActiveCodeBlock} />}
                     <input type="file" hidden ref={imageInput} aria-label="选择图片" accept="image/png,image/jpeg,image/gif,image/webp"
                       onChange={(event) => {
                         const file = event.target.files?.[0];
@@ -1588,15 +1643,15 @@ function App() {
                   {inspectorOpen && !focusMode && <Inspector headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument} />}
                 </section>
                 <footer className="status-bar">
-                  <button type="button" className={classNames('save-indicator', saveState)} onClick={saveCurrentDocument} title="立即保存 (Ctrl+S)" aria-live="polite">
+                  <button type="button" className={classNames('save-indicator', saveState)} onClick={saveCurrentDocument} title={'立即保存 (' + shortcuts.保存 + ')'} aria-live="polite">
                     {saveState === 'saved' ? <CircleCheck size={14} /> : saveState === 'conflict' ? <FileWarning size={14} /> : saveState === 'error' ? <X size={14} /> : <RefreshCw size={13} />}{saveLabel}
                   </button>
                   <span>{words} 字</span>
                   {selectedWords > 0 && <span className="selection-count">选中 {selectedWords} 字</span>}
                   <span><Clock3 size={13} />约 {Math.ceil(words / 400)} 分钟</span>
                   <span className="encoding">UTF-8</span>
-                  <button type="button" onClick={() => setRevisionView(conflict ? 'conflict' : 'history')} title="本次工作区的版本记录"><FileClock size={14} />版本</button>
-                  <button type="button" onClick={saveDocumentAs} title="另存为 (Ctrl+Shift+S)"><Copy size={13} />另存为</button>
+                  <button type="button" onClick={showHistory} title={'查看本地历史版本 (' + shortcuts.历史版本 + ')'}><FileClock size={14} />版本</button>
+                  <button type="button" onClick={saveDocumentAs} title={'另存为 (' + shortcuts.另存为 + ')'}><Copy size={13} />另存为</button>
                   <button type="button" onClick={revealActiveDocument} title="在资源管理器中显示"><FolderOpen size={14} />文件位置</button>
                 </footer>
               </>
@@ -1622,16 +1677,19 @@ function App() {
         onDefaults={openDefaultAppSettings} onClose={() => setSettingsOpen(false)} />}
       {nameDialog && vault && <FileDialog dialog={nameDialog} location={[vault.tree.name, destination].filter(Boolean).join(' / ')}
         onSubmit={nameDialog.type === 'delete' ? confirmDelete : submitNameDialog} onClose={() => setNameDialog(null)} />}
+      {diagramDraft && <DiagramDialog draft={diagramDraft} onApply={applyDiagram} onClose={() => setDiagramDraft(null)} />}
+      {imageSizing && <ImageSizeDialog image={imageSizing} onApply={resizeImage} onClose={() => setImageSizing(null)} />}
       {tableDialog && <TableDialog deleting={tableDialog === 'delete'} onApply={applyTable} onClose={() => setTableDialog(null)} />}
       {formulaDialog && <FormulaDialog initial={formulaDialog} onSubmit={applyFormula} onClose={() => setFormulaDialog(null)} />}
       {linkDraft && <LinkDialog draft={linkDraft} onSubmit={insertLink} onRemove={removeLink}
         onClose={() => { setLinkDraft(null); linkSelectionRef.current = null; }} />}
       {revisionView && activeDocument && <RevisionDialog conflict={conflict}
         path={activeDocument.relativePath} draft={writeDocumentView(activeMarkdown, activeDocument.viewOverrides)}
-        history={revisions.current.filter((item) => item.path === activeDocument.relativePath)}
+        root={vault.rootPath} enabled={preferences.historyEnabled !== false}
         onClose={() => setRevisionView(null)} onCopy={saveRevisionCopy} onReload={reloadFromDisk} />}
       {toast && <div className='toast' role='status'>{toast}</div>}
     </div>
+    </ShortcutContext.Provider>
   );
 }
 
@@ -1740,7 +1798,8 @@ function ModeSwitch({ mode, onChange }) {
   );
 }
 
-function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onImage, onCopyCode }) {
+function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onImage, onDiagram, onCopyCode }) {
+  const shortcuts = useShortcuts();
   if (!editor) return <div className='editor-toolbar' />;
   void tick;
   const codeBlockActive = editor.isActive('codeBlock');
@@ -1766,6 +1825,7 @@ function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onImage
     { label: '引用', icon: Quote, active: editor.isActive('blockquote'), action: () => editor.chain().focus().toggleBlockquote().run() },
     { label: '代码块', icon: SquareCode, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() },
     { label: '分隔线', icon: Minus, active: false, action: () => editor.chain().focus().setHorizontalRule().run() },
+    { label: '插入图表', icon: Workflow, action: onDiagram, active: languageName(activeCodeLanguage) === 'mermaid', disabled: editor.isActive('table') },
     { label: '插入图片', icon: ImagePlus, action: onImage },
     { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: onTable, disabled: editor.isActive('table') },
   ];

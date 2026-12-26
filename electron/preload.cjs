@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('inkspace', {
   isDesktop: true,
+  listHistory: (root, note) => ipcRenderer.invoke('history:list', root, note),
+  readHistory: (root, note, id) => ipcRenderer.invoke('history:read', root, note, id),
+  clearHistory: (root, note) => ipcRenderer.invoke('history:clear', root, note),
   readImage: (root, note, href) => ipcRenderer.invoke('image:read', root, note, href),
   storeImage: (root, note, bytes) => ipcRenderer.invoke('image:store', root, note, bytes),
   selectVault: () => ipcRenderer.invoke('vault:select'),

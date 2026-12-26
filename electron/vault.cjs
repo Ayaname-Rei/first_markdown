@@ -106,7 +106,7 @@ async function readDocument(root, relativePath) {
   }
 }
 
-async function writeDocument(root, relativePath, content, expectedRevision) {
+async function writeDocument(root, relativePath, content, expectedRevision, saveHistory) {
   if (typeof content !== 'string') throw new Error('文档内容必须为文本。');
   const file = await resolveInVault(root, relativePath, { document: true });
   // r+ never recreates a note removed while an autosave was pending.
@@ -131,7 +131,15 @@ async function writeDocument(root, relativePath, content, expectedRevision) {
     }
     await handle.truncate(bytes.length);
     const saved = await handle.stat();
-    return { revision: revision(bytes), modifiedAt: saved.mtimeMs, size: saved.size };
+    const result = { revision: revision(bytes), modifiedAt: saved.mtimeMs, size: saved.size };
+    if (saveHistory && !disk.equals(bytes)) {
+      try {
+        if (!saveHistory(file, disk)) result.historyIssue = '原文超过 4 MB，未记录此版本。';
+      } catch {
+        result.historyIssue = '文档已保存，历史版本写入失败。';
+      }
+    }
+    return result;
   } finally {
     await handle.close();
   }
@@ -223,13 +231,14 @@ async function renameNode(root, relativePath, nextName) {
       throw error;
     }
   }
-  return { relativePath: relativeToVault(root, destination), name };
+  return { relativePath: relativeToVault(root, destination), name, isFile };
 }
 
 async function deleteNode(root, relativePath, trashItem) {
-  const { target, children } = await nodePaths(root, relativePath);
+  const { target, children, isFile } = await nodePaths(root, relativePath);
   if (children) await trashItem(children);
   await trashItem(target);
+  return isFile;
 }
 
 module.exports = {

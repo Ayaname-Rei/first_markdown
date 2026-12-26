@@ -1,3 +1,4 @@
+import { useShortcuts } from './shortcuts';
 import React, { useSyncExternalStore } from 'react';
 import { ArrowUpRight, ChevronRight, FilePlus2, FileText, Folder, FolderOpen, History, Moon, Settings2, ShieldCheck, Sun } from 'lucide-react';
 
@@ -32,6 +33,7 @@ export function ThemeButton({ theme, onChange }) {
 }
 
 export function WelcomeScreen({ preferences, onNew, onOpenFile, onOpenVault, onOpenRecent, onOpenDefaultAppSettings, onPreferences, onSettings }) {
+  const shortcuts = useShortcuts();
   return (
     <main className="welcome-screen">
       <div className="welcome-controls">
@@ -44,9 +46,9 @@ export function WelcomeScreen({ preferences, onNew, onOpenFile, onOpenVault, onO
         <h1><Brand /></h1>
         <p>专注写作的本地 Markdown 编辑器</p>
         <div className="welcome-actions">
-          <button type="button" onClick={onNew}><FilePlus2 />新建文档<kbd aria-hidden="true">Ctrl + N</kbd></button>
-          <button type="button" onClick={onOpenFile}><FileText />打开文件<kbd aria-hidden="true">Ctrl + O</kbd></button>
-          <button type="button" onClick={onOpenVault}><FolderOpen />打开文件夹<kbd aria-hidden="true">Ctrl + Shift + O</kbd></button>
+          <button type="button" onClick={onNew}><FilePlus2 />新建文档<kbd aria-hidden="true">{shortcuts.新建文档}</kbd></button>
+          <button type="button" onClick={onOpenFile}><FileText />打开文件<kbd aria-hidden="true">{shortcuts.打开文件}</kbd></button>
+          <button type="button" onClick={onOpenVault}><FolderOpen />打开文件夹<kbd aria-hidden="true">{shortcuts.打开文件夹}</kbd></button>
         </div>
         {preferences.recentVaults.length > 0 && (
           <section className="recent-vaults">

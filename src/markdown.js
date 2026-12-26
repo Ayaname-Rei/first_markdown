@@ -1,5 +1,7 @@
 import DOMPurify from 'dompurify';
 import katex from 'katex';
+import { imageSize } from './image-size.js';
+import { highlightCode, languageName } from './highlight';
 import { Marked, marked } from 'marked';
 
 function escapeHtml(value) {
@@ -22,12 +24,20 @@ function parserForDocument() {
   const definitions = new Map();
   const references = [];
   const renderer = new marked.Renderer();
+  renderer.code = ({ text, lang }) => {
+    const language = languageName(lang);
+    const attr = language ? ' class="language-' + language + '"' : '';
+    return '<pre><code' + attr + '>' + (highlightCode(text, language) ?? escapeHtml(text)) + '\n</code></pre>\n';
+  };
   renderer.table = function (token) {
     return '<div class="tableWrapper">' + marked.Renderer.prototype.table.call(this, token) + '</div>';
   };
-  renderer.image = ({ text, href }) =>
-    '<span class="verbatim-inline image-ref" data-note-image="' + escapeHtml(href)
-    + '" data-alt="' + escapeHtml(text) + '" title="' + escapeHtml(href) + '">图片 · ' + escapeHtml(text || '未命名') + '</span>';
+  renderer.image = ({ text, href }) => {
+    const { alt, width } = imageSize(text);
+    return '<span class="verbatim-inline image-ref" data-note-image="' + escapeHtml(href)
+      + '" data-width="' + (width || '') + '" data-alt="' + escapeHtml(alt) + '" title="' + escapeHtml(href)
+      + '">图片 · ' + escapeHtml(alt || '未命名') + '</span>';
+  };
   const parser = new Marked({
     gfm: true, breaks: true, renderer,
     extensions: [

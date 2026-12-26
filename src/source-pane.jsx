@@ -1,10 +1,11 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { FileCode2, WrapText } from 'lucide-react';
-import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state';
-import { Decoration, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view';
+import { Compartment, Prec, EditorState, StateEffect, StateField } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { colorRanges } from './highlight';
+import { HighlightStyle, syntaxTree, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import './source-pane.css';
 
@@ -18,6 +19,39 @@ const markdownStyle = HighlightStyle.define([
   { tag: [tags.monospace, tags.string], color: 'var(--source-code)' },
   { tag: [tags.processingInstruction, tags.meta], color: 'var(--source-marker)', fontWeight: '600' },
 ]);
+
+// Use CodeMirror's own Markdown grammar so inline code and fenced examples
+// stay distinct. Only tokenize blocks visible in the source viewport.
+function codeMarks(view) {
+  const { state, viewport } = view;
+  const marks = [];
+  syntaxTree(state).iterate({
+    from: viewport.from, to: viewport.to,
+    enter(ref) {
+      if (ref.name !== 'FencedCode') return;
+      const info = ref.node.getChild('CodeInfo');
+      if (!info) return false;
+      const language = state.sliceDoc(info.from, info.to);
+      for (const block of ref.node.getChildren('CodeText')) {
+        if (block.to - block.from > 100000) continue;
+        for (const { from, to, name } of colorRanges(state.sliceDoc(block.from, block.to), language)) {
+          marks.push(Decoration.mark({ class: name }).range(block.from + from, block.from + to));
+        }
+      }
+      return false;
+    },
+  });
+  return Decoration.set(marks, true);
+}
+
+const codeColors = ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = codeMarks(view); }
+  update(update) {
+    if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      this.decorations = codeMarks(update.view);
+    }
+  }
+}, { decorations: (plugin) => plugin.decorations });
 
 const markMatches = StateEffect.define();
 const matchField = StateField.define({
@@ -87,7 +121,7 @@ export default function SourcePane({ markdown: initialText, onChange, onCursor, 
         EditorState.tabSize.of(2), wrapping.of(EditorView.lineWrapping),
         markdown({ base: markdownLanguage, addKeymap: true }), syntaxHighlighting(markdownStyle),
         history(), keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-        matchField, placeholder('输入 Markdown 内容…'),
+        matchField, Prec.highest(codeColors), placeholder('输入 Markdown 内容…'),
         EditorView.contentAttributes.of({ 'aria-label': 'Markdown 源码', spellcheck: 'false' }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged && !update.selectionSet) return;
