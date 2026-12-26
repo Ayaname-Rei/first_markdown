@@ -62,6 +62,27 @@ async function run() {
       await fs.writeFile(path.join(folder, name + '.md'), name.startsWith('01') ? content : '# ' + name + '\n\n' + content + '\n');
     }
     await start();
+    const checkTheme = (id, mode) => page.waitForFunction(([id, mode]) => {
+      const root = document.documentElement;
+      return root.dataset.theme === mode && (root.dataset.palette || '') === id;
+    }, [id, mode]);
+    await click('设置');
+    await click('秋笺');
+    await click('深色');
+    await checkTheme('autumn', 'dark');
+    await click('跟随系统');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await checkTheme('autumn', 'light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await checkTheme('autumn', 'dark');
+    await click('浅色');
+    await checkTheme('autumn', 'light');
+    await page.emulateMedia({ colorScheme: null });
+    await click('关闭设置');
+    await page.waitForFunction(async () => {
+      const prefs = await window.inkspace.getPreferences();
+      return prefs.paletteId === 'autumn' && prefs.theme === 'light' && !prefs.palettes.length;
+    });
     const links = page.locator('.link-panel');
     await links.getByText('行李清单').waitFor();
     assert.equal(await links.locator('.related').first().locator('button').count(), 3);
@@ -138,6 +159,11 @@ async function run() {
     assert.ok(settings.backupEnabled && settings.backupKeep === 3);
     assert.equal(settings.palettes[0].name, '月下山岚');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.palette), settings.paletteId);
+    await click('切换至深色');
+    await checkTheme(settings.paletteId, 'dark');
+    await click('切换至浅色');
+    await checkTheme(settings.paletteId, 'light');
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--paper')), '#f4f6ff');
     await key('Control+,');
     await click('自定义主题');
     await click('星夜');

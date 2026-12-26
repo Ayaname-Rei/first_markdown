@@ -19,7 +19,7 @@
 .related button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .related.unresolved button { color: var(--warning); }
 .related button:hover, .link-panel button:hover { background: var(--panel-raised); }
-.link-panel .add-wiki { width: 100%; justify-content: center; margin-top: 13px; padding: 6px 0; color: var(--accent); font-size: 12px; border: 1px dashed var(--line-strong); border-radius: 7px; }
+.link-panel .add-wiki { width: 100%; justify-content: center; margin-top: 13px; padding: 6px 0; color: var(--muted); background: var(--panel); font-size: 12px; border-radius: 7px; }
 .inspector:has(.link-panel) .outline-list { max-height: 34vh; overflow: auto; }
 .inspector:has(.link-panel) section { padding-bottom: 15px; }
 .inspector:has(.link-panel) section + section { padding-top: 14px; }
@@ -66,7 +66,7 @@
 
 .backup-rule, .backup-rule label, .backup-location strong, .backup-location div, .backup-settings button,
 .backup-list > div, .backup-empty, .theme-studio button, .palette-list, .starter-list, .palette-name,
-.color-fields label, .settings-dialog .current-palette { display: flex; align-items: center; gap: 7px; }
+.color-fields label { display: flex; align-items: center; gap: 7px; }
 .backup-rule { justify-content: space-between; font-weight: 600; }
 .backup-rule label { cursor: pointer; }
 .backup-rule label + label { font-size: 13px; font-weight: 400; }
@@ -75,8 +75,8 @@
 .backup-location strong { font-weight: 550; }
 .backup-location span { color: var(--muted); font: 12px/1.6 var(--font-ui); display: block; overflow-wrap: anywhere; margin: 6px 0; user-select: text; }
 .backup-location div { gap: 17px; }
-.backup-location button, .backup-list button, .current-palette { color: var(--accent); font-size: 13px; }
-.backup-location button:hover, .backup-list button:hover, .current-palette:hover { text-decoration: underline; }
+.backup-location button, .backup-list button { color: var(--accent); font-size: 13px; }
+.backup-location button:hover, .backup-list button:hover { text-decoration: underline; }
 .settings-dialog .backup-settings header { margin: 18px 0 0; padding: 0 0 10px; justify-content: space-between; gap: 12px; }
 .backup-settings h3 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .backup-settings header .dialog-button { min-height: 32px; flex: none; font-size: 13px; }
@@ -86,7 +86,6 @@
 .backup-empty { justify-content: center; padding: 17px; font-size: 13px; }
 .backup-settings p[role="status"], .theme-studio p[role="status"] { color: var(--accent); }
 
-.current-palette { margin: -10px 0 15px; }
 .palette-list, .starter-list { flex-wrap: wrap; font-size: 13px; }
 .palette-list button, .starter-list button { padding: 4px 9px; color: var(--muted); border: 1px solid var(--line); background: var(--paper); border-radius: 7px; overflow-wrap: anywhere; }
 .palette-list button:hover, .palette-list button[aria-pressed="true"], .starter-list button:hover { border-color: var(--accent); color: var(--accent); }
@@ -117,11 +116,6 @@
 .color-fields input::-webkit-color-swatch { border-radius: 8px; border: 1px solid var(--line-strong); }
 .color-fields code { display: block; color: var(--subtle); font-size: 12px; }
 .theme-studio footer { margin-top: 13px; justify-content: flex-end; }
-[data-palette] :is(.welcome-actions button:first-child, .new-note, .dialog-button.primary):hover { background: color-mix(in srgb, var(--button) 82%, black); }
-[data-palette] .welcome-screen { background-color: var(--paper); color: var(--ink); }
-[data-palette] .welcome-screen .welcome-content > p { color: var(--muted); }
-[data-palette] .welcome-screen::before { opacity: .24; }
-
 .markdown-preview a.local-note-link { cursor: pointer; pointer-events: auto; text-underline-offset: 3px; }
 
 /* Avoid flex min-content passes over the entire article on every keystroke. */

@@ -1,17 +1,12 @@
 .markdown-source {
-  --source-code: #8e4931;
-  --source-link: #245a9a;
-  --source-marker: #846329;
+  --source-code: var(--syntax-number);
+  --source-link: var(--syntax-name);
+  --source-marker: var(--muted);
   flex: 1;
   min-height: 0;
   overflow: hidden;
   font-size: 15px;
   background: var(--paper);
-}
-[data-theme="dark"] .markdown-source {
-  --source-code: #efb597;
-  --source-link: #9dc6fc;
-  --source-marker: #e4c48c;
 }
 .pane-title b { font-weight: inherit; }
 .text-large .markdown-source { font-size: 17px; }

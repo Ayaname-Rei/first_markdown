@@ -1,5 +1,6 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell } = require('electron');
 const path = require('node:path');
+const presets = require('./palettes.json');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 
@@ -73,7 +74,7 @@ function sanitizePreferences(value) {
       palettes.push({ id: item.id, name: item.name.trim().slice(0, 18), paper, ink, accent });
     }
   }
-  const paletteId = palettes.some((p) => p.id === source.paletteId) ? source.paletteId : '';
+  const paletteId = [...presets, ...palettes].some((p) => p.id === source.paletteId) ? source.paletteId : '';
   const backupParent = typeof source.backupParent === 'string' && path.isAbsolute(source.backupParent) ? source.backupParent : '';
   return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults, shortcuts, historyEnabled: source.historyEnabled !== false,
     paletteId, palettes, backupParent, backupEnabled: source.backupEnabled === true, backupKeep: retention(source.backupKeep) };
@@ -458,7 +459,7 @@ function createWindow() {
     height: 960,
     minWidth: 980,
     minHeight: 680,
-    backgroundColor: '#faf9f6',
+    backgroundColor: presets[0][nativeTheme.shouldUseDarkColors ? 'dark' : 'light'].paper,
     icon: windowIcon,
     show: false,
     title: 'Inkspace',
@@ -503,7 +504,8 @@ app.on('open-file', (event, filePath) => {
   void queueOpenDocument(filePath);
 });
 
-if (hasSingleInstanceLock) app.whenReady().then(() => {
+if (hasSingleInstanceLock) app.whenReady().then(async () => {
+  nativeTheme.themeSource = (await getPreferences()).theme;
   if (process.platform === 'win32') app.setAppUserModelId('com.inkspace.local');
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   session.defaultSession.webRequest.onBeforeRequest(
@@ -601,9 +603,11 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   });
   ipcMain.handle('preferences:get', getPreferences);
   // Only a native folder picker may add entries to the recent-folder allowlist.
-  ipcMain.handle('preferences:save', (_event, changes) => {
+  ipcMain.handle('preferences:save', async (_event, changes) => {
     const { recentVaults, backupParent, ...display } = changes;
-    return savePreferences(display);
+    const saved = await savePreferences(display);
+    if (display.theme) nativeTheme.themeSource = saved.theme;
+    return saved;
   });
 
   createWindow();
