@@ -16,11 +16,9 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
-  Columns2,
   Copy,
   Download,
   Eye,
-  FileCode2,
   Clock3,
   Palette,
   CircleCheck,
@@ -30,9 +28,7 @@ import {
   FolderOpen,
   FolderPlus,
   FolderSearch,
-  Heading1,
   Heading2,
-  Heading3,
   Highlighter,
   Italic,
   ImagePlus,
@@ -45,7 +41,7 @@ import {
   SquareCode,
   Scan,
   Minimize2,
-  FileSearch,
+  Type,
   Link2Off,
   FileClock,
   FileWarning,
@@ -85,7 +81,7 @@ import { RevisionDialog } from './revisions';
 import './workspace.css';
 import './features.css';
 import './studio.css';
-import { paletteStyle } from './palette';
+import { useAppearance } from './appearance';
 import { CodeFeatures } from './code-blocks';
 import { DiagramDialog } from './diagram-dialog';
 import { fillDiagrams } from './diagrams';
@@ -102,7 +98,7 @@ import { readPosition, restorePosition } from './reading-position';
 import { ImageSizeDialog } from './image-size.jsx';
 import { sizedReference } from './image-size.js';
 import { clearImages, fillImages } from './images';
-import { DocumentTabs, SelectionTools, Inspector } from './workspace-tools';
+import { DocumentTabs, TabActions, SelectionTools, Inspector } from './workspace-tools';
 import { LinkPanel, KnowledgeGraph } from './knowledge';
 import { useLinks } from './use-links';
 import { markdownTarget } from './wiki';
@@ -357,21 +353,9 @@ function imageContext(vault, note) {
   };
 }
 
-function useSystemTheme(theme) {
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    function apply() {
-      document.documentElement.dataset.theme = theme === 'system'
-        ? (media.matches ? 'dark' : 'light') : theme;
-    }
-    apply();
-    media.addEventListener('change', apply);
-    return () => media.removeEventListener('change', apply);
-  }, [theme]);
-}
-
-function App() {
-  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+function App({ initialPreferences, startupError }) {
+  const [preferences, setPreferences] = useState(initialPreferences);
+  useAppearance(preferences);
   const shortcuts = useMemo(() => bindingsFor(preferences.shortcuts), [preferences.shortcuts]);
   const [vault, setVault] = useState(null);
   const [activeDocument, setActiveDocument] = useState(null);
@@ -413,7 +397,7 @@ function App() {
   const [formulaDialog, setFormulaDialog] = useState(null);
   const [linkDraft, setLinkDraft] = useState(null);
   const [saveState, setSaveState] = useState('idle');
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState(startupError);
   const [sourceSelection, setSourceSelection] = useState('');
   const [editorTick, setEditorTick] = useState(0);
   const [slashOpen, setSlashOpen] = useState(false);
@@ -676,26 +660,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!desktop?.isDesktop) return;
-    desktop.getPreferences().then((next) => setPreferences({ ...DEFAULT_PREFERENCES, ...next })).catch((error) => setToast(error.message));
-  }, []);
-
-  useLayoutEffect(() => {
-    const palette = preferences.palettes?.find((p) => p.id === preferences.paletteId);
-    if (!palette) return;
-    const el = document.documentElement;
-    const { vars } = paletteStyle(palette);
-    el.dataset.palette = palette.id;
-    for (const [key, value] of Object.entries(vars)) el.style.setProperty(key, value);
-    return () => {
-      delete el.dataset.palette;
-      for (const key of Object.keys(vars)) el.style.removeProperty(key);
-    };
-  }, [preferences.paletteId, preferences.palettes]);
-
-  useSystemTheme(preferences.theme);
-
-  useEffect(() => {
     document.title = activeDocument ? fileStem(activeDocument.relativePath) + ' - Inkspace' : 'Inkspace';
   }, [activeDocument?.relativePath]);
 
@@ -812,6 +776,14 @@ function App() {
         }
       }
       if (event.key === 'Escape') {
+        // The editor can consume Escape before Chromium dismisses the popover.
+        const formats = document.querySelector('.format-extras:popover-open');
+        if (formats) {
+          event.preventDefault();
+          event.stopPropagation();
+          formats.hidePopover();
+          return;
+        }
         if (!findRequest && !nodeMenu && !slashOpen && !appearanceOpen && !exportMenuOpen) setFocusMode(false);
         setNodeMenu(null);
         setSlashOpen(false);
@@ -1011,6 +983,11 @@ function App() {
       setToast(error.message || '无法读取文档。');
       return false;
     }
+  }
+
+  function pinTab(path) {
+    setTabs(list => list.map(item => item.path === path ? { ...item, pinned: !item.pinned } : item)
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned)));
   }
 
   async function closeTab(path) {
@@ -1347,7 +1324,6 @@ function App() {
   }
 
   function updatePreferences(changes) {
-    if (changes.theme && !changes.paletteId) changes = { ...changes, paletteId: '' };
     setPreferences((previous) => ({ ...previous, ...changes }));
     desktop?.savePreferences(changes).catch((error) => setToast(error.message || '无法保存设置。'));
   }
@@ -1617,7 +1593,7 @@ function App() {
     { label: '搜索文件', requiresFolder: true, detail: '按文件名或路径查找', icon: Search, action: () => setSearchOpen(true) },
     { label: '新建文档', detail: '创建 Markdown 文件', icon: FilePlus2, action: newNote },
     { label: '新建文件夹', requiresFolder: true, detail: '在工作区创建文件夹', icon: FolderPlus, action: () => openNameDialog('new-folder', selectedFolder || parentPath(activeDocument?.relativePath)) },
-    { label: '文内查找', requiresDocument: true, detail: '在当前文档中查找文字', icon: FileSearch, action: () => openFind() },
+    { label: '文内查找', requiresDocument: true, detail: '在当前文档中查找文字', icon: Search, action: () => openFind() },
     { label: '查找和替换', requiresDocument: true, detail: '替换当前文档中的文字', icon: Search, action: () => openFind(true) },
     { label: focusMode ? '退出专注' : '专注写作', requiresDocument: true, detail: '切换两侧面板与格式栏', icon: Scan, action: () => setFocusMode(!focusMode) },
     ...(mode === 'live' ? [{ label: '插入图表', requiresDocument: true, detail: '编辑 Mermaid 图表', icon: Workflow, action: () => openDiagram() }] : []),
@@ -1656,13 +1632,20 @@ function App() {
               <button type="button" className="home-link" onClick={goHome} title="返回首页"><Brand /></button>
               <IconButton icon={PanelLeftClose} label={sidebarLabel} onClick={toggleSidebar} />
             </div>
-            <button className="new-note" type="button" onClick={newNote}>
-              <SquarePen size={16} />新建文档<kbd aria-hidden="true">{shortcuts.新建文档}</kbd>
-            </button>
             <div className="vault-actions">
-              <button type="button" onClick={openFile} title={'打开文件 (' + shortcuts.打开文件 + ')'}><FileText size={16} />打开文件</button>
-              <button type="button" onClick={openVault} title={'打开文件夹 (' + shortcuts.打开文件夹 + ')'}><FolderOpen size={16} />打开文件夹</button>
+              <button className="new-note" type="button" onClick={newNote}>
+                <SquarePen size={17} />新建文档<kbd aria-hidden="true">{shortcuts.新建文档}</kbd>
+              </button>
+              <button type="button" onClick={openFile} title={'打开文件 (' + shortcuts.打开文件 + ')'}><FileText size={17} />打开文件</button>
+              <button type="button" onClick={openVault} title={'打开文件夹 (' + shortcuts.打开文件夹 + ')'}><FolderOpen size={17} />打开文件夹</button>
             </div>
+            {!vault.singleFile && (
+              <div className="file-search">
+                <Search size={15} />
+                <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="筛选页面" aria-label="筛选页面" />
+                {searchQuery && <button type="button" onClick={() => setSearchQuery('')} aria-label="清除筛选"><X size={14} /></button>}
+              </div>
+            )}
             <div className="vault-label">
               <span title={vault.rootPath}>{vault.singleFile ? '当前文档' : vault.tree.name}</span>
               {!vault.singleFile && <>
@@ -1672,13 +1655,6 @@ function App() {
                 <IconButton icon={RefreshCw} label="刷新文件夹" onClick={refreshVault} />
               </>}
             </div>
-            {!vault.singleFile && (
-              <div className="file-search">
-                <Search size={15} />
-                <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="筛选页面" aria-label="筛选页面" />
-                {searchQuery && <button type="button" onClick={() => setSearchQuery('')} aria-label="清除筛选"><X size={14} /></button>}
-              </div>
-            )}
             <div className="tree-scroll">
               {visibleTree.children.length ? (
                 <VaultTree
@@ -1711,7 +1687,10 @@ function App() {
           </aside>
           <main className="editor-workspace">
             <header className="document-topbar">
-              {!focusMode && !preferences.sidebarOpen && <IconButton icon={PanelLeftOpen} label={sidebarLabel} onClick={toggleSidebar} />}
+              {!focusMode && !preferences.sidebarOpen && <>
+                <IconButton icon={PanelLeftOpen} label={sidebarLabel} onClick={toggleSidebar} />
+                <ThemeButton theme={preferences.theme} onChange={updatePreferences} />
+              </>}
               <div className="document-crumb">
                 <FolderOpen size={16} />
                 <span title={vault.rootPath}>{vault.tree.name}</span>
@@ -1721,40 +1700,39 @@ function App() {
                     onClick={() => vault.singleFile || !activePageNode ? revealActiveDocument() : requestRename(activePageNode)}>
                     {activeDocument.relativePath}
                   </button>
+                  {!focusMode && tabs.length === 1 && <TabActions tab={tabs[0]} onClose={closeTab} onPin={pinTab} />}
                 </>}
               </div>
               {activeDocument && (
                 <div className="document-status">
-                  <IconButton icon={FileSearch} label="文内查找" caption="查找" hint={'文内查找 (' + shortcuts.文内查找 + ')'} onClick={() => findRequest ? setFindRequest(null) : openFind()} expanded={Boolean(findRequest)} />
+                  {!focusMode && <ModeSwitch mode={mode} onChange={switchMode} />}
+                  <IconButton icon={Search} label="文内查找" hint={'文内查找 (' + shortcuts.文内查找 + ')'} onClick={() => findRequest ? setFindRequest(null) : openFind()} expanded={Boolean(findRequest)} />
                   {focusMode ? (
                     <button type="button" className="exit-focus" title={'退出专注 (' + shortcuts.专注写作 + ')'} onClick={() => setFocusMode(false)}>
                       <Minimize2 size={16} />退出专注 <kbd>Esc</kbd>
                     </button>
                   ) : <>
-                    <ModeSwitch mode={mode} onChange={switchMode} />
                     <div className="appearance-control">
-                      <IconButton icon={Palette} label="页面样式" onClick={() => setAppearanceOpen(!appearanceOpen)} expanded={appearanceOpen} />
+                      <IconButton icon={Type} label="页面样式" onClick={() => setAppearanceOpen(!appearanceOpen)} expanded={appearanceOpen} />
                       {appearanceOpen && <DocumentAppearanceControls view={activeView} onChange={updateDocumentView}
                         customized={Boolean(Object.keys(activeDocument.viewOverrides || {}).length)}
                         onReset={() => updateDocumentView(effectiveDocumentView(null, preferences))} />}
                     </div>
+                    <IconButton icon={Scan} label="专注写作" hint={'专注写作 (' + shortcuts.专注写作 + ')'} onClick={() => setFocusMode(true)} />
                     <div className="export-control">
                       <button type="button" className="export-button" onClick={() => setExportMenuOpen(!exportMenuOpen)} aria-expanded={exportMenuOpen} aria-label="导出文档">
                         <Download size={16} /><span>导出</span><ChevronDown size={13} />
                       </button>
                       {exportMenuOpen && <ExportMenu onExport={exportActiveDocument} />}
                     </div>
-                    <IconButton icon={Scan} label="专注写作" caption="专注" hint={'专注写作 (' + shortcuts.专注写作 + ')'} onClick={() => setFocusMode(true)} />
                     <IconButton icon={inspectorOpen ? PanelRightClose : PanelRightOpen}
                       label={inspectorOpen ? '隐藏大纲' : '显示大纲'} onClick={() => setInspectorOpen(!inspectorOpen)} />
                   </>}
                 </div>
               )}
             </header>
-            {!focusMode && tabs.length > 0 && <DocumentTabs tabs={tabs} active={activeDocument}
-              onOpen={openDocument} onClose={closeTab} onPin={(path) => setTabs((list) =>
-                list.map((item) => item.path === path ? { ...item, pinned: !item.pinned } : item)
-                  .sort((a, b) => Number(b.pinned) - Number(a.pinned)))} />}
+            {!focusMode && tabs.length > 1 && <DocumentTabs tabs={tabs} active={activeDocument}
+              onOpen={openDocument} onClose={closeTab} onPin={pinTab} />}
             {activeDocument ? (
               <>
                 <section className={classNames('document-shell', inspectorOpen && !focusMode && 'inspector-visible')} key={activeDocument.session}>
@@ -1900,11 +1878,11 @@ function DesktopRequired() {
   );
 }
 
-function IconButton({ icon: Icon, label, onClick, expanded, hint, caption }) {
+function IconButton({ icon: Icon, label, onClick, expanded, hint }) {
   return (
-    <button className={classNames('top-icon', caption && 'caption-button')} type="button"
+    <button className="top-icon" type="button"
       title={hint || label} aria-label={label} aria-expanded={expanded} onClick={onClick}>
-      <Icon size={17} />{caption && <span>{caption}</span>}
+      <Icon size={17} />
     </button>
   );
 }
@@ -1935,7 +1913,7 @@ function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, se
 function FileRow({ node, depth, activePath, nodeMenu, onOpenFile, onOpenMenu, onCreateSubpage, onRename, onDelete, onReveal }) {
   return (
     <div className={classNames('tree-row', 'file-row', activePath === node.relativePath && 'active')} style={{ '--depth': depth }}>
-      <button className='tree-main file-main' type='button' title={node.relativePath} onClick={() => onOpenFile(node.relativePath)}><FileText size={15} /><span>{fileStem(node.name)}</span></button>
+      <button className='tree-main file-main' aria-current={activePath === node.relativePath ? 'page' : undefined} type='button' title={node.relativePath} onClick={() => onOpenFile(node.relativePath)}><FileText size={15} /><span>{fileStem(node.name)}</span></button>
       {onOpenMenu && <button className="tree-more" type="button" onClick={() => onOpenMenu(node)} title="文件操作" aria-label="文件操作"><MoreHorizontal size={15} /></button>}
       {nodeMenu?.relativePath === node.relativePath && <NodeMenu node={node} onNewSubpage={() => onCreateSubpage(node)} onRename={() => onRename(node)} onDelete={() => onDelete(node)} onReveal={() => onReveal(node)} />}
     </div>
@@ -1975,18 +1953,13 @@ function NodeMenu({ node, onNewFile, onNewFolder, onNewSubpage, onRename, onDele
 }
 
 function ModeSwitch({ mode, onChange }) {
-  const items = [
-    { id: 'live', label: '编辑', icon: Pencil },
-    { id: 'edit', label: '源码', icon: FileCode2 },
-    { id: 'split', label: '分栏', icon: Columns2 },
-    { id: 'preview', label: '预览', icon: Eye },
-  ];
+  const items = [['live', '编辑'], ['edit', '源码'], ['split', '分栏'], ['preview', '预览']];
   return (
     <div className="mode-switch" role="group" aria-label="编辑模式">
-      {items.map(({ id, label, icon: Icon }) => (
+      {items.map(([id, label]) => (
         <button type="button" key={id} className={mode === id ? 'active' : ''} aria-pressed={mode === id}
           onClick={() => onChange(id)} title={label} aria-label={label}>
-          <Icon size={15} /><span>{label}</span>
+          {label}
         </button>
       ))}
     </div>
@@ -2038,40 +2011,71 @@ function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onImage
   const codeLanguageOptions = CODE_BLOCK_LANGUAGES.some(([value]) => value === activeCodeLanguage)
     ? CODE_BLOCK_LANGUAGES
     : [[activeCodeLanguage, activeCodeLanguage], ...CODE_BLOCK_LANGUAGES];
-  const tools = [
-    { label: '加粗', icon: Bold, active: editor.isActive('bold'), action: () => editor.chain().focus().toggleBold().run() },
-    { label: '斜体', icon: Italic, active: editor.isActive('italic'), action: () => editor.chain().focus().toggleItalic().run() },
-    { label: '删除线', icon: Strikethrough, active: editor.isActive('strike'), action: () => editor.chain().focus().toggleStrike().run() },
-    { label: '下划线', icon: Underline, active: editor.isActive('underline'), action: () => editor.chain().focus().toggleUnderline().run() },
-    { label: '高亮', icon: Highlighter, active: editor.isActive('highlight'), action: () => editor.chain().focus().toggleHighlight().run() },
-    { label: '行内代码', icon: Code2, active: editor.isActive('code'), action: () => editor.chain().focus().toggleCode().run() },
-    { label: '插入公式', icon: Sigma, active: editor.isActive('inlineMath') || editor.isActive('blockMath'), action: onAddFormula },
-    { label: '插入链接', icon: Link2, active: editor.isActive('link'), action: onAddLink },
-    { label: '一级标题', icon: Heading1, active: editor.isActive('heading', { level: 1 }), action: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
-    { label: '二级标题', icon: Heading2, active: editor.isActive('heading', { level: 2 }), action: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-    { label: '三级标题', icon: Heading3, active: editor.isActive('heading', { level: 3 }), action: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
-    { label: '无序列表', icon: List, active: editor.isActive('bulletList'), action: () => editor.chain().focus().toggleBulletList().run() },
-    { label: '有序列表', icon: ListOrdered, active: editor.isActive('orderedList'), action: () => editor.chain().focus().toggleOrderedList().run() },
-    { label: '待办清单', icon: ListChecks, active: editor.isActive('taskList'), action: () => editor.chain().focus().toggleTaskList().run() },
-    { label: '引用', icon: Quote, active: editor.isActive('blockquote'), action: () => editor.chain().focus().toggleBlockquote().run() },
-    { label: '代码块', icon: SquareCode, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() },
-    { label: '分隔线', icon: Minus, active: false, action: () => editor.chain().focus().setHorizontalRule().run() },
-    { label: '插入图表', icon: Workflow, action: onDiagram, active: languageName(activeCodeLanguage) === 'mermaid', disabled: editor.isActive('table') },
-    { label: '插入图片', icon: ImagePlus, action: onImage },
-    { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: onTable, disabled: editor.isActive('table') },
+  const bold = { label: '加粗', icon: Bold, active: editor.isActive('bold'), action: () => editor.chain().focus().toggleBold().run() };
+  const italic = { label: '斜体', icon: Italic, active: editor.isActive('italic'), action: () => editor.chain().focus().toggleItalic().run() };
+  const strike = { label: '删除线', icon: Strikethrough, active: editor.isActive('strike'), action: () => editor.chain().focus().toggleStrike().run() };
+  const underline = { label: '下划线', icon: Underline, active: editor.isActive('underline'), action: () => editor.chain().focus().toggleUnderline().run() };
+  const highlight = { label: '高亮', icon: Highlighter, active: editor.isActive('highlight'), action: () => editor.chain().focus().toggleHighlight().run() };
+  const inlineCode = { label: '行内代码', icon: Code2, active: editor.isActive('code'), action: () => editor.chain().focus().toggleCode().run() };
+  const formula = { label: '插入公式', icon: Sigma, active: editor.isActive('inlineMath') || editor.isActive('blockMath'), action: onAddFormula };
+  const link = { label: '插入链接', icon: Link2, active: editor.isActive('link'), action: onAddLink };
+  const bullets = { label: '无序列表', icon: List, active: editor.isActive('bulletList'), action: () => editor.chain().focus().toggleBulletList().run() };
+  const numbered = { label: '有序列表', icon: ListOrdered, active: editor.isActive('orderedList'), action: () => editor.chain().focus().toggleOrderedList().run() };
+  const tasks = { label: '待办清单', icon: ListChecks, active: editor.isActive('taskList'), action: () => editor.chain().focus().toggleTaskList().run() };
+  const quote = { label: '引用', icon: Quote, active: editor.isActive('blockquote'), action: () => editor.chain().focus().toggleBlockquote().run() };
+  const code = { label: '代码块', icon: SquareCode, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() };
+  const rule = { label: '分隔线', icon: Minus, active: false, action: () => editor.chain().focus().setHorizontalRule().run() };
+  const diagram = { label: '插入图表', icon: Workflow, action: onDiagram, active: languageName(activeCodeLanguage) === 'mermaid', disabled: editor.isActive('table') };
+  const image = { label: '插入图片', icon: ImagePlus, action: onImage };
+  const table = { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: onTable, disabled: editor.isActive('table') };
+  const groups = [
+    [bold, italic, underline, highlight],
+    [link, inlineCode, quote],
+    [bullets, numbered, tasks],
+    [table, image],
   ];
+  const extras = [strike, code, formula, diagram, rule];
+  const level = editor.getAttributes('heading').level || 0;
+  const hint = (label) => shortcuts[label] ? label + ' (' + shortcuts[label] + ')' : label;
   return (
-    <div className='editor-toolbar' aria-label='格式工具'>
-      {tools.map(({ label, active, action, disabled, icon: Icon }, index) => (
-        <React.Fragment key={label}>
-          {[5, 8, 11, 14].includes(index) && <span className="tool-divider" />}
-          <button className={classNames('tool-button', active && 'active')} type="button" onMouseDown={(event) => event.preventDefault()}
-            onClick={action} disabled={disabled} data-tip={shortcuts[label] ? label + ' (' + shortcuts[label] + ')' : label}
-            aria-pressed={active} aria-label={label}><Icon size={17} /></button>
+    <div className="editor-toolbar" role="group" aria-label="格式工具">
+      <label className="block-select">
+        <select aria-label="段落样式" value={level} onChange={(event) => {
+          const next = Number(event.target.value);
+          const chain = editor.chain().focus();
+          if (next) chain.setHeading({ level: next }).run();
+          else chain.setParagraph().run();
+        }}>
+          <option value="0">正文</option>
+          {['一', '二', '三', '四', '五', '六'].map((digit, i) =>
+            <option key={digit} value={i + 1}>{digit}级标题</option>)}
+        </select>
+        <ChevronDown size={14} />
+      </label>
+      {groups.map(group => (
+        <React.Fragment key={group[0].label}>
+          <span className="tool-divider" />
+          {group.map(({ label, active, action, disabled, icon: Icon }) => (
+            <button key={label} className={classNames('tool-button', active && 'active')} type="button"
+              onMouseDown={(e) => e.preventDefault()} onClick={action} disabled={disabled}
+              data-tip={hint(label)} aria-pressed={active} aria-label={label}><Icon size={17} /></button>
+          ))}
         </React.Fragment>
       ))}
+      <button type="button" popoverTarget="format-extras" data-tip="更多格式" aria-label="更多格式"
+        className={classNames('tool-button', extras.some(item => item.active) && 'active')}
+        onMouseDown={e => e.preventDefault()}><MoreHorizontal size={18} /></button>
+      <div id="format-extras" className="format-extras" popover="auto">
+        {extras.map(({ label, active, action, disabled, icon: Icon }) => (
+          <button key={label} type="button" onMouseDown={e => e.preventDefault()} disabled={disabled}
+            aria-pressed={active} title={hint(label)} onClick={(e) => {
+              e.currentTarget.parentElement.hidePopover();
+              action();
+            }}><Icon size={16} />{label}</button>
+        ))}
+      </div>
       {!codeBlockActive && !editor.isActive('markdownBlock') && !editor.state.selection.empty &&
-        <SelectionTools editor={editor} tick={tick} tools={[tools[0], tools[1], tools[2], tools[4], tools[5], tools[7]]} />}
+        <SelectionTools editor={editor} tick={tick} tools={[bold, italic, strike, highlight, inlineCode, link]} />}
       {codeBlockActive && <div className='code-block-controls' aria-label='代码块工具'>
         <label title='代码块语言'>
           <Code2 size={14} />
@@ -2145,4 +2149,20 @@ function SubpageList({ pages, onOpen, onCreate }) {
   );
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+// Load preferences before the first paint so reopening a dark workspace
+// doesn't briefly render the light welcome screen.
+async function start() {
+  let initialPreferences = DEFAULT_PREFERENCES;
+  let startupError = '';
+  if (desktop?.isDesktop) {
+    try {
+      initialPreferences = { ...DEFAULT_PREFERENCES, ...await desktop.getPreferences() };
+    } catch (error) {
+      startupError = error.message;
+    }
+  }
+  createRoot(document.getElementById('root')).render(
+    <App initialPreferences={initialPreferences} startupError={startupError} />,
+  );
+}
+start();

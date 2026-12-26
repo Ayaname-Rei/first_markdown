@@ -7,6 +7,8 @@ import {
 import { Modal, ModalHeading } from './modal';
 import { fileErrorMessage, filterOptions, flattenFiles, nameError, normalizeLink } from './ui-utils';
 import './dialogs.css';
+import { useResolvedTheme } from './appearance';
+import { presets } from './palette';
 import { ThemeStudio } from './theme-studio';
 import { BackupSettings } from './backup-settings';
 import { useShortcuts, ShortcutSettings } from './shortcuts';
@@ -49,6 +51,51 @@ export function DocumentAppearanceControls({ view, onChange, onReset, customized
   );
 }
 
+function ThemeOptions({ preferences, onChange }) {
+  const mode = useResolvedTheme(preferences.theme);
+  const selected = preferences.paletteId || '';
+  const saved = preferences.palettes || [];
+  const custom = saved.find(p => p.id === selected);
+  return <>
+    <div className="option-row">
+      <span>明暗</span>
+      <div role="group" aria-label="界面主题" className="choice-buttons">
+        {themes.map(([value, text, Icon]) => (
+          <button type="button" key={value} className={preferences.theme === value ? 'active' : ''}
+            aria-pressed={preferences.theme === value} onClick={() => onChange({ theme: value })}>
+            <Icon size={15} />{text}
+          </button>
+        ))}
+      </div>
+    </div>
+    <div className="palette-heading">
+      <h3>配色</h3>
+      {saved.length > 0 && <label>我的主题
+        <select aria-label="我的主题" value={custom?.id || ''}
+          onChange={(e) => onChange({ paletteId: e.target.value })}>
+          <option value="" disabled>选择已有主题</option>
+          {saved.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </label>}
+    </div>
+    <div role="group" aria-label="配色" className="theme-grid">
+      {presets.map((preset) => {
+        const { paper, panel, ink, accent } = preset[mode];
+        const active = selected === preset.id;
+        return (
+          <button type="button" key={preset.id} aria-pressed={active} onClick={() => onChange({ paletteId: preset.id })}>
+            <span aria-hidden="true" className="theme-sample"
+              style={{ '--sheet': paper, '--side': panel, '--mark': accent, '--text': ink }}>
+              <b>Aa</b><i /><i />
+            </span>
+            <span>{preset.name}{active && <Check size={14} />}</span>
+          </button>
+        );
+      })}
+    </div>
+  </>;
+}
+
 export function SettingsDialog({ preferences, onChange, onClose, onDefaults, initial, document, onBackup, onRestore }) {
   const [section, setSection] = useState(initial === 'backup' ? 3 : initial === 'theme' ? 4 : 0);
   return (
@@ -69,19 +116,10 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults, ini
           <button className="top-icon" type="button" onClick={onClose} aria-label="关闭设置"><X size={19} /></button>
         </header>
         {section === 0 && <>
-          <h3>界面主题</h3>
-          <div role="group" aria-label="界面主题" className="theme-grid">
-            {themes.map(([value, text, Icon]) => (
-              <button type="button" key={value} aria-pressed={!preferences.paletteId && preferences.theme === value} onClick={() => onChange({ theme: value })}>
-                <span aria-hidden="true" className={'theme-sample sample-' + value}><i /><i /><i /><i /></span>
-                <span><Icon size={16} />{text}{!preferences.paletteId && preferences.theme === value && <Check size={16} />}</span>
-              </button>
-            ))}
-          </div>
-          {preferences.paletteId && <button className="current-palette" onClick={() => setSection(4)}><Palette size={14} />当前主题 · {preferences.palettes.find((p) => p.id === preferences.paletteId)?.name}</button>}
+          <ThemeOptions preferences={preferences} onChange={onChange} />
           <h3>默认排版</h3>
-          <p>修改后自动保存。单独设置过页面样式的文档会保留自己的排版。</p>
           <AppearanceOptions view={preferences} onChange={onChange} />
+          <p>已单独设置样式的文档会保留自己的排版。</p>
         </>}
         {section === 4 && <ThemeStudio preferences={preferences} onChange={onChange} />}
         {section === 3 && <BackupSettings preferences={preferences} onChange={onChange}

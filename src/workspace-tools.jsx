@@ -7,6 +7,16 @@ function formatDate(value) {
   return new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(value);
 }
 
+export function TabActions({ tab: { path, pinned }, onPin, onClose }) {
+  const PinIcon = pinned ? PinOff : Pin;
+  const label = pinned ? '取消固定' : '固定标签';
+  return <div className="tab-actions">
+    <button type="button" className="tab-pin" title={label} aria-pressed={pinned} aria-label={label + ' ' + path}
+      onClick={() => onPin(path)}><PinIcon size={13} /></button>
+    <button type="button" title="关闭标签" aria-label={'关闭标签 ' + path} onClick={() => onClose(path)}><X size={14} /></button>
+  </div>;
+}
+
 export function DocumentTabs({ tabs, active, onOpen, onClose, onPin }) {
   const ref = useRef(null);
   const names = new Map();
@@ -23,15 +33,12 @@ export function DocumentTabs({ tabs, active, onOpen, onClose, onPin }) {
     }}>
       {tabs.map(({ path, pinned }) => {
         const current = path === active?.relativePath;
-        const PinIcon = pinned ? PinOff : Pin;
-        const label = pinned ? '取消固定' : '固定标签';
         return <div key={path} className="doc-tab" aria-current={current ? 'page' : undefined}>
           <button className="tab-name" title={path} onClick={() => !current && onOpen(path)}>
             {pinned ? <Pin size={13} /> : <FileText size={14} />}<span>{names.get(fileStem(path)) > 1 ? path : fileStem(path)}</span>
             {current && active.dirty && <i aria-label="未保存" />}
           </button>
-          <button className="tab-pin" title={label} aria-label={label + ' ' + path} onClick={() => onPin(path)}><PinIcon size={13} /></button>
-          <button title="关闭标签" aria-label={'关闭标签 ' + path} onClick={() => onClose(path)}><X size={14} /></button>
+          <TabActions tab={{ path, pinned }} onClose={onClose} onPin={onPin} />
         </div>;
       })}
     </nav>
@@ -89,14 +96,14 @@ export function Inspector({ headings, current, onFocusHeading, document, childre
     <aside className="inspector">
       <Outline headings={headings} current={current} jump={jump} />
       {children}
-      <section>
-        <div className="inspector-title"><FileClock size={17} /><h2>文件信息</h2></div>
+      <details className="file-details">
+        <summary className="inspector-title"><FileClock size={16} />文件信息<ChevronDown size={14} /></summary>
         <dl className="file-facts">
           <div><dt>文件路径</dt><dd title={document.relativePath}>{document.relativePath}</dd></div>
           <div><dt>修改时间</dt><dd>{formatDate(document.modifiedAt)}</dd></div>
           <div><dt>文件大小</dt><dd>{size < 1024 ? size + ' B' : (size / 1024).toFixed(1) + ' KB'}</dd></div>
         </dl>
-      </section>
+      </details>
     </aside>
   );
 }

@@ -1,18 +1,16 @@
 import React, { useState } from 'react';
 import { Check, Plus, Trash2, Palette, Paintbrush, Bookmark, List } from 'lucide-react';
-import { contrast, paletteIssue, paletteStyle } from './palette';
+import { contrast, paletteIssue, paletteStyle, presets } from './palette';
 
-const starters = [
-  { name: '青竹', paper: '#fffefa', ink: '#203733', accent: '#196b5b' },
-  { name: '秋笺', paper: '#fff7e8', ink: '#482f25', accent: '#a34d22' },
-  { name: '远山', paper: '#f4f6ff', ink: '#253253', accent: '#5154a8' },
-  { name: '星夜', paper: '#181f33', ink: '#e0e8ff', accent: '#91baff' },
-];
+const starters = presets.map((preset) => {
+  const { paper, ink, accent } = preset[preset.original || 'light'];
+  return { name: preset.name, paper, ink, accent };
+});
 
 export function ThemeStudio({ preferences, onChange }) {
   const saved = preferences.palettes || [];
   const current = saved.find((p) => p.id === preferences.paletteId);
-  const [draft, setDraft] = useState(current || starters[1]);
+  const [draft, setDraft] = useState(current || starters[presets.findIndex((p) => p.id === preferences.paletteId)] || starters[0]);
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState('');
   const style = paletteStyle(draft);
@@ -22,7 +20,8 @@ export function ThemeStudio({ preferences, onChange }) {
   function apply() {
     const item = { ...draft, name: draft.name.trim(), id: draft.id || crypto.randomUUID() };
     const palettes = draft.id ? saved.map((p) => p.id === item.id ? item : p) : [...saved, item];
-    onChange({ palettes, paletteId: item.id, theme: style.theme });
+    const sameBase = current?.id === item.id && current.paper === item.paper;
+    onChange({ palettes, paletteId: item.id, theme: sameBase ? preferences.theme : style.theme });
     edit(item);
     setMessage('已应用「' + item.name + '」');
   }

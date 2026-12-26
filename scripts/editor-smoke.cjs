@@ -43,6 +43,21 @@ async function run() {
       await page.locator('.file-main').filter({ hasText: '文稿' }).click();
     }
     await editor.locator('strong').waitFor();
+    await editor.locator('h1').click();
+    const style = page.getByLabel('段落样式');
+    await style.selectOption('2');
+    await editor.locator('h2').filter({ hasText: '阅读计划' }).waitFor();
+    await style.selectOption('1');
+    await editor.locator('h1').waitFor();
+    await click('更多格式');
+    const more = page.locator('.format-extras');
+    await more.waitFor();
+    const menu = await more.boundingBox();
+    const toolbar = await page.locator('.editor-toolbar').boundingBox();
+    assert.ok(menu.y > toolbar.y && menu.x >= 0 && menu.x + menu.width <= 980);
+    await key('Escape');
+    await more.waitFor({ state: 'hidden' });
+    await saved();
 
     await key('Control+h');
     await query.fill('春风');
@@ -76,6 +91,8 @@ async function run() {
     await page.getByLabel('行数').fill('4');
     await click('插入');
     await editor.locator('th').first().waitFor();
+    // TipTap returns focus to the editor on the frame after the dialog closes.
+    await page.locator('.editor-content:focus').waitFor();
     assert.equal(await editor.locator('table .live-math-node').count(), 0);
     await page.keyboard.insertText('书目');
     await key('Tab');

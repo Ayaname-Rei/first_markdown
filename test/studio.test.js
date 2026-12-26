@@ -10,7 +10,7 @@ import { isLargeNote, countWords } from '../src/markdown-meta.js';
 import { pageCandidates } from '../src/ui-utils.js';
 import { wikiToken, markdownTarget, buildNetwork } from '../src/wiki.js';
 import { extractLinks } from '../src/link-reader.js';
-import { contrast, paletteStyle, paletteIssue } from '../src/palette.js';
+import { contrast, paletteStyle, paletteIssue, colorsFor, presets } from '../src/palette.js';
 
 test('large document mode accounts for UTF-8 bytes, long lines and many short paragraphs', () => {
   assert.equal(isLargeNote('a', 512 * 1024), true);
@@ -48,6 +48,47 @@ test('graph disambiguates root and nested duplicates, counts each edge once and 
   assert.deepEqual(nodes.get('随笔.md').unresolved.map((r) => r.ambiguous), [true, false]);
   const tree = { children: paths.map((relativePath) => ({ kind: 'file', name: path.basename(relativePath), relativePath })) };
   assert.deepEqual(pageCandidates(tree, '/风景').map((f) => f.relativePath), ['风景.md']);
+});
+
+test('all five built-in palettes keep readable editor, sidebar, selection and code colors in both modes', () => {
+  assert.deepEqual(presets.map(p => p.name), ['素纸', '青竹', '秋笺', '远山', '星夜']);
+  for (const preset of presets) {
+    for (const mode of ['light', 'dark']) {
+      const { theme, vars } = paletteStyle(colorsFor(preset, mode));
+      assert.equal(theme, mode);
+      assert.equal(vars['--paper'], preset[mode].paper);
+      assert.equal(vars['--ink'], preset[mode].ink);
+      for (const key of ['--ink', '--muted', '--subtle', '--accent']) {
+        for (const surface of ['--paper', '--panel']) {
+          assert.ok(contrast(vars[key], vars[surface]) >= 4.5, [preset.name, mode, key, surface].join(' '));
+        }
+      }
+      assert.ok(contrast(vars['--accent'], vars['--accent-soft']) >= 4.5);
+      for (const token of ['key', 'name', 'string', 'number', 'comment']) {
+        for (const surface of ['--paper', '--code']) {
+          assert.ok(contrast(vars['--syntax-' + token], vars[surface]) >= 4.5);
+        }
+      }
+    }
+  }
+});
+
+test('changing brightness preserves original custom colors and matches saved copies of presets', () => {
+  for (const preset of presets) {
+    const original = preset.original || 'light';
+    const { paper, ink, accent } = preset[original];
+    const saved = Object.freeze({ name: '旧主题', paper, ink, accent });
+    const other = original === 'dark' ? 'light' : 'dark';
+    assert.deepEqual(colorsFor(saved, other), preset[other]);
+    assert.equal(colorsFor(saved, original), saved);
+  }
+  for (const accent of ['#ffffff', '#000000', '#164da2']) {
+    const saved = Object.freeze({ name: '晨雾', paper: '#fcfdfc', ink: '#102012', accent });
+    const dark = colorsFor(saved, 'dark');
+    assert.equal(paletteStyle(dark).theme, 'dark');
+    assert.equal(paletteIssue({ ...dark, name: saved.name }), '');
+    assert.equal(colorsFor(saved, 'light'), saved);
+  }
 });
 
 test('theme editor enforces readable body text and derives contrasting accents and buttons', () => {

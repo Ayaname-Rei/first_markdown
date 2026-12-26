@@ -1,3 +1,7 @@
+import presets from '../electron/palettes.json' with { type: 'json' };
+
+export { presets };
+
 const rgb = (hex) => hex.slice(1).match(/../g).map((v) => parseInt(v, 16));
 function mix(a, b, fraction) {
   const target = rgb(b);
@@ -27,26 +31,52 @@ function legible(value, base, target, minimum = 4.5) {
   return target;
 }
 
-export function paletteStyle({ paper, ink, accent }) {
+// A custom theme stores only the colors the user chose. Changing the
+// appearance never mutates those colors or consumes a second theme slot.
+export function colorsFor(palette, theme) {
+  if (palette[theme]) return palette[theme];
+  const dark = theme === 'dark';
+  if (dark === (lightness(palette.paper) < .18)) return palette;
+
+  // Older saved copies of a starter should get its hand-tuned counterpart.
+  const original = presets.find((preset) => {
+    const colors = preset[dark ? 'light' : 'dark'];
+    return ['paper', 'ink', 'accent'].every((key) => palette[key].toLowerCase() === colors[key]);
+  });
+  if (original) return original[theme];
+  const { accent } = palette;
+  return dark ? {
+    paper: mix('#171717', accent, .11),
+    ink: mix('#ffffff', accent, .10),
+    accent: mix(accent, '#ffffff', .44),
+  } : {
+    paper: mix('#ffffff', accent, .045),
+    ink: mix('#181818', accent, .13),
+    accent: mix(accent, '#000000', .29),
+  };
+}
+
+export function paletteStyle({ paper, ink, accent, panel, code }) {
   const dark = lightness(paper) < .18;
   const extreme = dark ? '#ffffff' : '#000000';
-  const code = mix(paper, dark ? '#000000' : accent, dark ? .17 : .055);
+  code ??= mix(paper, dark ? '#000000' : accent, dark ? .17 : .055);
   // Match the stock code palette, then enforce contrast on both the
   // source surface (paper) and the shaded rich-text code background.
   const syntax = (light, night) => legible(legible(dark ? night : light, paper, extreme), code, extreme);
-  const panel = mix(paper, accent, .07);
-  const foreground = legible(ink, panel, extreme);
+  panel ??= dark ? mix(paper, '#000000', .18) : mix(paper, accent, .06);
+  const readable = (value) => legible(legible(value, paper, extreme), panel, extreme);
+  const foreground = readable(ink);
   const accentSoft = mix(paper, accent, dark ? .19 : .13);
-  const tone = legible(legible(accent, panel, extreme), accentSoft, extreme);
+  const tone = legible(readable(accent), accentSoft, extreme);
   return {
     theme: dark ? 'dark' : 'light',
     vars: {
       '--canvas': paper, '--paper': paper, '--paper-raised': mix(paper, dark ? ink : '#ffffff', dark ? .04 : .45),
       '--panel': panel, '--panel-raised': mix(panel, ink, .07),
-      '--ink': foreground, '--muted': legible(mix(paper, foreground, .73), panel, extreme),
-      '--subtle': legible(mix(paper, foreground, .62), panel, extreme),
+      '--ink': foreground, '--muted': readable(mix(paper, foreground, .73)),
+      '--subtle': readable(mix(paper, foreground, .62)),
       '--accent': tone, '--accent-soft': accentSoft, '--button': legible(accent, '#ffffff', '#000000'),
-      '--green': tone, '--line': mix(panel, foreground, .13), '--line-strong': mix(panel, foreground, .25),
+      '--line': mix(panel, foreground, .13), '--line-strong': mix(panel, foreground, .25),
       '--code': code,
       '--syntax-key': syntax('#7745a0', '#d8afff'),
       '--syntax-name': syntax('#20599b', '#8ac7ff'),
