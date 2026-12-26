@@ -1,0 +1,292 @@
+import { Node } from '@tiptap/core';
+import TaskList from '@tiptap/extension-task-list';
+import { Table } from '@tiptap/extension-table';
+import { preserveLineEndings } from './markdown-meta.js';
+import { paragraphStart } from './block-scan.js';
+import Paragraph from '@tiptap/extension-paragraph';
+import { wikiToken } from './wiki.js';
+import { imageSize } from './image-size.js';
+import { editTableSource } from './table-source.js';
+import { flatBlocks } from './page-model.js';
+import { nearViewport } from './near-viewport.js';
+import { showImage } from './images.js';
+
+// The upstream task tokenizer splits its entire input into lines, even for
+// plain paragraphs. Its own start predicate accepts every valid candidate.
+const tasks = TaskList.config.markdownTokenizer;
+export const NoteTasks = TaskList.extend({
+  markdownTokenizer: {
+    ...tasks,
+    tokenize(src, tokens, helpers) {
+      if (tasks.start(src) === 0) return tasks.tokenize(src, tokens, helpers);
+    },
+  },
+});
+
+// The table start check only inspects the header and delimiter rows.
+const table = Table.config.markdownTokenizer;
+export const NoteTable = Table.extend({
+  markdownTokenizer: {
+    ...table,
+    start(src) {
+      const header = src.indexOf('\n');
+      if (header < 0) return -1;
+      const end = src.indexOf('\n', header + 1);
+      return table.start(end < 0 ? src : src.slice(0, end));
+    },
+  },
+});
+
+// Keep syntax that the common Markdown schema would otherwise flatten. The
+// source of each atom belongs to the document, so it moves and undoes with it.
+const specialBlocks = [
+  ['文档属性', /^\uFEFF?---[ \t]*\n(?=[\s\S]*?:)[\s\S]*?\n---[ \t]*(?:\n|$)/],
+  ['注释', /^ {0,3}<!--[\s\S]*?-->[ \t]*(?:\n|$)/],
+  ['提示框', /^ {0,3}>[ \t]*\[![a-z]+\][^\n]*(?:\n {0,3}>[^\n]*)*(?:\n|$)/i],
+  ['引用定义', /^ {0,3}\[[^\]\n]+\]:[^\n]*(?:\n(?: {2,}|\t)[^\n]*)*(?:\n|$)/],
+];
+
+export const MarkdownBlock = Node.create({
+  name: 'markdownBlock',
+  group: 'block',
+  content: 'text*',
+  marks: '',
+  code: true,
+  defining: true,
+  isolating: true,
+  addAttributes: () => ({ label: { default: 'Markdown' } }),
+  renderHTML({ node }) {
+    return ['pre', { class: 'verbatim-block', 'data-kind': node.attrs.label }, ['code', {}, 0]];
+  },
+  markdownTokenName: 'markdownBlock',
+  markdownTokenizer: {
+    name: 'markdownBlock', level: 'block',
+    start: paragraphStart(/^ {0,3}(?:<!--|\[[^\]\n]+\]:|>\s*\[!)/m),
+    tokenize(src, tokens) {
+      for (const [label, pattern] of specialBlocks) {
+        if (label === '文档属性' && tokens.length) continue;
+        const raw = pattern.exec(src)?.[0];
+        if (raw) return { type: 'markdownBlock', raw, label, text: raw.replace(/\n$/, '') };
+      }
+    },
+  },
+  parseMarkdown(token, helpers) {
+    return helpers.createNode('markdownBlock', { label: token.label }, [{ type: 'text', text: token.text }]);
+  },
+  renderMarkdown: (node) => (node.content || []).map((n) => n.text).join(''),
+});
+
+// Marked passes the accumulating token array to block tokenizers. Capture
+// it during the initial parse, and drop the tokens as soon as we have source
+// ranges. Nested parses and rewritten raw tokens must not seed an invalid map.
+export function indexedMarkdownBlock(text) {
+  const tokenizer = MarkdownBlock.config.markdownTokenizer;
+  let captured;
+  return MarkdownBlock.extend({
+    markdownTokenizer: {
+      ...tokenizer,
+      tokenize(src, tokens) {
+        captured ??= tokens;
+        return tokenizer.tokenize(src, tokens);
+      },
+    },
+    onCreate() {
+      if (captured) this.storage.mapping = sourceSlices(this.editor.markdown, text, flatBlocks(this.editor.state.doc), captured) ?? undefined;
+      captured = false;
+      text = '';
+      // Marked's configured tokenizer references its most recent lexer.
+      // Release that token tree once the source ranges have been validated.
+      this.editor.markdown.instance.lexer('');
+    },
+  });
+}
+
+const literals = /^\[\[[^\n\]]+\]\]|^\[\^[^\]\n]+\]|^!?\[(?:\\.|[^\]\n])*\]\[[^\]\n]*\]|^<!--[\s\S]*?-->/;
+export const MarkdownLiteral = Node.create({
+  name: 'markdownLiteral',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  addAttributes: () => ({ raw: { default: '' } }),
+  renderHTML({ node }) {
+    const raw = node.attrs.raw;
+    const link = wikiToken(raw);
+    if (link) return ['span', { class: 'wiki-link', role: 'link', tabindex: 0, 'data-wiki-page': link.page, title: '打开 ' + link.page }, link.label];
+    return ['span', { class: 'verbatim-inline', title: raw }, raw];
+  },
+  markdownTokenName: 'markdownLiteral',
+  markdownTokenizer: {
+    name: 'markdownLiteral', level: 'inline',
+    start: (src) => src.search(/!?\[|<!--/),
+    tokenize(src) {
+      const raw = literals.exec(src)?.[0];
+      if (raw) return { type: 'markdownLiteral', raw };
+    },
+  },
+  parseMarkdown: (token, helpers) => helpers.createNode('markdownLiteral', { raw: token.raw }),
+  renderMarkdown: (node) => node.attrs.raw,
+});
+
+// Tiptap normally unwraps standalone images into block nodes. Our reference
+// is inline, so retain a paragraph even when the image is its only child.
+export const ImageParagraph = Paragraph.extend({
+  parseMarkdown(token, helpers) {
+    if (token.tokens?.length === 1 && token.tokens[0].type === 'image') {
+      return helpers.createNode('paragraph', {}, helpers.parseInline(token.tokens));
+    }
+    return this.parent(token, helpers);
+  },
+});
+
+// Use Marked's built-in image parser for escaped characters and nested parentheses.
+// Never load an arbitrary path or URL from a document into the renderer.
+export const ImageReference = MarkdownLiteral.extend({
+  name: 'imageReference',
+  markdownTokenName: 'image',
+  markdownTokenizer: null,
+  addOptions: () => ({ lazyMedia: false, context: () => null, onResize: null }),
+  addAttributes: () => ({ raw: { default: '' }, alt: { default: '' }, href: { default: '' }, width: { default: null } }),
+  addNodeView() {
+    return ({ node, getPos }) => {
+      const { raw, alt, href, width } = node.attrs;
+      const dom = document.createElement('span');
+      dom.className = 'verbatim-inline image-ref';
+      dom.textContent = '图片 · ' + (alt || '未命名');
+      dom.title = raw;
+      const context = this.options.context();
+      if (!context) return { dom, ignoreMutation: () => true };
+      const load = () => showImage(dom, context.root, context.note, href, alt, width).then((img) => {
+        if (!img) return;
+        dom.title = '调整图片尺寸 · ' + alt;
+        dom.tabIndex = 0;
+        dom.setAttribute('role', 'button');
+        dom.setAttribute('aria-label', dom.title);
+        const resize = (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const pos = getPos();
+          if (pos != null) this.options.onResize({ pos, node, alt, width, src: img.src,
+            natural: img.naturalWidth, height: img.naturalHeight });
+        };
+        dom.onmousedown = (event) => event.preventDefault();
+        dom.onclick = resize;
+        dom.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') resize(event); };
+      });
+      const destroy = this.options.lazyMedia ? nearViewport(dom, load) : undefined;
+      if (!this.options.lazyMedia) void load();
+      return { dom, destroy, ignoreMutation: () => true };
+    };
+  },
+  renderHTML({ node }) {
+    return ['span', { class: 'verbatim-inline image-ref', title: node.attrs.raw }, '图片 · ' + (node.attrs.alt || '未命名')];
+  },
+  parseMarkdown: (token, helpers) => helpers.createNode('imageReference', { raw: token.raw, ...imageSize(token.text), href: token.href }),
+});
+
+const types = {
+  heading: 'heading', paragraph: 'paragraph', hr: 'horizontalRule', table: 'table',
+  taskList: 'taskList', code: 'codeBlock', blockquote: 'blockquote', markdownBlock: 'markdownBlock', blockMath: 'blockMath',
+};
+
+// Only reuse source slices when every lexer block maps unambiguously to a
+// top-level editor node. Keep separators separate (including frontmatter).
+function sourceSlices(manager, text, doc, captured) {
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const tokens = captured || manager.instance.lexer(normalized);
+  if (!captured) manager.instance.lexer('');
+  if (tokens.map((t) => t.raw).join('') !== normalized) return null;
+  const slices = [];
+  let offset = 0;
+  for (const token of tokens) {
+    if (token.type !== 'space') {
+      if (slices.length >= doc.childCount) return null;
+      const name = doc.child(slices.length).type.name;
+      if (token.type === 'list' ? !/List$/.test(name) : name !== types[token.type]) return null;
+      slices.push({ from: offset, to: offset + token.raw.replace(/\n+$/, '').length });
+    }
+    offset += token.raw.length;
+  }
+  if (slices.length !== doc.childCount) return null;
+  return { normalized, slices };
+}
+
+// For simple, line-oriented notes verify the original spelling of every
+// paragraph before reusing its prefix. Any formatting, structure change,
+// wrapped source line or ambiguous match falls back to Markdown serialization.
+const plainLine = /^[\p{L}\p{M}\p{N}，。！？、；： ]+$/u;
+const lineContainers = new Set(['blockquote', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem']);
+export function editPlainLines(source, before, after) {
+  if (source.length < 16384) return;
+  const lines = source.split('\n');
+  let line = 0;
+  function visit(old, next) {
+    if (!old.sameMarkup(next) || old.childCount !== next.childCount) return false;
+    if (old.type.name === 'paragraph') {
+      const first = old.firstChild;
+      const last = next.firstChild;
+      if (old.childCount !== 1 || !first.isText || !last.isText || first.marks.length || last.marks.length) return false;
+      while (line < lines.length && /^[> \t]*$/.test(lines[line])) line++;
+      const raw = lines[line];
+      if (!raw?.endsWith(first.text)) return false;
+      const prefix = raw.slice(0, -first.text.length);
+      if (!/^[> \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?$/.test(prefix)) return false;
+      if (first.text !== last.text) {
+        if (!plainLine.test(first.text) || !plainLine.test(last.text) || last.text !== last.text.trim()) return false;
+        lines[line] = prefix + last.text;
+      }
+      line++;
+      return true;
+    }
+    if (!lineContainers.has(old.type.name)) return false;
+    for (let i = 0; i < old.childCount; i++) {
+      if (!visit(old.child(i), next.child(i))) return false;
+    }
+    return true;
+  }
+  if (visit(before, after) && line === lines.length) return lines.join('\n');
+}
+
+export function serializeEdits(doc, manager, baseline) {
+  const original = baseline.blocks ??= flatBlocks(baseline.doc);
+  const blocks = flatBlocks(doc);
+  if (baseline.mapping === undefined) baseline.mapping = sourceSlices(manager, baseline.text, original);
+  const mapping = baseline.mapping;
+  const trailing = blocks.childCount === original.childCount + 1 && blocks.lastChild.type.name === 'paragraph'
+    && blocks.lastChild.content.size === 0 && original.lastChild?.type.name !== 'paragraph';
+  if (!mapping || (original.childCount !== blocks.childCount && !trailing)) return manager.serialize({ type: 'doc', content: blocks.toJSON() || [] });
+  let result = '';
+  let offset = 0;
+  for (const [index, slice] of mapping.slices.entries()) {
+    const node = blocks.child(index);
+    if (original.child(index).eq(node)) continue;
+    if (node.type.name !== original.child(index).type.name || !node.content.size) return manager.serialize({ type: 'doc', content: blocks.toJSON() || [] });
+    const source = mapping.normalized.slice(slice.from, slice.to);
+    const edited = node.type.name === 'table'
+      ? editTableSource(source, original.child(index), node, manager)
+      : editPlainLines(source, original.child(index), node);
+    const next = edited ?? manager.serialize({ type: 'doc', content: [node.toJSON()] });
+    result += mapping.normalized.slice(offset, slice.from) + next;
+    offset = slice.to;
+  }
+  return result + mapping.normalized.slice(offset);
+}
+
+// Save timers, exports and mode switches must see this transaction's immutable
+// tree, even when a newer transaction has already replaced editor.state.doc.
+export function richSnapshot(doc, manager, baseline, previous = baseline.text, preserve) {
+  let text;
+  return {
+    get formulaSource() { return text ?? previous; },
+    toString() {
+      if (text === undefined) {
+        if (doc.eq(baseline.doc)) text = baseline.text;
+        else {
+          const next = serializeEdits(doc, manager, baseline);
+          text = preserveLineEndings(baseline.text, preserve ? preserve(previous, next) : next);
+        }
+        doc = manager = baseline = previous = null;
+      }
+      return text;
+    },
+  };
+}
