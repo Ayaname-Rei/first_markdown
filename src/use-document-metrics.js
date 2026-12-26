@@ -7,6 +7,8 @@ const pending = { headings: [], words: null };
 // while typing, and ignore replies for sessions that have already closed.
 export function useDocumentMetrics(session, text, large) {
   const worker = useRef(null);
+  // Tag each input without retaining the entire previous document in result.
+  const snapshot = useMemo(() => ({}), [session, text, large]);
   const input = useRef(null);
   const [result, setResult] = useState(pending);
   const version = useRef(0);
@@ -18,7 +20,7 @@ export function useDocumentMetrics(session, text, large) {
     const task = new Worker(new URL('./metrics-worker.js', import.meta.url), { type: 'module' });
     worker.current = task;
     task.onmessage = ({ data }) => {
-      if (data.id === version.current) setResult({ session, ...pending, ...data, text: input.current });
+      if (data.id === version.current) setResult({ session, ...pending, ...data, snapshot: input.current });
     };
     task.onerror = () => setResult({ session, ...pending, failed: true });
     return () => {
@@ -30,14 +32,14 @@ export function useDocumentMetrics(session, text, large) {
   useEffect(() => {
     if (!large) return;
     const id = ++version.current;
-    input.current = text;
+    input.current = snapshot;
     const timer = setTimeout(() => worker.current?.postMessage({ id, text: String(text) }), 350);
     return () => clearTimeout(timer);
-  }, [large, session, text]);
+  }, [large, session, text, snapshot]);
   const inline = useMemo(() => large ? null : { headings: extractHeadings(text), words: countWords(text) }, [text, large]);
   if (!large) return inline;
   if (result.session !== session) return pending;
-  return { ...result, outdated: !result.failed && result.text !== text };
+  return { ...result, outdated: !result.failed && result.snapshot !== snapshot };
 }
 
 export function usePreviewText(session, text, delayed) {

@@ -20,6 +20,9 @@
 .editor-content .verbatim-block::before { content: attr(data-kind); display: block; margin-bottom: .5em; color: var(--accent); font: 550 12px var(--font-ui); }
 .markdown-preview a:is([href^="#page-"],[href^="#fn-"],[href^="#ref-"]) { cursor: pointer; pointer-events: auto; text-underline-offset: 3px; }
 .markdown-preview a:is([href^="#page-"],[href^="#fn-"],[href^="#ref-"]):hover { background: var(--accent-soft); }
+.document-navigation { display: flex; flex: none; gap: 2px; }
+.document-navigation .top-icon { width: 28px; height: 28px; }
+.document-navigation .top-icon:disabled { opacity: .36; background: none; color: var(--muted); }
 .document-tabs {
   display: flex; align-items: center; flex: none; gap: 4px; padding: 0 14px;
   min-width: 0; overflow: auto hidden; border-bottom: 1px solid var(--line); scrollbar-width: thin;
@@ -39,6 +42,8 @@
 .doc-tab:not(:hover,:focus-within) .tab-pin,
 .document-crumb:not(:hover,:focus-within) .tab-actions button:not([aria-pressed="true"]) { opacity: 0; }
 @media (max-width: 1080px) {
+  .document-topbar:has(.document-navigation) { gap: 6px; }
+  .document-topbar:has(.document-navigation) .document-crumb:has(> button) > :is(svg:first-child, span, .lucide-chevron-right) { display: none; }
   .status-bar { gap: 11px; padding-inline: 12px; }
   .status-bar .encoding { font-size: 0; }
 }

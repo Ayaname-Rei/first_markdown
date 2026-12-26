@@ -1,0 +1,138 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import hljs from 'highlight.js/lib/core';
+import { createLinkIndex } from '../src/use-links.js';
+import { diagramImage } from '../src/diagrams.js';
+import { clearImages, showImage } from '../src/images.js';
+import { highlightCode } from '../src/highlight.js';
+import { syntaxTokens } from '../src/syntax-tokens.js';
+
+function replaceGlobal(t, name, replacement) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+  globalThis[name] = replacement;
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, name, previous);
+    else delete globalThis[name];
+  });
+}
+
+function mockWorkers(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const workers = [];
+  replaceGlobal(t, 'Worker', class {
+    messages = [];
+    constructor() { workers.push(this); }
+    postMessage(data) { this.messages.push(data); }
+    terminate() { this.stopped = true; }
+    reply(data) { this.onmessage({ data }); }
+  });
+  return workers;
+}
+
+const folder = { tree: { children: ['a.md', 'b.md'].map(relativePath => ({ kind: 'file', relativePath })) } };
+const link = { wiki: true, target: 'b' };
+
+test('link indexing skips plain text, repeated saves and graph rebuilds for unchanged links', async (t) => {
+  const workers = mockWorkers(t);
+  const clock = t.mock.timers;
+  replaceGlobal(t, 'window', { inkspace: { readDocument: async () => ({ content: '正文' }) } });
+  const results = [];
+  const index = createLinkIndex(folder, value => results.push(value));
+  t.after(index.dispose);
+  clock.tick(250);
+  await Promise.resolve();
+  clock.tick(120);
+  assert.equal(results.at(-1).pending, false);
+  assert.equal(workers.length, 0);
+  index.push('a.md', '[[b]]');
+  index.push('a.md', '[[b]]');
+  const [worker] = workers;
+  assert.equal(worker.messages.length, 1);
+  worker.reply({ ...worker.messages[0], links: [link] });
+  clock.tick(120);
+  const graph = results.at(-1);
+  assert.deepEqual(graph.edges, [['a.md', 'b.md']]);
+
+  clock.tick(14_000);
+  index.push('a.md', '[[b]] 更新正文');
+  clock.tick(16_000);
+  assert.ok(!worker.stopped, 'active jobs must outlive the idle timer');
+  worker.reply({ ...worker.messages[1], links: [{ ...link }] });
+  clock.tick(15_000);
+  assert.equal(results.at(-1), graph);
+  assert.ok(worker.stopped);
+
+  index.push('a.md', '[[b]] 另一版');
+  index.push('a.md', '无链接');
+  workers[1].reply({ ...workers[1].messages[0], links: [link] });
+  clock.tick(120);
+  assert.deepEqual(results.at(-1).edges, [], 'a stale response cannot restore removed links');
+});
+
+test('slow reads yield to active edits and a failed worker can be retried', async (t) => {
+  const workers = mockWorkers(t);
+  const clock = t.mock.timers;
+  replaceGlobal(t, 'window', { inkspace: { readDocument: async () => ({ content: '[[a]]' }) } });
+  let result;
+  const index = createLinkIndex(folder, value => { result = value; });
+  t.after(index.dispose);
+  clock.tick(250);
+  index.push('a.md', '[[b]]');
+  await Promise.resolve();
+  assert.deepEqual(workers[0].messages.map(m => m.path), ['a.md', 'b.md']);
+  workers[0].onerror();
+  clock.tick(120);
+  assert.equal(result.pending, false);
+  assert.equal(result.failed, 2);
+  index.push('a.md', '[[b]]');
+  workers[1].reply({ ...workers[1].messages[0], links: [link] });
+  clock.tick(120);
+  assert.equal(result.failed, 1);
+  assert.deepEqual(result.edges, [['a.md', 'b.md']]);
+});
+
+test('idle diagram worker releases the engine while cached output remains available', async (t) => {
+  const workers = mockWorkers(t);
+  const clock = t.mock.timers;
+  const first = diagramImage('graph TD; A-->B');
+  await Promise.resolve();
+  workers[0].reply({ svg: '<svg/>' });
+  const url = await first;
+  clock.tick(14_000);
+  const second = diagramImage('graph TD; A-->C');
+  await Promise.resolve();
+  clock.tick(2_000);
+  assert.ok(!workers[0].stopped);
+  workers[0].reply({ svg: '<svg/>' });
+  await second;
+  clock.tick(15_000);
+  assert.ok(workers[0].stopped);
+  assert.equal(await diagramImage('graph TD; A-->B'), url);
+  assert.equal(workers.length, 1);
+});
+
+test('local image reads share a promise and evict older large Base64 URLs', async (t) => {
+  const reads = [];
+  replaceGlobal(t, 'window', { inkspace: { readImage: async (_root, _note, href) => {
+    reads.push(href);
+    return 'data:image/png;base64,' + 'A'.repeat(7 * 1024 * 1024);
+  } } });
+  replaceGlobal(t, 'Image', class { async decode() {} });
+  t.after(clearImages);
+  const load = href => showImage({ replaceChildren() {} }, 'root', 'a.md', href);
+  await Promise.all([load('1.png'), load('1.png')]);
+  await load('2.png');
+  await load('2.png');
+  await load('1.png');
+  assert.deepEqual(reads, ['1.png', '2.png', '1.png']);
+  clearImages();
+  await load('1.png');
+  assert.equal(reads.length, 4);
+});
+
+test('tokenization uses its own language registry until HTML highlighting is needed', () => {
+  assert.ok(syntaxTokens('const x = 1;', 'js').length);
+  assert.equal(hljs.listLanguages().length, 0);
+  assert.match(highlightCode('const x = 1;', 'jsx'), /hljs-keyword/);
+  assert.ok(hljs.getLanguage('tsx'));
+});

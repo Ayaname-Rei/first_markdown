@@ -1,4 +1,3 @@
-const { DatabaseSync } = require('node:sqlite');
 const path = require('node:path');
 const { isMarkdownPath } = require('./vault.cjs');
 
@@ -9,6 +8,7 @@ const normalize = (file) => process.platform === 'win32' ? file.toLowerCase() : 
 // Local paths are derived by the main process from authorized documents.
 // Fetch one body at a time so reopening a large history does not block the UI.
 function openHistory(filename) {
+  const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(filename);
   db.exec('PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS snapshots (' +
     'id INTEGER PRIMARY KEY AUTOINCREMENT, file TEXT NOT NULL, time INTEGER NOT NULL, body BLOB NOT NULL);' +

@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive, ArrowUpRight, Check, Command, CornerDownLeft, FileCode2, FilePlus2, FileText, Folder,
-  FolderOpen, FolderPlus, HardDrive, Keyboard, Link2, Monitor, Moon, Palette, Pencil,
+  FolderOpen, FolderPlus, HardDrive, History, Keyboard, Link2, Monitor, Moon, Palette, Pencil,
   RotateCcw, Search, SearchX, Sun, Trash2, Unlink, X,
 } from 'lucide-react';
 import { Modal, ModalHeading } from './modal';
@@ -149,11 +149,22 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults, ini
   );
 }
 
-export function SearchOverlay({ tree, rootPath, active, onOpenFile, onClose }) {
+export function SearchOverlay({ tree, rootPath, active, recent, onOpenFile, onClose }) {
   const files = useMemo(() => flattenFiles(tree).map((file) => ({
     label: file.name.replace(/\.(md|markdown)$/i, ''), detail: file.relativePath, icon: FileText,
   })), [tree]);
-  return <Picker items={files} files rootPath={rootPath} active={active} onOpenFile={onOpenFile} onClose={onClose} />;
+  const ordered = useMemo(() => {
+    const paths = recent.filter(path => path !== active?.relativePath).slice(0, 5);
+    if (!paths.length) return files;
+    const first = new Map(paths.map(path => [path, null]));
+    const rest = files.filter(file => {
+      if (!first.has(file.detail)) return true;
+      first.set(file.detail, { ...file, recent: true });
+      return false;
+    });
+    return [...first.values()].filter(Boolean).concat(rest);
+  }, [files, recent, active?.relativePath]);
+  return <Picker items={ordered} files rootPath={rootPath} active={active} onOpenFile={onOpenFile} onClose={onClose} />;
 }
 
 export function Picker({ items, files, heading, rootPath, active, onOpenFile, onClose }) {
@@ -205,9 +216,25 @@ export function Picker({ items, files, heading, rootPath, active, onOpenFile, on
     else item.action();
   };
   const update = (text) => { setQuery(text); setIndex(0); };
+  // A vault can contain 10,000 files. Only mount the visible options plus
+  // overscan. Fixed heights include the optional single-line search snippet.
+  const [scroll, setScroll] = useState(0);
+  const windowed = matches.length > 60;
+  const rowHeight = fullText ? 80 : 60;
+  const start = windowed ? Math.max(0, Math.min(matches.length - 20, Math.floor(scroll / rowHeight) - 6)) : 0;
+  const end = windowed ? Math.min(start + 20, matches.length) : matches.length;
   useLayoutEffect(() => {
-    list.current?.children[selected]?.scrollIntoView({ block: 'nearest' });
-  }, [selected, query]);
+    const box = list.current;
+    if (!box || selected < 0) return;
+    if (!windowed) {
+      box.children[selected]?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const top = selected * rowHeight;
+    if (top < box.scrollTop) box.scrollTop = top;
+    else if (top + rowHeight > box.scrollTop + box.clientHeight) box.scrollTop = top + rowHeight - box.clientHeight;
+    setScroll(box.scrollTop);
+  }, [selected, query, windowed, rowHeight]);
 
   function navigate(event) {
     if (!matches.length || event.nativeEvent.isComposing) return;
@@ -225,7 +252,7 @@ export function Picker({ items, files, heading, rootPath, active, onOpenFile, on
       <div className="dialog-search">
         <Icon size={21} />
         <input ref={input} placeholder={placeholder} aria-label={placeholder} value={query} onKeyDown={navigate}
-          role="combobox" aria-expanded="true" aria-controls="picker-results" aria-activedescendant={selected >= 0 ? 'choice-' + selected : undefined}
+          role="combobox" aria-expanded="true" aria-controls="picker-results" aria-activedescendant={selected >= start && selected < end ? 'choice-' + selected : undefined}
           onChange={(event) => update(event.target.value)} />
         {query && <button className="top-icon" type="button" aria-label="清空搜索" onClick={() => { update(''); input.current.focus(); }}><X size={16} /></button>}
         <button type="button" onClick={onClose} aria-label="关闭"><kbd>Esc</kbd></button>
@@ -238,15 +265,22 @@ export function Picker({ items, files, heading, rootPath, active, onOpenFile, on
         </div> : title}
         <span aria-live="polite">{pending ? '搜索中 · ' : ''}{matches.length} 项{fullText && term && scan.failed ? ' · 跳过 ' + scan.failed + ' 篇' : ''}</span>
       </div>
-      <div className={files ? 'search-result-list' : 'command-list'} role="listbox" id="picker-results" ref={list} aria-label={title}>
-        {matches.map(({ label, detail, icon: ItemIcon, snippet, line }, i) => (
-          <button key={files ? detail : label} type="button" role="option" id={'choice-' + i} aria-selected={i === selected}
+      <div className={files ? 'search-result-list' : 'command-list'} role="listbox" id="picker-results" ref={list} aria-label={title}
+        onScroll={windowed ? (event) => setScroll(event.currentTarget.scrollTop) : undefined}>
+        {start > 0 && <div aria-hidden="true" style={{ height: start * rowHeight }} />}
+        {matches.slice(start, end).map(({ label, detail, icon: ItemIcon, snippet, line, recent }, offset) => {
+          const i = start + offset;
+          const showRecent = recent && !term && !fullText;
+          return <button key={files ? detail : label} aria-posinset={i + 1} aria-setsize={matches.length}
+            style={windowed ? { height: rowHeight } : undefined} type="button" role="option" id={'choice-' + i} aria-selected={i === selected}
             tabIndex={-1} onMouseMove={() => setIndex(i)} onClick={() => choose(matches[i])} title={detail}>
-            <ItemIcon size={18} /><span><strong>{label}</strong><small>{detail}{line ? ' · 第 ' + line + ' 行' : ''}</small>
+            {showRecent ? <History size={18} /> : <ItemIcon size={18} />}<span><strong>{label}</strong><small>{detail}{line ? ' · 第 ' + line + ' 行' : ''}</small>
               {snippet && <small className="match-snippet">{snippet}</small>}</span>
+            {showRecent && <small className="recent-label">最近</small>}
             {!files && shortcuts[label] && <kbd>{shortcuts[label]}</kbd>}
-          </button>
-        ))}
+          </button>;
+        })}
+        {end < matches.length && <div aria-hidden="true" style={{ height: (matches.length - end) * rowHeight }} />}
       </div>
       {!matches.length && <div className="picker-empty"><SearchX size={30} />
         <strong>{pending ? '正在搜索…' : fullText && !term ? '输入关键词，搜索此文件夹内的 Markdown 原文' : items.length ? '没有匹配的' + (files ? '文档' : '命令') : '文件夹中还没有文档'}</strong>

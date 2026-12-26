@@ -62,6 +62,9 @@ async function run() {
       await fs.writeFile(path.join(folder, name + '.md'), name.startsWith('01') ? content : '# ' + name + '\n\n' + content + '\n');
     }
     await start();
+    const back = () => page.getByRole('button', { name: '后退', exact: true });
+    const forward = () => page.getByRole('button', { name: '前进', exact: true });
+    assert.ok(await back().isDisabled() && await forward().isDisabled());
     const checkTheme = (id, mode) => page.waitForFunction(([id, mode]) => {
       const root = document.documentElement;
       return root.dataset.theme === mode && (root.dataset.palette || '') === id;
@@ -105,6 +108,30 @@ async function run() {
     await page.locator('.editor-content h1').getByText('溪谷路线').waitFor();
     await page.locator('.editor-content .wiki-link').filter({ hasText: '01 山野手记' }).click();
     await page.locator('.editor-content h1').filter({ hasText: '山野手记' }).waitFor();
+
+    await key('Control+Shift+f');
+    const recent = page.getByRole('listbox', { name: '搜索文件' }).getByRole('option').first();
+    await recent.locator('.recent-label').waitFor();
+    assert.match(await recent.textContent(), /溪谷路线/);
+    await key('Escape');
+
+    // Graph and wiki jumps, tab switches and keyboard navigation use the same trail.
+    await click('后退');
+    await page.locator('.editor-content h1').getByText('溪谷路线').waitFor();
+    await click('前进');
+    await page.locator('.editor-content h1').filter({ hasText: '山野手记' }).waitFor();
+    await key('F8');
+    await page.locator('.document-navigation').waitFor({ state: 'detached' });
+    await key('Alt+ArrowLeft');
+    await page.locator('.editor-content h1').getByText('溪谷路线').waitFor();
+    await key('Alt+ArrowRight');
+    await page.locator('.editor-content h1').filter({ hasText: '山野手记' }).waitFor();
+    await key('Escape');
+    await page.locator('.tab-name').filter({ hasText: '溪谷路线' }).click();
+    await page.locator('.editor-content h1').getByText('溪谷路线').waitFor();
+    await key('Alt+ArrowLeft');
+    await page.locator('.editor-content h1').filter({ hasText: '山野手记' }).waitFor();
+    assert.ok(await forward().isEnabled());
 
     await click('自动备份');
     await click('更换位置');
@@ -155,6 +182,7 @@ async function run() {
     await shot('violet');
     await app.close();
     await start();
+    assert.ok(await back().isDisabled() && await forward().isDisabled());
     const settings = await page.evaluate(() => window.inkspace.getPreferences());
     assert.ok(settings.backupEnabled && settings.backupKeep === 3);
     assert.equal(settings.palettes[0].name, '月下山岚');
@@ -185,6 +213,8 @@ async function run() {
     await saved();
     await page.locator('.link-panel').getByText('夏日书单').waitFor();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(980, 680));
+    await page.waitForFunction(() => window.innerWidth === 980);
+    assert.ok(await page.locator('.document-topbar').evaluate(el => el.scrollWidth <= el.clientWidth));
     await click('知识图谱');
     await page.locator('.graph-point.selected').waitFor();
     await shot('small-graph');

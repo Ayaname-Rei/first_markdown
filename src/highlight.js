@@ -24,7 +24,9 @@ export function registerLanguages(core) {
   core.registerAliases('tsx', { languageName: 'typescript' });
   core.registerAliases('jsx', { languageName: 'javascript' });
 }
-registerLanguages(hljs);
+
+// Token workers register their own instance with a custom emitter.
+let initialized = false;
 
 export function languageName(value) {
   const name = value?.trim().split(/\s+/)[0].toLowerCase();
@@ -33,7 +35,12 @@ export function languageName(value) {
 
 export function highlightCode(text, info) {
   const language = languageName(info);
-  if (!text || text.length > 100000 || !language || !hljs.getLanguage(language)) return null;
+  if (!text || text.length > 100000 || !language) return null;
+  if (!initialized) {
+    registerLanguages(hljs);
+    initialized = true;
+  }
+  if (!hljs.getLanguage(language)) return null;
   try { return hljs.highlight(text, { language, ignoreIllegals: true }).value; }
   catch { return null; }
 }

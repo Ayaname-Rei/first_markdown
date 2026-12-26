@@ -140,6 +140,27 @@ async function run() {
       return node.scrollHeight - node.scrollTop - node.clientHeight < 60;
     }), panes);
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+    // More results than fit in the picker. Keyboard wrap, scrolling, and
+    // filtering must target the actual file rather than the mounted row.
+    const extra = Array.from({ length: 125 }, (_, i) => '样本' + String(i).padStart(3, '0'));
+    await Promise.all(extra.map(name => fs.writeFile(path.join(folder, name + '.md'), '# ' + name)));
+    await click('刷新文件夹');
+    await page.locator('.file-main').filter({ hasText: '样本124' }).waitFor();
+    await key('Control+Shift+f');
+    const picker = page.getByRole('combobox', { name: '搜索文件名或路径' });
+    await picker.fill('样本');
+    const listbox = page.getByRole('listbox', { name: '搜索文件' });
+    await listbox.locator('[aria-setsize="125"]').first().waitFor();
+    assert.ok(await listbox.getByRole('option').count() <= 20);
+    await key('ArrowUp');
+    await listbox.locator('[aria-selected="true"][aria-posinset="125"]').waitFor();
+    await key('ArrowDown');
+    await listbox.locator('[aria-selected="true"][aria-posinset="1"]').waitFor();
+    await listbox.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await listbox.getByText('样本124', { exact: true }).waitFor();
+    await picker.fill('样本073');
+    await key('Enter');
+    await page.locator('.document-crumb > button').filter({ hasText: '样本073.md' }).waitFor();
     assert.deepEqual(errors, []);
     console.log('Passed Electron editing, search, undo, focus mode, table, preview and split navigation checks.');
   } finally {
