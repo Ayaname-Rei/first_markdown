@@ -11,6 +11,19 @@ permissions:
   contents: read
 
 jobs:
+  save-check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check Windows save and recovery paths
+        run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
   build:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
