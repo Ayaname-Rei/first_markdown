@@ -1,7 +1,8 @@
 import { useShortcuts } from './shortcuts';
 import React, { useState } from 'react';
+import { filterOptions } from './ui-utils';
 import { useResolvedTheme } from './appearance';
-import { ArrowUpRight, FilePlus2, FileText, Folder, FolderOpen, History, Moon, Settings2, ShieldCheck, Sun, X } from 'lucide-react';
+import { ArrowUpRight, FilePlus2, FileText, Folder, FolderOpen, Search, Moon, Settings2, ShieldCheck, Sun, X } from 'lucide-react';
 
 export function Brand() {
   return (
@@ -31,6 +32,7 @@ function navigateRecents(event) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing ||
     !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
   const buttons = [...event.currentTarget.querySelectorAll('.recent-open')];
+  if (!buttons.length || (event.target.tagName === 'INPUT' && ['Home', 'End'].includes(event.key))) return;
   const current = buttons.indexOf(event.target.closest('li')?.querySelector('.recent-open'));
   const last = buttons.length - 1;
   const next = { Home: 0, End: last, ArrowUp: current <= 0 ? last : current - 1, ArrowDown: current === last ? 0 : current + 1 };
@@ -38,47 +40,79 @@ function navigateRecents(event) {
   buttons[next[event.key]].focus();
 }
 
-function RecentItems({ files = [], folders, onOpenFile, onOpenFolder, onForget }) {
+function RecentItems({ files = [], folders, onOpenFile, onOpenFolder, onForget, searchRef }) {
+  const shortcuts = useShortcuts();
   const [filter, setFilter] = useState('file');
+  const [query, setQuery] = useState('');
   if (!files.length && !folders.length) return null;
   const both = files.length > 0 && folders.length > 0;
   const showFiles = both ? filter === 'file' : files.length > 0;
-  const items = showFiles ? files : folders;
-  const Icon = showFiles ? FileText : Folder;
-  const label = showFiles ? '文件' : '文件夹';
-  const open = showFiles ? onOpenFile : onOpenFolder;
+  const searching = Boolean(query.trim());
+  const documents = files.map(path => ({ path, kind: 'file', label: path.replaceAll('\\', '/'), detail: '文件' }));
+  const directories = folders.map(path => ({ path, kind: 'folder', label: path.replaceAll('\\', '/'), detail: '文件夹' }));
+  const items = searching
+    ? filterOptions([...documents, ...directories], query.replaceAll('\\', '/'))
+    : showFiles ? documents : directories;
+  const open = ({ path, kind }) => kind === 'file' ? onOpenFile(path) : onOpenFolder(path);
+  const label = searching ? '搜索结果' : showFiles ? '最近打开的文件' : '最近打开的文件夹';
 
-  function forget(event, path) {
+  function clearSearch() {
+    setQuery('');
+    searchRef.current.focus();
+  }
+
+  function handleKey(event) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape' && query) {
+      event.preventDefault();
+      clearSearch();
+    } else if (event.key === 'Enter' && event.target === searchRef.current) {
+      event.preventDefault();
+      if (items.length && !event.repeat) open(items[0]);
+    } else navigateRecents(event);
+  }
+
+  function forget(event, { path, kind }) {
     const row = event.currentTarget.closest('li');
     const neighbor = row.nextElementSibling || row.previousElementSibling;
-    // Keep focus in the list, or return to the picker when the list disappears.
-    const picker = row.closest('.welcome-content').querySelector(showFiles ? '.open-file' : '.open-folder');
-    (neighbor?.querySelector('.recent-open') || picker).focus();
-    onForget(path, showFiles ? 'file' : 'folder');
+    const picker = row.closest('.welcome-content').querySelector(kind === 'file' ? '.open-file' : '.open-folder');
+    const fallback = searching && files.length + folders.length > 1 ? searchRef.current : picker;
+    (neighbor?.querySelector('.recent-open') || fallback).focus();
+    onForget(path, kind);
   }
 
   return (
-    <section className="recent-vaults" onKeyDown={navigateRecents}>
+    <section className="recent-vaults" aria-label="最近打开" onKeyDown={handleKey}>
       <header>
-        <h2><History size={15} />{both ? '最近打开' : '最近打开的' + label}</h2>
-        {both && <div role="group" aria-label="最近打开的类型">
+        <div className="recent-search">
+          <Search size={15} aria-hidden="true" />
+          <input ref={searchRef} placeholder="搜索最近记录" aria-label="搜索最近记录"
+            title={'按文件名或路径搜索 (' + shortcuts.搜索文件 + ')'}
+            value={query} onChange={event => setQuery(event.target.value)} />
+          {query && <button type="button" aria-label="清空最近记录搜索"
+            onClick={clearSearch}><X size={14} /></button>}
+        </div>
+        {searching ? <small role="status">{items.length} 个结果</small> : both && <div role="group" aria-label="最近打开的类型">
           <button type="button" aria-pressed={showFiles} onClick={() => setFilter('file')}>文件</button>
           <button type="button" aria-pressed={!showFiles} onClick={() => setFilter('folder')}>文件夹</button>
         </div>}
       </header>
-      <ul key={label} aria-label={'最近打开的' + label} style={{ '--recent-rows': Math.max(files.length, folders.length) }}>
-        {items.map(path => {
+      <ul key={label} aria-label={label} style={{ '--recent-rows': Math.max(files.length, folders.length) }}>
+        {!items.length && <li className="recent-empty">没有匹配的记录，试试文件名或所在目录</li>}
+        {items.map(item => {
+          const { path, kind, detail } = item;
+          const Icon = kind === 'file' ? FileText : Folder;
           const start = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
           const name = path.slice(start) || path;
           return <li key={path}>
-            <button type="button" className="recent-open" title={path} aria-label={'打开' + label + ' ' + path} onClick={() => open(path)}>
+            <button type="button" className="recent-open" title={path} aria-label={'打开' + detail + ' ' + path} onClick={() => open(item)}>
               <Icon size={18} />
               <span><strong>{name}</strong>
                 {name !== path && <small><bdi dir="ltr">{path.slice(0, start)}</bdi></small>}
               </span>
             </button>
             <button type="button" className="top-icon recent-remove" aria-label={'从最近记录移除 ' + path}
-              title={'从最近记录移除，保留本地' + label} onClick={event => forget(event, path)}><X size={15} /></button>
+              title={'从最近记录移除，保留本地' + detail} onClick={event => forget(event, item)}><X size={15} /></button>
           </li>;
         })}
       </ul>
@@ -86,7 +120,7 @@ function RecentItems({ files = [], folders, onOpenFile, onOpenFolder, onForget }
   );
 }
 
-export function WelcomeScreen({ preferences, onNew, onOpenFile, onOpenVault, onOpenRecent, onOpenRecentFile, onForgetRecent, onOpenDefaultAppSettings, onPreferences, onSettings }) {
+export function WelcomeScreen({ preferences, searchRef, onNew, onOpenFile, onOpenVault, onOpenRecent, onOpenRecentFile, onForgetRecent, onOpenDefaultAppSettings, onPreferences, onSettings }) {
   const shortcuts = useShortcuts();
   return (
     <main className="welcome-screen">
@@ -104,7 +138,7 @@ export function WelcomeScreen({ preferences, onNew, onOpenFile, onOpenVault, onO
           <button type="button" className="open-file" onClick={onOpenFile}><FileText />打开文件<kbd aria-hidden="true">{shortcuts.打开文件}</kbd></button>
           <button type="button" className="open-folder" onClick={onOpenVault}><FolderOpen />打开文件夹<kbd aria-hidden="true">{shortcuts.打开文件夹}</kbd></button>
         </div>
-        <RecentItems files={preferences.recentFiles} folders={preferences.recentVaults}
+        <RecentItems searchRef={searchRef} files={preferences.recentFiles} folders={preferences.recentVaults}
           onOpenFile={onOpenRecentFile} onOpenFolder={onOpenRecent} onForget={onForgetRecent} />
       </section>
       <footer>

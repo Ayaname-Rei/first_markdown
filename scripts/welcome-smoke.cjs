@@ -35,7 +35,7 @@ async function run() {
     const focus = () => page.locator('.recent-open:focus').getAttribute('title');
     const back = async title => {
       await page.locator('.editor-content').getByText(title, { exact: true }).waitFor();
-      await page.locator('.home-link').click();
+      await button('返回首页').click();
       await home.waitFor();
     };
 
@@ -61,6 +61,30 @@ async function run() {
     assert.deepEqual(await entries.locator('strong').allTextContents(), ['清单.md', '清单.md']);
     assert.deepEqual(await entries.locator('small').allTextContents(), folders.map(p => p + path.sep).reverse());
     assert.ok(await home.evaluate(n => n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight));
+
+    const shotDir = process.env.INKSPACE_TEST_SCREENSHOTS;
+    const shot = async name => {
+      if (shotDir) await page.screenshot({ path: path.join(shotDir, name + '.png') });
+    };
+    await shot('home-recents');
+    const query = page.getByLabel('搜索最近记录', { exact: true });
+    await press('Control+Shift+f');
+    assert.ok(await query.evaluate(n => n === document.activeElement));
+    await query.fill('不存在的记录');
+    await page.locator('.recent-empty').waitFor();
+    await press('ArrowDown');
+    await press('Enter');
+    await query.fill('旅行/笔记');
+    assert.equal(await entries.count(), 2);
+    await shot('home-filter');
+    await press('ArrowUp');
+    assert.equal(await focus(), folders[0]);
+    await press('Escape');
+    assert.equal(await query.inputValue(), '');
+    await query.fill('阅读 清单.MD');
+    assert.equal(await entries.count(), 1);
+    await press('Enter');
+    await back('书单');
 
     // Reopening a shortcut must read the latest content without showing the picker.
     await fs.writeFile(files[0], '# 新的行李清单');
@@ -124,8 +148,35 @@ async function run() {
     await cannotReopen(files[1]);
     assert.equal(await fs.readFile(files[0], 'utf8'), '# 新的行李清单');
     assert.equal(await fs.readFile(files[1], 'utf8'), notes[1]);
+    // A medium document should open directly in a windowed rich view.
+    const medium = path.join(temp, '阶段记录.md');
+    const text = '# 阶段记录\r\n\r\n' + Array.from({ length: 72 }, (_, i) =>
+      '## 章节 ' + i + '\r\n\r\n第 ' + i + ' 份报告。\r\n\r\n- [ ] 复核报告\r\n\r\n').join('') + '结束。\r\n';
+    await fs.writeFile(medium, text);
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, medium);
+    await button('打开文件').click();
+    const editor = page.locator('.editor-content');
+    await editor.locator('.page-spacer').first().waitFor({ state: 'attached' });
+    assert.ok(await editor.locator('h2').count() < 36);
+    const middle = editor.locator('h2').filter({ hasText: '章节 42' });
+    assert.equal(await middle.count(), 0);
+    await button('章节 42').click();
+    await middle.click();
+    await press('End');
+    await page.keyboard.insertText(' 修订');
+    await press('Control+s');
+    await page.locator('.save-indicator.saved').waitFor();
+    assert.ok(await fs.readFile(medium, 'utf8') === text.replace('章节 42', '章节 42 修订'));
+    await press('Control+End');
+    await editor.getByText('结束。', { exact: true }).waitFor();
+    await press('Control+z');
+    await press('Control+F4');
+    await home.waitFor();
+    assert.ok(await fs.readFile(medium, 'utf8') === text);
     assert.deepEqual(errors, []);
-    console.log('Passed home screen, recent files and folders, keyboard and removal checks.');
+    console.log('Passed home screen, recent search, keyboard, removal, paged editing and undo checks.');
   } finally {
     await app?.close();
     await fs.rm(temp, { recursive: true, force: true, maxRetries: 3 });

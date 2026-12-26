@@ -449,8 +449,8 @@ function App({ initialPreferences, startupError }) {
   const richBaseline = useRef(null);
   const openRequestChainRef = useRef(Promise.resolve());
   const closingRef = useRef(false);
-  const fileDialogOpenRef = useRef(false);
-  const vaultDialogOpenRef = useRef(false);
+  const openingRef = useRef(false);
+  const recentSearch = useRef(null);
   const saveAsActiveRef = useRef(false);
 
   const activeMarkdown = activeDocument?.content || '';
@@ -802,7 +802,11 @@ function App({ initialPreferences, startupError }) {
           case '新建文件夹': return openNameDialog('new-folder', selectedFolder);
           case '命令面板': return setCommandOpen(true);
           case '设置': return setSettingsOpen(true);
-          case '搜索文件': if (vault && !vault.singleFile) setSearchOpen(true); return;
+          case '搜索文件':
+            if (vault && !vault.singleFile) setSearchOpen(true);
+            else if (recentSearch.current) recentSearch.current.select();
+            else if (!vault) setToast('打开文档或文件夹后，可在这里搜索最近记录。');
+            return;
           case '后退': return navigateHistory('back');
           case '前进': return navigateHistory('forward');
         }
@@ -975,8 +979,8 @@ function App({ initialPreferences, startupError }) {
   }
 
   async function openVault(recent) {
-    if (vaultDialogOpenRef.current) return;
-    vaultDialogOpenRef.current = true;
+    if (openingRef.current) return;
+    openingRef.current = true;
     try {
       prepareDocumentFont();
       const next = typeof recent === 'string' ? await desktop.openRecentVault(recent) : await desktop.selectVault();
@@ -994,7 +998,7 @@ function App({ initialPreferences, startupError }) {
     } catch (error) {
       setToast(fileErrorMessage(error));
     } finally {
-      vaultDialogOpenRef.current = false;
+      openingRef.current = false;
     }
   }
 
@@ -1147,8 +1151,8 @@ function App({ initialPreferences, startupError }) {
 
   async function openFile(create = false, recent) {
     if (!desktop?.selectDocument) return;
-    if (fileDialogOpenRef.current) return;
-    fileDialogOpenRef.current = true;
+    if (openingRef.current) return;
+    openingRef.current = true;
     try {
       prepareDocumentFont();
       const request = recent ? await desktop.openRecentFile(recent)
@@ -1159,7 +1163,7 @@ function App({ initialPreferences, startupError }) {
       setToast(recent && /\bENOENT\b/.test(error.message)
         ? '找不到此文档，可能已移动。可移除记录或重新选择文件。' : fileErrorMessage(error));
     } finally {
-      fileDialogOpenRef.current = false;
+      openingRef.current = false;
     }
   }
 
@@ -1744,7 +1748,7 @@ function App({ initialPreferences, startupError }) {
     {mountRich && <RichSession key={activeDocument.session} session={activeDocument.session} options={richOptions} onReady={setRichSession} />}
     <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, (!preferences.sidebarOpen || focusMode) && 'sidebar-collapsed', focusMode && 'focus-mode')}>
       {!vault ? (
-        <WelcomeScreen preferences={preferences} onNew={newNote} onOpenFile={openFile}
+        <WelcomeScreen preferences={preferences} searchRef={recentSearch} onNew={newNote} onOpenFile={openFile}
           onOpenRecentFile={file => openFile(false, file)} onForgetRecent={forgetRecent}
           onOpenVault={openVault} onOpenRecent={openVault} onOpenDefaultAppSettings={openDefaultAppSettings}
           onPreferences={updatePreferences} onSettings={() => setSettingsOpen(true)} />
@@ -1752,7 +1756,7 @@ function App({ initialPreferences, startupError }) {
         <>
           <aside className="vault-panel" aria-label="工作区">
             <div className="vault-heading">
-              <button type="button" className="home-link" onClick={goHome} title="返回首页"><Brand /></button>
+              <button type="button" className="home-link" onClick={goHome} aria-label="返回首页" title="返回首页"><Brand /></button>
               <IconButton icon={PanelLeftClose} label={sidebarLabel} onClick={toggleSidebar} />
             </div>
             <div className="vault-actions">

@@ -157,9 +157,19 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
   background: color-mix(in srgb, var(--ink) 84%, var(--accent));
 }
 .recent-vaults { --row-height: 54px; margin-top: 22px; padding-top: 15px; border-top: 1px solid var(--line); }
-.recent-vaults header, .recent-vaults h2 { display: flex; align-items: center; gap: 8px; }
+.recent-vaults header, .recent-search { display: flex; align-items: center; gap: 8px; }
 .recent-vaults header { justify-content: space-between; min-height: 30px; margin: 0 3px 8px; }
-.recent-vaults h2 { margin: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
+.recent-search {
+  min-width: 0; flex: 1; padding: 0 8px; height: 32px; border-radius: 8px;
+  color: var(--muted); background: var(--panel); border: 1px solid transparent;
+}
+.recent-search:focus-within { background: var(--paper); border-color: var(--accent); color: var(--accent); }
+.recent-search input { flex: 1; min-width: 0; font-size: 13px; color: var(--ink); outline: none; background: none; border: 0; }
+.recent-search input::placeholder { color: var(--muted); }
+.recent-search button { display: grid; place-items: center; height: 22px; width: 22px; border-radius: 50%; }
+.recent-search button:hover { background: var(--accent-soft); }
+.recent-vaults header small, .recent-empty { color: var(--muted); font-size: 12px; }
+.recent-empty { justify-content: center; }
 .recent-vaults [role="group"] { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--panel); }
 .recent-vaults [aria-pressed] { padding: 4px 11px; border-radius: 6px; color: var(--muted); font-size: 12px; }
 .recent-vaults [aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px #0002; }
@@ -169,7 +179,7 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
   margin: 0; padding: 0; list-style: none; overflow: auto;
 }
 .recent-vaults li { display: flex; align-items: center; height: var(--row-height); padding-right: 5px; border-radius: 9px; }
-.recent-vaults li:is(:hover, :focus-within) { background: var(--panel); }
+.recent-vaults li:not(.recent-empty):is(:hover, :focus-within) { background: var(--panel); }
 .recent-vaults li button:focus-visible { outline-offset: -2px; }
 .recent-open {
   display: flex; align-items: center; gap: 12px; flex: 1; height: 100%; min-width: 0;
