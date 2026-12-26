@@ -2,12 +2,27 @@
 // from a document in the application. Consumers receive an inert image URL.
 let worker;
 let idle;
+let cancel;
+let generation = 0;
 let queue = Promise.resolve();
 const cache = new Map();
 
 function releaseWorker() {
-  worker?.terminate();
+  clearTimeout(idle);
+  if (!worker) return;
+  worker.onmessage = worker.onerror = null;
+  worker.terminate();
   worker = null;
+}
+
+// Terminating a Worker doesn't settle its promise. Reject the active job,
+// invalidate queued work and let a new document start immediately.
+export function clearDiagrams() {
+  generation++;
+  cache.clear();
+  queue = Promise.resolve();
+  if (cancel) cancel('文档已关闭。');
+  else releaseWorker();
 }
 
 function render(source) {
@@ -15,20 +30,26 @@ function render(source) {
     clearTimeout(idle);
     worker ??= new Worker(new URL('./diagram-worker.js', import.meta.url), { type: 'module' });
     function stop(reason) {
+      if (cancel !== stop) return;
+      cancel = null;
       clearTimeout(timeout);
       releaseWorker();
       reject(new Error(reason));
     }
+    cancel = stop;
     const timeout = setTimeout(() => stop('渲染超时，请简化图表。'), 8000);
     worker.onerror = () => stop('无法加载本地图表引擎。');
     worker.onmessage = ({ data }) => {
+      if (cancel !== stop) return;
+      cancel = null;
       clearTimeout(timeout);
       worker.onerror = worker.onmessage = null;
       idle = setTimeout(releaseWorker, 15_000);
       if (data.error) reject(new Error(data.error));
       else resolve('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg));
     };
-    worker.postMessage(source);
+    try { worker.postMessage(source); }
+    catch { stop('无法发送图表渲染任务。'); }
   });
 }
 
@@ -41,23 +62,34 @@ export function diagramImage(text) {
   }
   if (!cache.has(source)) {
     if (cache.size >= 16) cache.delete(cache.keys().next().value);
-    const result = queue.then(() => render(source));
-    queue = result.catch(() => cache.delete(source));
+    const session = generation;
+    const result = queue.then(() => {
+      if (generation !== session) throw new Error('文档已关闭。');
+      return render(source);
+    });
+    queue = result.catch(() => {
+      if (cache.get(source) === result) cache.delete(source);
+    });
     cache.set(source, result);
   }
   return cache.get(source);
 }
 
 export async function displayDiagram(element, text) {
+  const session = generation;
   try {
+    const src = await diagramImage(text);
+    if (generation !== session) return false;
     const image = new Image();
     image.alt = 'Mermaid 图表';
-    image.src = await diagramImage(text);
+    image.src = src;
     await image.decode();
+    if (generation !== session) return false;
     element.replaceChildren(image);
     element.className = 'diagram-output';
     return true;
   } catch (error) {
+    if (generation !== session) return false;
     element.className = 'diagram-error';
     element.textContent = '图表未生成 · ' + error.message;
     return false;
@@ -65,7 +97,9 @@ export async function displayDiagram(element, text) {
 }
 
 export async function fillDiagrams(container) {
+  const session = generation;
   for (const code of container.querySelectorAll('pre > code.language-mermaid')) {
+    if (generation !== session || !container.contains(code)) return;
     const pre = code.parentElement;
     const output = document.createElement('div');
     output.className = 'diagram-loading';

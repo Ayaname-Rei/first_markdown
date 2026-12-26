@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import hljs from 'highlight.js/lib/core';
 import { createLinkIndex } from '../src/use-links.js';
-import { diagramImage } from '../src/diagrams.js';
-import { clearImages, showImage } from '../src/images.js';
+import { clearDiagrams, diagramImage, displayDiagram } from '../src/diagrams.js';
+import { clearImages, fillImages, showImage } from '../src/images.js';
 import { highlightCode } from '../src/highlight.js';
 import { syntaxService } from '../src/syntax-service.js';
 import { syntaxTokens } from '../src/syntax-tokens.js';
@@ -115,6 +115,7 @@ test('slow reads yield to active edits and a failed worker can be retried', asyn
 
 test('idle diagram worker releases the engine while cached output remains available', async (t) => {
   const workers = mockWorkers(t);
+  t.after(clearDiagrams);
   const clock = t.mock.timers;
   const first = diagramImage('graph TD; A-->B');
   await Promise.resolve();
@@ -131,6 +132,77 @@ test('idle diagram worker releases the engine while cached output remains availa
   assert.ok(workers[0].stopped);
   assert.equal(await diagramImage('graph TD; A-->B'), url);
   assert.equal(workers.length, 1);
+});
+
+test('leaving a document stops active and queued diagrams without cancelling a reopened one', async (t) => {
+  const workers = mockWorkers(t);
+  t.after(clearDiagrams);
+  const source = 'graph TD; A-->B';
+  const active = diagramImage(source);
+  const queued = diagramImage('graph TD; B-->C');
+  await Promise.resolve();
+  const lateReply = workers[0].onmessage;
+  clearDiagrams();
+  assert.ok(workers[0].stopped);
+  const reopened = diagramImage(source);
+  await Promise.all([assert.rejects(active, /已关闭/), assert.rejects(queued, /已关闭/)]);
+  assert.deepEqual(workers.map(w => w.messages), [[source], [source]]);
+  lateReply({ data: { svg: 'old' } });
+  assert.equal(diagramImage(source), reopened);
+  workers[1].reply({ svg: 'new' });
+  assert.match(await reopened, /,new$/);
+  clearDiagrams();
+  assert.ok(workers[1].stopped, 'the idle worker must also stop immediately');
+});
+
+test('late image and diagram decodes cannot modify a closed document', async (t) => {
+  const workers = mockWorkers(t);
+  t.after(clearDiagrams);
+  t.after(clearImages);
+  const decoding = Promise.withResolvers();
+  const ready = Promise.withResolvers();
+  let count = 0;
+  replaceGlobal(t, 'window', { inkspace: { readImage: async () => 'data:image/png;base64,AA==' } });
+  replaceGlobal(t, 'Image', class {
+    decode() {
+      if (++count === 2) ready.resolve();
+      return decoding.promise;
+    }
+  });
+  const target = { replaceChildren() { this.changed = true; } };
+  const diagram = displayDiagram(target, 'graph TD; A-->B');
+  const image = showImage(target, 'root', 'a.md', 'a.png');
+  await Promise.resolve();
+  workers[0].reply({ svg: '<svg/>' });
+  await ready.promise;
+  clearDiagrams();
+  clearImages();
+  decoding.resolve();
+  assert.deepEqual(await Promise.all([diagram, image]), [false, undefined]);
+  assert.deepEqual(Object.keys(target), ['replaceChildren']);
+});
+
+test('closing a preview stops further image reads and preserves the new session cache', async (t) => {
+  t.after(clearImages);
+  const reads = [];
+  replaceGlobal(t, 'window', { inkspace: { readImage: () => {
+    const request = Promise.withResolvers();
+    reads.push(request);
+    return request.promise;
+  } } });
+  replaceGlobal(t, 'Image', class { async decode() {} });
+  const images = ['a.png', 'b.png'].map(noteImage => ({ dataset: { noteImage } }));
+  const previous = fillImages({ querySelectorAll: () => images, contains: el => images.includes(el) }, 'root', 'a.md');
+  clearImages();
+  const load = () => showImage({ replaceChildren() {} }, 'root', 'a.md', 'a.png');
+  const reopened = load();
+  reads[0].reject(new Error('previous read failed'));
+  await previous;
+  assert.equal(images[0].title, undefined);
+  const repeated = load();
+  assert.equal(reads.length, 2);
+  reads[1].resolve('data:image/png;base64,AA==');
+  assert.ok((await Promise.all([reopened, repeated])).every(Boolean));
 });
 
 test('local image reads share a promise and evict older large Base64 URLs', async (t) => {

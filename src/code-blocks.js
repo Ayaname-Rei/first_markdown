@@ -10,7 +10,7 @@ import { displayDiagram } from './diagrams';
 const key = new PluginKey('codeColors');
 const ranges = new WeakMap();
 
-function decorations(doc, edit, lazyMedia) {
+function decorations(doc, edit) {
   const items = [];
   doc.descendants((node, pos) => {
     if (node.isTextblock && node.type.name !== 'codeBlock') return false;
@@ -35,8 +35,7 @@ function decorations(doc, edit, lazyMedia) {
           if (to != null) edit({ from: to - node.nodeSize, to, text });
         };
         const load = () => { button.timer = setTimeout(() => displayDiagram(output, text), 250); };
-        if (lazyMedia) button.stopObserving = nearViewport(button, load);
-        else load();
+        button.stopObserving = nearViewport(button, load);
         return button;
       }, { key: 'diagram:' + text, side: -1, destroy: (dom) => {
         dom.stopObserving?.();
@@ -57,7 +56,7 @@ function decorations(doc, edit, lazyMedia) {
 // Tiptap's default serializer always writes three backticks, which can
 // prematurely end a Markdown example containing another fenced block.
 export const CodeFeatures = CodeBlock.extend({
-  addOptions() { return { ...this.parent(), onEdit: null, lazyMedia: false }; },
+  addOptions() { return { ...this.parent(), onEdit: null }; },
   addAttributes() {
     return { ...this.parent(), fence: { default: '```', rendered: false } };
   },
@@ -79,7 +78,7 @@ export const CodeFeatures = CodeBlock.extend({
     return [boundary + language, body, boundary].join('\n');
   },
   addProseMirrorPlugins() {
-    const render = (doc) => decorations(doc, this.options.onEdit, this.options.lazyMedia);
+    const render = (doc) => decorations(doc, this.options.onEdit);
     return [...this.parent(), new Plugin({
       key,
       state: {

@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
 const {
-  createDocument, createFolder, deleteNode, grantFolder, prepareDocumentOpen, readDocument,
+  createDocument, createFolder, deleteNode, grantFolder, isGrantedDocument, prepareDocumentOpen, readDocument,
   renameNode, resolveInVault, safeLeafName, writeDocument,
 } = require('../electron/vault.cjs');
 
@@ -26,6 +26,22 @@ test('opening a file grants access only to that file', async (t) => {
   await assert.rejects(readDocument(dir, '第二篇.markdown'));
   await assert.rejects(createDocument(dir, '', '第三篇'));
   await assert.rejects(renameNode(dir, relativePath, '新名称'));
+});
+
+test('opening a file from recent paths refuses a replaced directory before granting access', async t => {
+  const parent = await fixture(t);
+  const other = await fixture(t);
+  const dir = path.join(parent, '笔记');
+  const file = path.join(dir, '随笔.md');
+  await fs.mkdir(dir);
+  await fs.writeFile(file, '# 初稿');
+  const { vault } = await prepareDocumentOpen(file);
+  assert.equal(vault.filePath, file);
+  assert.ok(isGrantedDocument(file));
+  await fs.rename(dir, path.join(parent, '原笔记'));
+  await fs.symlink(other, dir, 'junction');
+  await assert.rejects(prepareDocumentOpen(file, { recent: true }), /位置已更改/);
+  assert.equal(isGrantedDocument(path.join(other, '随笔.md')), false);
 });
 
 test('reading UTF-8 preserves a BOM and literal replacement characters but rejects malformed bytes', async (t) => {

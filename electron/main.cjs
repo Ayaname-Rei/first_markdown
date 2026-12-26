@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 
 const {
-  isMarkdownPath, authorizedPath, writeChosenFile, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
+  isMarkdownPath, isGrantedDocument, authorizedPath, writeChosenFile, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
   resolveInVault, readDocument, writeDocument, createDocument, createFolder, shouldSkipDirectory,
   renameNode, deleteNode,
 } = require('./vault.cjs');
@@ -25,6 +25,7 @@ const DEFAULT_PREFERENCES = {
   lineWidth: 'standard',
   sidebarOpen: true,
   recentVaults: [],
+  recentFiles: [],
 };
 
 let mainWindow;
@@ -52,6 +53,13 @@ function preferencePath() {
   return path.join(app.getPath('userData'), 'preferences.json');
 }
 
+function recentPaths(items, files = false) {
+  if (!Array.isArray(items)) return [];
+  const paths = items.filter(item => typeof item === 'string' && path.isAbsolute(item)
+    && (!files || isMarkdownPath(item)));
+  return [...new Set(paths)].slice(0, 8);
+}
+
 function sanitizePreferences(value) {
   const source = value && typeof value === 'object' ? value : {};
   const theme = ['light', 'dark', 'system'].includes(source.theme) ? source.theme : DEFAULT_PREFERENCES.theme;
@@ -59,9 +67,8 @@ function sanitizePreferences(value) {
   const textSize = ['compact', 'normal', 'large'].includes(source.textSize) ? source.textSize : DEFAULT_PREFERENCES.textSize;
   const lineWidth = ['narrow', 'standard', 'wide'].includes(source.lineWidth) ? source.lineWidth : DEFAULT_PREFERENCES.lineWidth;
   const sidebarOpen = source.sidebarOpen !== false;
-  const recentVaults = Array.isArray(source.recentVaults)
-    ? source.recentVaults.filter((item) => typeof item === 'string' && path.isAbsolute(item)).slice(0, 8)
-    : [];
+  const recentVaults = recentPaths(source.recentVaults);
+  const recentFiles = recentPaths(source.recentFiles, true);
 
   const shortcuts = Object.fromEntries(Object.entries(source.shortcuts || {})
     .filter(([name, combo]) => name.length <= 48 && typeof combo === 'string' && combo.length < 40).slice(0, 64));
@@ -76,7 +83,7 @@ function sanitizePreferences(value) {
   }
   const paletteId = [...presets, ...palettes].some((p) => p.id === source.paletteId) ? source.paletteId : '';
   const backupParent = typeof source.backupParent === 'string' && path.isAbsolute(source.backupParent) ? source.backupParent : '';
-  return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults, shortcuts, historyEnabled: source.historyEnabled !== false,
+  return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults, recentFiles, shortcuts, historyEnabled: source.historyEnabled !== false,
     paletteId, palettes, backupParent, backupEnabled: source.backupEnabled === true, backupKeep: retention(source.backupKeep) };
 }
 
@@ -96,6 +103,7 @@ function savePreferences(changes) {
   const operation = preferenceWrites.then(async () => {
     const current = await getPreferences();
     const patch = typeof changes === 'function' ? changes(current) : changes;
+    if (!patch) return current;
     const next = sanitizePreferences({ ...current, ...patch });
     await fs.mkdir(path.dirname(preferencePath()), { recursive: true });
     const temporary = preferencePath() + '.tmp';
@@ -107,10 +115,13 @@ function savePreferences(changes) {
   return operation;
 }
 
-function rememberVault(rootPath) {
-  return savePreferences(({ recentVaults }) => ({
-    recentVaults: [rootPath, ...recentVaults.filter((item) => item !== rootPath)].slice(0, 8),
-  }));
+function rememberRecent(key, value) {
+  return savePreferences(current => current[key][0] === value ? null : { [key]: [value, ...current[key]] });
+}
+
+async function forgetRecent(value, kind) {
+  const key = kind === 'file' ? 'recentFiles' : 'recentVaults';
+  await savePreferences(current => ({ [key]: current[key].filter(item => item !== value) }));
 }
 
 function applyPageHierarchy(tree) {
@@ -186,17 +197,18 @@ async function openVaultDialog() {
 
   if (result.canceled || !result.filePaths[0]) return null;
   const rootPath = await grantFolder(result.filePaths[0]);
-  await rememberVault(rootPath);
+  await rememberRecent('recentVaults', rootPath);
   return getVault(rootPath);
 }
 
 async function openRecentVault(rootPath) {
+  await preferenceWrites;
   const { recentVaults } = await getPreferences();
   if (!recentVaults.includes(rootPath) || await fs.realpath(rootPath) !== rootPath) {
     throw new Error('请重新选择此文件夹。');
   }
   const root = await grantFolder(rootPath);
-  await rememberVault(root);
+  await rememberRecent('recentVaults', root);
   return getVault(root);
 }
 
@@ -220,7 +232,16 @@ async function openDocumentDialog(_event, readNow) {
   });
 
   if (result.canceled || !result.filePaths[0]) return null;
-  const request = await prepareDocumentOpen(result.filePaths[0]);
+  return openSingleFile(result.filePaths[0], readNow);
+}
+
+async function openSingleFile(file, readNow, recent = false) {
+  if (recent) {
+    await preferenceWrites;
+    const { recentFiles } = await getPreferences();
+    if (!recentFiles.includes(file)) throw new Error('请重新选择此文件。');
+  }
+  const request = await prepareDocumentOpen(file, { recent });
   if (readNow === true) request.initialRead = await readDocument(request.vault.rootPath, request.relativePath);
   return request;
 }
@@ -515,6 +536,12 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('vault:open-recent', (_event, rootPath) => openRecentVault(rootPath));
   ipcMain.handle('vault:list', (_event, rootPath) => getVault(rootPath));
   ipcMain.handle('document:select', openDocumentDialog);
+  ipcMain.handle('document:open-recent', (_event, file) => openSingleFile(file, true, true));
+  ipcMain.handle('document:remember', async (_event, file) => {
+    if (!isGrantedDocument(file)) throw new Error('请先选择此文件。');
+    await rememberRecent('recentFiles', file);
+  });
+  ipcMain.handle('recent:forget', (_event, value, kind) => forgetRecent(value, kind));
   ipcMain.handle('document:new', newDocumentDialog);
   ipcMain.handle('vault:read-document', (_event, rootPath, relativePath) => readDocument(rootPath, relativePath));
   for (const action of ['list', 'read', 'clear']) {
@@ -596,10 +623,13 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       sendOpenDocument(request);
     }
   });
-  ipcMain.handle('preferences:get', getPreferences);
-  // Only a native folder picker may add entries to the recent-folder allowlist.
+  ipcMain.handle('preferences:get', async () => {
+    await preferenceWrites;
+    return getPreferences();
+  });
+  // General preference edits cannot grant access to files or folders.
   ipcMain.handle('preferences:save', async (_event, changes) => {
-    const { recentVaults, backupParent, ...display } = changes;
+    const { recentVaults, recentFiles, backupParent, ...display } = changes;
     const saved = await savePreferences(display);
     if (display.theme) nativeTheme.themeSource = saved.theme;
     return saved;

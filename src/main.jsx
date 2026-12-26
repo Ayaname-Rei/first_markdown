@@ -1,7 +1,7 @@
-import React, { lazy, Suspense, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createPortal } from 'react-dom';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { ListItem } from '@tiptap/extension-list';
+import { createContentComponent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from '@tiptap/markdown';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -32,6 +32,7 @@ import {
   FolderSearch,
   Heading2,
   Highlighter,
+  House,
   Italic,
   ImagePlus,
   Link2,
@@ -87,7 +88,7 @@ import './studio.css';
 import { useAppearance } from './appearance';
 import { CodeFeatures } from './code-blocks';
 import { DiagramDialog } from './diagram-dialog';
-import { fillDiagrams } from './diagrams';
+import { clearDiagrams, fillDiagrams } from './diagrams';
 import { languageName } from './highlight';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
@@ -95,7 +96,7 @@ import { emptyNavigation, remapNavigation, visitDocument } from './document-navi
 import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
 import { blockIndex, partAt } from './block-index';
 import { syntaxStatus, toggleSyntax } from './code-paint';
-import { BlockLayout, WindowTaskItem, blockLayout, syncBlocks, watchBlocks } from './block-layout';
+import { BlockLayout, windowedChild, WindowTaskItem, blockLayout, syncBlocks, watchBlocks } from './block-layout';
 import { savePayload } from './save-patch';
 import { ReadingBar } from './reading-bar';
 import { readPosition, restorePosition } from './reading-position';
@@ -106,7 +107,7 @@ import { DocumentTabs, TabActions, SelectionTools, Inspector } from './workspace
 import { LinkPanel, KnowledgeGraph } from './knowledge';
 import { useLinks } from './use-links';
 import { markdownTarget } from './wiki';
-import { fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
+import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
 
 const MarkdownPreview = lazy(() => import('./markdown-preview'));
 const SourcePane = lazy(() => import('./source-pane'));
@@ -119,6 +120,7 @@ const DEFAULT_PREFERENCES = {
   lineWidth: 'standard',
   sidebarOpen: true,
   recentVaults: [],
+  recentFiles: [],
 };
 
 const SLASH_COMMANDS = [
@@ -331,30 +333,44 @@ function imageContext(vault, note) {
   };
 }
 
-// EditorContent installs node views and synchronizes the selection on mount.
-// Let it finish in a detached host so native selection reads don't repeatedly
-// force layout of the whole document. Attach before the first paint.
+const WindowParagraph = windowedChild(ImageParagraph);
+const WindowListItem = windowedChild(ListItem);
+const WindowTableRow = windowedChild(TableRow);
+
+// Give React node views (formulas) their portal store before Tiptap creates
+// the view. The desktop editor can then attach the original DOM, without
+// EditorContent reinstalling every node view and discarding the first tree.
+function prepareRichView({ editor }) {
+  editor.contentComponent = createContentComponent();
+}
+
 function RichContent({ editor, ...handlers }) {
   const container = useRef(null);
-  const host = useMemo(() => document.createElement('div'), [editor]);
+  const store = editor.contentComponent;
+  const portals = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useLayoutEffect(() => {
-    if (!editor) return;
-    container.current.append(host);
-    return () => host.remove();
-  }, [editor, host]);
-  return <div ref={container}>{editor && createPortal(<EditorContent editor={editor} {...handlers} />, host)}</div>;
+    const { dom } = editor.view;
+    container.current.append(dom);
+    editor.view.updateRoot();
+    editor.isEditorContentInitialized = true;
+    return () => {
+      editor.isEditorContentInitialized = false;
+      dom.remove();
+    };
+  }, [editor]);
+  return <div ref={container} {...handlers}>{Object.values(portals)}</div>;
 }
 
 // Mount Tiptap only for a real rich-text session. A source-only or empty
 // workspace should not allocate an editor, its plugins or an undo history.
-function RichSession({ options, onReady }) {
+function RichSession({ options, session, onReady }) {
   // The session key owns content. Avoid reapplying the original Markdown
   // string to the already-parsed editor on every toolbar or outline update.
   const editor = useEditor(options, [options.extensions]);
   useLayoutEffect(() => {
-    onReady(editor);
+    onReady({ editor, session });
     return () => onReady(null);
-  }, [editor, onReady]);
+  }, [editor, session, onReady]);
   return null;
 }
 
@@ -462,26 +478,24 @@ function App({ initialPreferences, startupError }) {
     [slashQuery],
   );
 
-  // On Windows the system UI font covers the home page. Preload just
-  // the small document face while idle, before the first editable layout.
-  useEffect(() => {
-    if (vault || activeView.font === 'serif' || !document.fonts) return;
-    const id = requestIdleCallback(() => {
-      document.fonts.load('16px "Inkspace Sans"').catch(() => {});
-    });
-    return () => cancelIdleCallback(id);
-  }, [vault, activeView.font]);
+  // Overlap font I/O with the native picker, never schedule it on an idle home screen.
+  function prepareDocumentFont() {
+    if (!vaultRef.current && preferences.font !== 'serif') {
+      document.fonts?.load('16px "Inkspace Sans"').catch(() => {});
+    }
+  }
 
   const paged = large && mountRich;
-  const [richEditor, setRichEditor] = useState(null);
-  const editor = mountRich ? richEditor : null;
+  const [richSession, setRichSession] = useState(null);
+  const editor = mountRich && richSession?.session === activeDocument.session ? richSession.editor : null;
   const extensions = useMemo(() => !mountRich ? [] : [
-      ImageParagraph,
+      WindowParagraph,
       BlockLayout,
       ...(paged ? [LongDocument, LayoutPage] : []),
       StarterKit.configure({
         document: paged ? false : {},
         paragraph: false,
+        listItem: false,
         heading: { levels: [1, 2, 3, 4, 5, 6] },
         codeBlock: false,
         link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
@@ -490,16 +504,16 @@ function App({ initialPreferences, startupError }) {
       }),
       Placeholder.configure({ placeholder: '开始写作，或输入 / 插入内容…' }),
       Highlight,
-      CodeFeatures.configure({ lazyMedia: large, enableTabIndentation: true, tabSize: 2, onEdit: setDiagramDraft }),
+      CodeFeatures.configure({ enableTabIndentation: true, tabSize: 2, onEdit: setDiagramDraft }),
+      WindowListItem,
       NoteTasks,
       WindowTaskItem.configure({ nested: true }),
       NoteTable.configure({ resizable: false, renderWrapper: true }),
-      TableRow,
+      WindowTableRow,
       TableHeader,
       TableCell,
       documentBlocks, MarkdownLiteral,
       ImageReference.configure({
-        lazyMedia: large,
         onResize: setImageSizing,
         context: imageContext(vaultRef, documentRef),
       }),
@@ -512,6 +526,7 @@ function App({ initialPreferences, startupError }) {
     content: initialRichText,
     contentType: 'markdown',
     editorProps: richEditorProps,
+    onBeforeCreate: prepareRichView,
     onUpdate: ({ editor: updatedEditor, transaction }) => {
       const current = documentRef.current;
       if (!current || current.session !== activeDocument?.session || mode !== 'live') return;
@@ -623,6 +638,7 @@ function App({ initialPreferences, startupError }) {
     setSourceSelection('');
     richBaseline.current = null;
     if (!activeDocument) {
+      clearDiagrams();
       clearImages();
       diskRef.current = null;
       setFocusMode(false);
@@ -795,7 +811,7 @@ function App({ initialPreferences, startupError }) {
             if (tabs.length > 1) openDocument(tabs[(current + (action === '上一标签' ? -1 : 1) + tabs.length) % tabs.length].path);
             return;
           }
-          case '关闭标签': if (!vault.singleFile) closeTab(activeDocument.relativePath); return;
+          case '关闭标签': return void (vault.singleFile ? goHome() : closeTab(activeDocument.relativePath));
           case '保存': return void saveCurrentDocument();
           case '另存为': return void saveDocumentAs();
           case '导出 Markdown': return void exportActiveDocument('md');
@@ -916,7 +932,8 @@ function App({ initialPreferences, startupError }) {
   }
 
   function resetWorkspace(next) {
-    clearImages();
+    pendingHeading.current = null;
+    linkSelectionRef.current = null;
     positions.current.clear();
     pendingPosition.current = null;
     setTabs([]);
@@ -958,6 +975,7 @@ function App({ initialPreferences, startupError }) {
     if (vaultDialogOpenRef.current) return;
     vaultDialogOpenRef.current = true;
     try {
+      prepareDocumentFont();
       const next = typeof recent === 'string' ? await desktop.openRecentVault(recent) : await desktop.selectVault();
       if (!next) return;
       setPreferences((prev) => ({
@@ -971,7 +989,7 @@ function App({ initialPreferences, startupError }) {
         resetWorkspace(next);
       }
     } catch (error) {
-      setToast(error.message || '无法打开文件夹。');
+      setToast(fileErrorMessage(error));
     } finally {
       vaultDialogOpenRef.current = false;
     }
@@ -1005,6 +1023,7 @@ function App({ initialPreferences, startupError }) {
         setTabs((list) => list.some((tab) => tab.path === relativePath)
           ? list : [...list, { path: relativePath, pinned: false }]);
       }
+      clearDiagrams();
       clearImages();
       setConflict(null);
       setRevisionView(null);
@@ -1020,6 +1039,15 @@ function App({ initialPreferences, startupError }) {
       setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(relativePath)]));
       setSelectedFolder(parentPath(relativePath));
       setSaveState('saved');
+      // Update the shortcut in the same render. Preference I/O is independent
+      // of editing, and only a successfully opened standalone file is recorded.
+      const file = sourceVault.filePath;
+      if (sourceVault.singleFile && file) {
+        setPreferences(prev => prev.recentFiles[0] === file ? prev : {
+          ...prev, recentFiles: [file, ...prev.recentFiles.filter(item => item !== file)].slice(0, 8),
+        });
+        desktop.rememberDocument(file).catch(() => setToast('最近文件记录未能保存。'));
+      }
       setNodeMenu(null);
       setSlashOpen(false);
       setCurrentHeading(0);
@@ -1104,16 +1132,29 @@ function App({ initialPreferences, startupError }) {
     return openDocument(request.relativePath, request.vault, { initialRead: request.initialRead });
   }
 
-  async function openFile(create = false) {
+  async function forgetRecent(value, kind) {
+    try {
+      await desktop.forgetRecent(value, kind);
+      const key = kind === 'file' ? 'recentFiles' : 'recentVaults';
+      setPreferences(prev => ({ ...prev, [key]: prev[key].filter(item => item !== value) }));
+    } catch {
+      setToast('无法移除最近记录，请重试。');
+    }
+  }
+
+  async function openFile(create = false, recent) {
     if (!desktop?.selectDocument) return;
     if (fileDialogOpenRef.current) return;
     fileDialogOpenRef.current = true;
     try {
-      const request = create === true ? await desktop.newDocument() : await desktop.selectDocument(!vaultRef.current);
+      prepareDocumentFont();
+      const request = recent ? await desktop.openRecentFile(recent)
+        : create === true ? await desktop.newDocument() : await desktop.selectDocument(!vaultRef.current);
       if (!request) return;
       await activateOpenedDocument(request);
     } catch (error) {
-      setToast(error.message || '无法打开此 Markdown 文件。');
+      setToast(recent && /\bENOENT\b/.test(error.message)
+        ? '找不到此文档，可能已移动。可移除记录或重新选择文件。' : fileErrorMessage(error));
     } finally {
       fileDialogOpenRef.current = false;
     }
@@ -1240,10 +1281,17 @@ function App({ initialPreferences, startupError }) {
       let html = '';
       const folder = vaultRef.current;
       if (format !== 'md') {
+        const ensureCurrent = () => {
+          if (documentRef.current?.session !== current.session) throw new Error('文档已切换，已取消导出。');
+        };
+        const { renderMarkdown } = await import('./markdown');
+        ensureCurrent();
         const container = document.createElement('article');
-        container.innerHTML = (await import('./markdown')).renderMarkdown(String(current.content));
+        container.innerHTML = renderMarkdown(String(current.content));
         if (!folder.singleFile) await fillImages(container, folder.rootPath, current.relativePath);
+        ensureCurrent();
         await fillDiagrams(container);
+        ensureCurrent();
         html = container.innerHTML;
       }
       const destination = await desktop.exportDocument({
@@ -1645,6 +1693,7 @@ function App({ initialPreferences, startupError }) {
   const commandItems = commandOpen ? [
     { label: '打开文件', detail: '选择本地 Markdown 文档', icon: FileText, action: openFile },
     { label: '打开文件夹', detail: '选择本地工作区', icon: FolderOpen, action: openVault },
+    ...(vault ? [{ label: '返回首页', detail: '保存并关闭当前工作区', icon: House, action: goHome }] : []),
     ...(backPath ? [{ label: '后退', detail: backPath, icon: ChevronLeft, action: () => navigateHistory('back') }] : []),
     ...(forwardPath ? [{ label: '前进', detail: forwardPath, icon: ChevronRight, action: () => navigateHistory('forward') }] : []),
     { label: '搜索文件', requiresFolder: true, detail: '按文件名或路径查找', icon: Search, action: () => setSearchOpen(true) },
@@ -1689,10 +1738,11 @@ function App({ initialPreferences, startupError }) {
 
   return (
     <ShortcutContext.Provider value={shortcuts}>
-    {mountRich && <RichSession key={activeDocument.session} options={richOptions} onReady={setRichEditor} />}
+    {mountRich && <RichSession key={activeDocument.session} session={activeDocument.session} options={richOptions} onReady={setRichSession} />}
     <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, (!preferences.sidebarOpen || focusMode) && 'sidebar-collapsed', focusMode && 'focus-mode')}>
       {!vault ? (
         <WelcomeScreen preferences={preferences} onNew={newNote} onOpenFile={openFile}
+          onOpenRecentFile={file => openFile(false, file)} onForgetRecent={forgetRecent}
           onOpenVault={openVault} onOpenRecent={openVault} onOpenDefaultAppSettings={openDefaultAppSettings}
           onPreferences={updatePreferences} onSettings={() => setSettingsOpen(true)} />
       ) : (
@@ -1752,6 +1802,7 @@ function App({ initialPreferences, startupError }) {
             <header className="document-topbar">
               {!focusMode && !preferences.sidebarOpen && <>
                 <IconButton icon={PanelLeftOpen} label={sidebarLabel} onClick={toggleSidebar} />
+                <IconButton icon={House} label="返回首页" onClick={goHome} />
                 <ThemeButton theme={preferences.theme} onChange={updatePreferences} />
               </>}
               {!focusMode && !vault.singleFile && (
@@ -1838,7 +1889,7 @@ function App({ initialPreferences, startupError }) {
                         {(mode === 'live' || (large && mountRich)) && (
                           <div className="editor-pane" hidden={mode !== 'live'} onPasteCapture={receiveImage} onDropCapture={receiveImage}
                             onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
-                            <RichContent editor={editor} onKeyDownCapture={(event) => {
+                            {editor && <RichContent editor={editor} onKeyDownCapture={(event) => {
                               const page = event.target.closest('[data-wiki-page]')?.dataset.wikiPage;
                               if (page && (event.key === 'Enter' || event.key === ' ')) {
                                 event.preventDefault();
@@ -1848,7 +1899,7 @@ function App({ initialPreferences, startupError }) {
                             }} onClickCapture={(event) => {
                               const page = event.target.closest('[data-wiki-page]')?.dataset.wikiPage;
                               if (page) { event.preventDefault(); openLinkedPage(page); }
-                            }} />
+                            }} />}
                             {slashOpen && <SlashMenu key={slashQuery} commands={filteredSlashCommands} onRun={runSlashCommand} editor={editor} />}
                           </div>
                         )}

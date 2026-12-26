@@ -7,8 +7,8 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 
 前往 [Releases](https://github.com/Ayaname-Rei/first_markdown/releases/latest) 下载以下任一文件：
 
-- `Inkspace-0.2.3-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
-- `Inkspace-0.2.3-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
+- `Inkspace-0.2.4-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
+- `Inkspace-0.2.4-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
 
 当前发行版适用于 Windows 10/11 64 位系统。程序未进行代码签名，Windows SmartScreen 首次运行时可能显示发布者未知的提示；确认下载来源为本仓库后，可在“更多信息”中选择“仍要运行”。
 
@@ -19,7 +19,13 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 3. 使用 `Ctrl+Shift+S` 另存为，或在右下角点击“文件位置”定位原文件。
 4. 需要管理一组笔记时，选择“打开文件夹”，在左侧栏新建、重命名或整理页面。
 5. 在顶部切换“编辑”“源码”“分栏”“预览”。分栏左侧编辑 Markdown 源码，右侧实时预览。滚动任一侧时另一侧按比例跟随。点击“同步滚动”可以暂时关闭联动。点击大纲中的标题可同时定位两侧。
-6. 点击“导出”可生成 Markdown、HTML 或 PDF 文件。点击侧栏顶端的 Inkspace 标志可返回首页。
+6. 点击“导出”可生成 Markdown、HTML 或 PDF 文件。点击侧栏顶端的 Inkspace 标志可返回首页。收起侧栏后，可用顶部的“返回首页”按钮。单文件模式下，默认按 `Ctrl+F4` 保存并返回首页。
+
+## 最近打开
+
+首页分别列出最近单独打开的文件和最近使用的文件夹。单击记录或按回车会重新读取磁盘内容。按 ↑、↓、Home 或 End 可在列表中移动。遇到同名文档，可查看名称下方的目录，或悬停查看完整路径。
+
+两类记录各保留最近 8 条，路径以明文保存在本机应用数据目录的 `preferences.json` 中。首页不会在后台读取这些文件。点击记录旁的 × 可移除该条路径，原文件、文件夹和历史版本均保留。若文件已移动，请重新选择。
 
 ## 保存与恢复
 
@@ -162,8 +168,11 @@ npm run desktop
 
 运行 `npm run benchmark` 可测量首页与文档启动耗时、打开和返回时的私有内存。详见[测试方法与结果](docs/PERFORMANCE.md)。
 
+构建后运行 `npm run test:idle` 可分别检查首次进入首页、从图表文档返回首页后的内存与后台活动。
+
 运行 `npm run test:ui` 可构建应用并在临时工作区执行 Electron 界面回归测试。测试使用临时目录替代系统文件选择结果，实际读写文档及图片，检查内容保留、撤销、保存冲突、导航、查找、重启后恢复版本、图片尺寸、图表与代码渲染、快捷键冲突、独立备份、图谱、主题和导出。前两个长文测试默认各生成 4,200 段正文，虚拟滚动测试默认使用 12,000 段。这三项测试可用环境变量 `INKSPACE_BLOCKS` 调整段落数。
 
+- `node scripts/welcome-smoke.cjs` 检查同名文件、键盘导航、重载、移除记录和最近路径的授权范围。
 - `node scripts/large-file.cjs` 检查默认打开方式、源码编辑、保存和跨文件切换。
 - `node scripts/rendering-smoke.cjs` 明确进入富文本编辑和完整预览，记录首屏、全文就绪、逐字输入到下一帧、滚动和手动保存耗时。还会检查跨模式撤销、全文查找、末尾跳转、图表、图片和原文保留。计时含测试驱动开销，建议在同一台机器上重复比较。
 - `node scripts/virtual-scroll.cjs` 在富文本编辑并保存标题后，从文档开头、中间及靠近末尾的位置各滚动 60 帧。记录帧间隔、编辑区元素数和回收后的 JavaScript 堆占用，并检查跨组删除、全篇复制、批量粘贴、查找、撤销、切换文件和原文保留。设置 `INKSPACE_TIMINGS_ONLY=1` 可只运行对比计时。
@@ -176,7 +185,7 @@ npm run desktop
 npm run dist:win
 ```
 
-生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.3-setup.exe` 和便携版 `Inkspace-0.2.3-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
+生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.4-setup.exe` 和便携版 `Inkspace-0.2.4-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
 
 ## 第三方声明
 

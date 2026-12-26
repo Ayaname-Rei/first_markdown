@@ -8,6 +8,7 @@ const revision = (data) => createHash('sha256').update(data).digest('hex');
 
 const folders = new Set();
 const documents = new Set();
+const isGrantedDocument = file => documents.has(file);
 const isMarkdownPath = (filePath) => /\.(md|markdown)$/i.test(filePath);
 const relativeToVault = (root, file) => path.relative(root, file).split(path.sep).join('/');
 
@@ -39,9 +40,11 @@ async function grantFolder(folder) {
 }
 
 // Opening a single file must not grant access to its siblings or scan its parent.
-async function prepareDocumentOpen(file) {
+async function prepareDocumentOpen(file, { recent = false } = {}) {
   if (typeof file !== 'string' || !isMarkdownPath(file)) throw new Error('请选择 Markdown 文件。');
   const absolutePath = await fs.realpath(file);
+  // A recorded path may now be a symlink or sit below a replaced junction.
+  if (recent && absolutePath !== file) throw new Error('文档位置已更改，请重新选择文件。');
   const stats = await fs.stat(absolutePath);
   if (!stats.isFile() || !isMarkdownPath(absolutePath)) throw new Error('请选择 Markdown 文件。');
   documents.add(absolutePath);
@@ -49,7 +52,7 @@ async function prepareDocumentOpen(file) {
   const relativePath = path.basename(absolutePath);
   const item = { kind: 'file', name: relativePath, relativePath, modifiedAt: stats.mtimeMs, size: stats.size };
   const tree = { kind: 'folder', name: path.basename(rootPath), relativePath: '', children: [item] };
-  return { vault: { rootPath, tree, singleFile: true }, relativePath };
+  return { vault: { rootPath, tree, singleFile: true, filePath: absolutePath }, relativePath };
 }
 
 async function statIfPresent(file) {
@@ -292,7 +295,7 @@ async function deleteNode(root, relativePath, trashItem) {
 }
 
 module.exports = {
-  isMarkdownPath, authorizedPath, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
+  isMarkdownPath, isGrantedDocument, authorizedPath, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
   resolveInVault, readDocument, writeDocument, writeChosenFile, createDocument, createFolder, shouldSkipDirectory,
   renameNode, deleteNode,
 };

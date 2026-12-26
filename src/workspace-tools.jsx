@@ -25,6 +25,7 @@ export function DocumentTabs({ tabs, active, onOpen, onClose, onPin }) {
     names.set(name, (names.get(name) || 0) + 1);
   }
   useLayoutEffect(() => {
+    if (active?.relativePath === tabs[0]?.path) { ref.current.scrollLeft = 0; return; }
     ref.current.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [active?.relativePath, tabs]);
   return (
@@ -91,18 +92,19 @@ export function SelectionTools({ editor, tick, tools }) {
 export function Inspector({ headings, current, onFocusHeading, document, children }) {
   const jump = useRef(onFocusHeading);
   jump.current = onFocusHeading;
+  const [showFacts, setShowFacts] = useState(false);
   const size = document.size || 0;
   return (
     <aside className="inspector">
       <Outline headings={headings} current={current} jump={jump} />
       {children}
-      <details className="file-details">
+      <details className="file-details" onToggle={event => setShowFacts(event.currentTarget.open)}>
         <summary className="inspector-title"><FileClock size={16} />文件信息<ChevronDown size={14} /></summary>
-        <dl className="file-facts">
+        {showFacts && <dl className="file-facts">
           <div><dt>文件路径</dt><dd title={document.relativePath}>{document.relativePath}</dd></div>
           <div><dt>修改时间</dt><dd>{formatDate(document.modifiedAt)}</dd></div>
           <div><dt>文件大小</dt><dd>{size < 1024 ? size + ' B' : (size / 1024).toFixed(1) + ' KB'}</dd></div>
-        </dl>
+        </dl>}
       </details>
     </aside>
   );

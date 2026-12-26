@@ -22,10 +22,10 @@ function collapsed(inner) {
   return hidden;
 }
 
-function childView(node, _view, _pos, _outer, inner) {
+function childView({ node, innerDecorations }) {
   const tag = node.type.name === 'tableRow' ? 'tr' : node.type.name === 'paragraph' ? 'p' : 'li';
   const dom = document.createElement(tag);
-  const hidden = collapsed(inner);
+  const hidden = collapsed(innerDecorations);
   if (hidden) {
     dom.className = tag === 'tr' ? 'folded-row' : 'folded-item';
     dom.setAttribute('aria-hidden', 'true');
@@ -37,11 +37,17 @@ function childView(node, _view, _pos, _outer, inner) {
   };
 }
 
+// Register these views on the schema nodes before ProseMirror's first
+// render. Installing them later as plugin props rebuilds every node.
+export function windowedChild(extension) {
+  return extension.extend({ addNodeView: () => childView });
+}
+
 export const WindowTaskItem = TaskItem.extend({
   addNodeView() {
     const render = this.parent();
     return (props) => {
-      if (collapsed(props.innerDecorations)) return childView(props.node, null, null, null, props.innerDecorations);
+      if (collapsed(props.innerDecorations)) return childView(props);
       const task = render(props);
       const update = task.update;
       task.update = (node, outer, inner) => !collapsed(inner) && update(node, outer, inner);
@@ -205,7 +211,6 @@ export const BlockLayout = Extension.create({
       view: (view) => codePainter(view, (state) => key.getState(state)),
       props: {
         handleDOMEvents: { beforeinput: directInput },
-        nodeViews: { tableRow: childView, listItem: childView, paragraph: childView },
         decorations,
       },
     })];

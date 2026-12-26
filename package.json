@@ -1,7 +1,7 @@
 {
   "name": "inkspace-md",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "dist:win": "npm run build && electron-builder --win nsis portable",
     "test": "node --test",
-    "test:ui": "npm run build && node scripts/editor-smoke.cjs && node scripts/document-safety.cjs && node scripts/features-smoke.cjs && node scripts/studio-smoke.cjs && node scripts/large-file.cjs && node scripts/rendering-smoke.cjs && node scripts/virtual-scroll.cjs && node scripts/block-layout.cjs && node scripts/nested-layout.cjs",
+    "test:ui": "npm run build && node scripts/editor-smoke.cjs && node scripts/document-safety.cjs && node scripts/features-smoke.cjs && node scripts/studio-smoke.cjs && node scripts/large-file.cjs && node scripts/rendering-smoke.cjs && node scripts/virtual-scroll.cjs && node scripts/block-layout.cjs && node scripts/nested-layout.cjs && node scripts/welcome-smoke.cjs",
+    "test:idle": "node scripts/home-idle.cjs",
     "benchmark": "npm run build && node scripts/benchmark.cjs"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "@tiptap/extension-code-block": "^3.35.3",
     "@tiptap/extension-highlight": "^3.35.3",
     "@tiptap/extension-link": "^3.35.3",
+    "@tiptap/extension-list": "^3.35.3",
     "@tiptap/extension-paragraph": "^3.35.3",
     "@tiptap/extension-placeholder": "^3.35.3",
     "@tiptap/extension-table": "^3.35.3",

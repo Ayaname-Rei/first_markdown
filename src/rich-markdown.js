@@ -11,14 +11,18 @@ import { flatBlocks } from './page-model.js';
 import { nearViewport } from './near-viewport.js';
 import { showImage } from './images.js';
 
-// The upstream task tokenizer splits its entire input into lines, even for
-// plain paragraphs. Its own start predicate accepts every valid candidate.
+// Tiptap splits its entire input into lines. A flush-left non-list line
+// ends the list, as does a blank line followed by any flush-left content.
+// Preserve indentation, leading blanks and the last item's newline for raw.
 const tasks = TaskList.config.markdownTokenizer;
 export const NoteTasks = TaskList.extend({
   markdownTokenizer: {
     ...tasks,
     tokenize(src, tokens, helpers) {
-      if (tasks.start(src) === 0) return tasks.tokenize(src, tokens, helpers);
+      if (tasks.start(src) !== 0) return;
+      const first = src.search(/\S/);
+      const end = src.slice(first).search(/\n(?:[^\s+*-]|[^\S\n]*\n(?=\S))/);
+      return tasks.tokenize(end < 0 ? src : src.slice(0, first + end + 1), tokens, helpers);
     },
   },
 });
@@ -33,6 +37,16 @@ export const NoteTable = Table.extend({
       if (header < 0) return -1;
       const end = src.indexOf('\n', header + 1);
       return table.start(end < 0 ? src : src.slice(0, end));
+    },
+    tokenize(src, tokens, helpers) {
+      // Reject non-tables before Tiptap splits the entire block. Its pipe
+      // escaping can apply even when the first row has no pipe.
+      const header = src.indexOf('\n');
+      if (header < 0) return;
+      const end = src.indexOf('\n', header + 1);
+      const delimiter = src.slice(header + 1, end < 0 ? src.length : end);
+      if (!delimiter.includes('|') || !/^[ \t|:]*-[ \t|:-]*$/.test(delimiter)) return;
+      return table.tokenize(src, tokens, helpers);
     },
   },
 });
@@ -144,7 +158,7 @@ export const ImageReference = MarkdownLiteral.extend({
   name: 'imageReference',
   markdownTokenName: 'image',
   markdownTokenizer: null,
-  addOptions: () => ({ lazyMedia: false, context: () => null, onResize: null }),
+  addOptions: () => ({ context: () => null, onResize: null }),
   addAttributes: () => ({ raw: { default: '' }, alt: { default: '' }, href: { default: '' }, width: { default: null } }),
   addNodeView() {
     return ({ node, getPos }) => {
@@ -172,9 +186,7 @@ export const ImageReference = MarkdownLiteral.extend({
         dom.onclick = resize;
         dom.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') resize(event); };
       });
-      const destroy = this.options.lazyMedia ? nearViewport(dom, load) : undefined;
-      if (!this.options.lazyMedia) void load();
-      return { dom, destroy, ignoreMutation: () => true };
+      return { dom, destroy: nearViewport(dom, load), ignoreMutation: () => true };
     };
   },
   renderHTML({ node }) {
