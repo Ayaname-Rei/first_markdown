@@ -48,11 +48,17 @@ export function findInPreview(root, query, sensitive) {
     let i = 0;
     for (const { from, to } of findInText(text, query, sensitive)) {
       while (nodes[i].end <= from) i++;
-      const range = new Range();
-      range.setStart(nodes[i].node, from - nodes[i].start);
+      const first = nodes[i];
       while (nodes[i].end < to) i++;
-      range.setEnd(nodes[i].node, to - nodes[i].start);
-      results.push({ range });
+      const last = nodes[i];
+      results.push({
+        get range() {
+          const range = new Range();
+          range.setStart(first.node, from - first.start);
+          range.setEnd(last.node, to - last.start);
+          return range;
+        },
+      });
     }
     nodes = [];
     text = '';

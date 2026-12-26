@@ -6,9 +6,8 @@ import { Markdown } from '@tiptap/markdown';
 import Placeholder from '@tiptap/extension-placeholder';
 import Highlight from '@tiptap/extension-highlight';
 import { Brand, ThemeButton, WelcomeScreen } from './welcome';
-import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
-import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import {
   AlignLeft,
   Archive,
@@ -74,11 +73,12 @@ import {
 } from 'lucide-react';
 import { useDocumentMetrics, usePreviewText } from './use-document-metrics';
 import { countWords, isLargeNote, preserveLineEndings } from './markdown-meta';
-import { ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, serializeEdits, sourceSlices } from './rich-markdown';
+import { NoteTasks, NoteTable, ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits } from './rich-markdown';
 import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import './styles.css';
 import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog } from './dialogs';
 
+import MarkdownPreview from './markdown-preview';
 import { FindBar } from './find-bar';
 import { TableDialog, TableTools } from './table-tools';
 import './writing-tools.css';
@@ -93,6 +93,7 @@ import { fillDiagrams } from './diagrams';
 import { languageName } from './highlight';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
+import { ReadingBar } from './reading-bar';
 import { readPosition, restorePosition } from './reading-position';
 import { ImageSizeDialog } from './image-size.jsx';
 import { sizedReference } from './image-size.js';
@@ -104,7 +105,7 @@ import { markdownTarget } from './wiki';
 import { fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
 
 const SourcePane = lazy(() => import('./source-pane'));
-const LazyMarkdownPreview = lazy(() => import('./markdown-preview'));
+
 
 const DEFAULT_PREFERENCES = {
   theme: 'light',
@@ -284,6 +285,7 @@ function mathFingerprint(value) {
 }
 
 function preserveUnchangedMath(previousMarkdown, nextMarkdown) {
+  if (!previousMarkdown.includes('$')) return nextMarkdown;
   const blockPattern = /\$\$([\s\S]*?)\$\$/g;
   const inlinePattern = /(?<!\\)\$(?!\$)([^\r\n$]+?)(?<!\\)\$(?!\$)/g;
   const originalBlocks = new Map();
@@ -407,7 +409,13 @@ function App() {
   const sourceMode = mode === 'edit' || mode === 'split';
   const previewEnabled = mode === 'split' || mode === 'preview';
   const large = Boolean(activeDocument?.large);
-  const mountRich = !sourceMode && (mode === 'live' || !large);
+  // Keep the undo stack on a round trip through read-only preview. Opening
+  // preview directly from source must still skip the rich editor entirely.
+  const previewFromRich = useRef(null);
+  const mountRich = !sourceMode && (mode === 'live' || !large || previewFromRich.current === activeDocument?.session);
+  const initialRichText = useMemo(() => mountRich ? String(activeMarkdown) : '', [activeDocument?.session, mountRich]);
+  const documentBlocks = useMemo(() => large && mountRich ? indexedMarkdownBlock(initialRichText) : MarkdownBlock,
+    [activeDocument?.session, large, mountRich, initialRichText]);
   const previewMarkdown = usePreviewText(activeDocument?.session, previewEnabled ? deferredMarkdown : '', large && mode === 'split');
   const { headings, words, failed: metricsFailed, outdated } = useDocumentMetrics(activeDocument?.session,
     large ? activeMarkdown : deferredMarkdown, large);
@@ -431,15 +439,16 @@ function App() {
       }),
       Placeholder.configure({ placeholder: '开始写作，或输入 / 插入内容…' }),
       Highlight,
-      CodeFeatures.configure({ enableTabIndentation: true, tabSize: 2, onEdit: setDiagramDraft }),
-      TaskList,
+      CodeFeatures.configure({ lazyMedia: large, enableTabIndentation: true, tabSize: 2, onEdit: setDiagramDraft }),
+      NoteTasks,
       TaskItem.configure({ nested: true }),
-      Table.configure({ resizable: false, renderWrapper: true }),
+      NoteTable.configure({ resizable: false, renderWrapper: true }),
       TableRow,
       TableHeader,
       TableCell,
-      MarkdownBlock, MarkdownLiteral,
+      documentBlocks, MarkdownLiteral,
       ImageReference.configure({
+        lazyMedia: large,
         onResize: setImageSizing,
         context: () => vaultRef.current?.singleFile ? null : {
           root: vaultRef.current?.rootPath, note: documentRef.current?.relativePath,
@@ -449,7 +458,7 @@ function App() {
       BlockMath.configure({ onEdit: setFormulaDialog }),
       Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
     ],
-    content: mountRich ? String(activeMarkdown) : '',
+    content: initialRichText,
     contentType: 'markdown',
     editorProps: {
       attributes: { class: 'editor-content', spellcheck: 'true' },
@@ -461,18 +470,27 @@ function App() {
     },
     onUpdate: ({ editor: updatedEditor, transaction }) => {
       const current = documentRef.current;
-      if (!current || current.session !== activeDocument?.session || sourceMode) return;
+      if (!current || current.session !== activeDocument?.session || mode !== 'live') return;
       // Serialization can normalize whitespace and list markers. An undo back
       // to the original tree should restore the original bytes instead.
       if (richBaseline.current?.editor !== updatedEditor) {
-        richBaseline.current = { editor: updatedEditor, doc: transaction.before, text: String(current.content),
-          mapping: sourceSlices(updatedEditor.markdown, String(current.content), transaction.before) };
+        const text = String(current.content);
+        richBaseline.current = { editor: updatedEditor, doc: transaction.before, text,
+          mapping: updatedEditor.storage.markdownBlock.mapping };
       }
       const baseline = richBaseline.current;
-      if (updatedEditor.state.doc.eq(baseline.doc)) {
+      const { doc } = updatedEditor.state;
+      if (current.large) {
+        // Preserve the last materialized formula spelling without retaining a
+        // chain of draft snapshots. Formula dialog edits are explicit commits.
+        const explicit = transaction.getMeta('formulaEdit');
+        const previous = typeof current.content === 'string' ? current.content : current.content.formulaSource;
+        const draft = richSnapshot(doc, updatedEditor.markdown, baseline, previous, explicit ? null : preserveUnchangedMath);
+        changeContent(explicit ? String(draft) : draft);
+      } else if (doc.eq(baseline.doc)) {
         changeContent(baseline.text);
       } else {
-        const markdown = serializeEdits(updatedEditor, baseline);
+        const markdown = serializeEdits(doc, updatedEditor.markdown, baseline);
         const next = transaction.getMeta('formulaEdit') ? markdown : preserveUnchangedMath(String(current.content), markdown);
         changeContent(preserveLineEndings(baseline.text, next));
       }
@@ -492,9 +510,13 @@ function App() {
     onSelectionUpdate: () => setEditorTick((tick) => tick + 1),
   }, [activeDocument?.session, mountRich]);
 
+  useEffect(() => {
+    if (!mountRich) richBaseline.current = null;
+  }, [mountRich]);
+
   captureRef.current = () => {
     if (!contentRef.current || !activeDocument) return;
-    const anchor = readPosition(contentRef.current, headings, source);
+    const anchor = pendingPosition.current || readPosition(contentRef.current, headings, source);
     positions.current.set(activeDocument.relativePath, anchor);
   };
 
@@ -503,6 +525,7 @@ function App() {
     captureRef.current();
     pendingPosition.current = positions.current.get(activeDocument.relativePath);
     if (next !== 'edit' && next !== 'split') setSourceSelection('');
+    previewFromRich.current = mode === 'live' && next === 'preview' ? activeDocument.session : null;
     if (!large) preferredMode.current = next;
     setMode(next);
     setSlashOpen(false);
@@ -522,7 +545,8 @@ function App() {
     let stopped = false;
     const restore = () => {
       if (stopped || pendingPosition.current !== anchor) return;
-      if (root.querySelector('.preview-loading') || (mode === 'live' && !root.querySelector('.editor-content'))) {
+      const waitingForPreview = anchor.ratio !== 0 && root.querySelector('.markdown-preview[aria-busy="true"]');
+      if (waitingForPreview || (mode === 'live' && !root.querySelector('.editor-content'))) {
         frame = requestAnimationFrame(restore);
         return;
       }
@@ -570,7 +594,8 @@ function App() {
     if (fromSource) return;
     if (viewport !== contentRef.current && !viewport.matches('.mode-split .markdown-preview')) return;
     if (sourceMode && viewport === contentRef.current) return;
-    const list = viewport.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    const surface = viewport.querySelector('.markdown-preview, .editor-pane:not([hidden]) .editor-content') || viewport;
+    const list = surface.querySelectorAll('h1,h2,h3,h4,h5,h6');
     if (!list.length) return;
     const top = viewport.getBoundingClientRect().top + 48;
     let index = 0;
@@ -1512,7 +1537,7 @@ function App() {
     linkSelectionRef.current = null;
   }
 
-  useLayoutEffect(() => {
+  function resolveHeading() {
     const request = pendingHeading.current;
     if (outdated || !request) return;
     pendingHeading.current = null;
@@ -1520,10 +1545,12 @@ function App() {
     const index = headings[request.index]?.text === request.text ? request.index :
       headings.findIndex((item) => item.text === request.text);
     if (index >= 0) focusHeading(index);
-  }, [headings, outdated, activeDocument?.session, mode]);
+  }
+  useLayoutEffect(resolveHeading, [headings, outdated, activeDocument?.session, mode]);
 
   function focusHeading(index) {
-    if (outdated && sourceMode) {
+    pendingPosition.current = null;
+    if ((outdated && sourceMode) || contentRef.current?.querySelector('.markdown-preview[aria-busy="true"]')) {
       pendingHeading.current = { index, text: headings[index].text, session: activeDocument.session, mode };
       return;
     }
@@ -1712,8 +1739,10 @@ function App() {
                     {findRequest && <FindBar request={findRequest} mode={mode} editor={editor}
                       markdown={String(activeMarkdown)} source={source} contentRef={contentRef} onMessage={setToast}
                       onClose={() => setFindRequest(null)} />}
-                    <div className="document-content" ref={contentRef} onScrollCapture={trackReadingPosition}>
-                      <div className={classNames('document-body', 'mode-' + mode)}>
+                    {large && !sourceMode && !focusMode && <ReadingBar key={activeDocument.session} mode={mode}
+                      contentRef={contentRef} current={currentHeading} headings={headings} jump={focusHeading} />}
+                    <div className={classNames('document-content', large && !sourceMode && 'long-scroll')} ref={contentRef} onScrollCapture={trackReadingPosition}>
+                      <div className={classNames('document-body', 'mode-' + mode, large && 'long-document')}>
                         {sourceMode && <Suspense fallback={<div className="pane-title">正在加载源码…</div>}>
                           <SourcePane large={large} onReady={setSource} markdown={activeMarkdown} onChange={changeContent}
                           onCursor={(offset, selected) => {
@@ -1721,8 +1750,8 @@ function App() {
                             setCurrentHeading(Math.max(0, headings.findLastIndex((entry) => entry.offset <= offset)));
                           }} />
                         </Suspense>}
-                        {mode === 'live' && (
-                          <div className="editor-pane" onPasteCapture={receiveImage} onDropCapture={receiveImage}
+                        {(mode === 'live' || (large && mountRich)) && (
+                          <div className="editor-pane" hidden={mode !== 'live'} onPasteCapture={receiveImage} onDropCapture={receiveImage}
                             onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
                             <EditorContent editor={editor} onKeyDownCapture={(event) => {
                               const page = event.target.closest('[data-wiki-page]')?.dataset.wikiPage;
@@ -1745,7 +1774,7 @@ function App() {
                               {syncScroll ? <Link2 size={16} /> : <Link2Off size={16} />}同步滚动
                             </button>
                           </div>}
-                          <PreviewSurface markdown={String(previewMarkdown)} onPage={openLinkedPage}
+                          <MarkdownPreview key={activeDocument.session} onReady={resolveHeading} large={large} markdown={String(previewMarkdown)} onPage={openLinkedPage}
                             root={vault.singleFile ? null : vault.rootPath} note={activeDocument.relativePath} />
                         </div>}
                       </div>
@@ -1753,7 +1782,7 @@ function App() {
                         onCreate={activePageNode ? () => openNameDialog('new-subpage', parentPath(activeDocument.relativePath), activePageNode) : null} />}
                     </div>
                   </div>
-                  {inspectorOpen && !focusMode && <Inspector headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument}>
+                  {inspectorOpen && !focusMode && <Inspector key={activeDocument.session} headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument}>
                     {!vault.singleFile && <LinkPanel network={network} path={activeDocument.relativePath} onOpen={navigatePage}
                       onGraph={() => setGraphOpen(true)} onMissing={handleUnresolved}
                       onInsert={mode !== 'preview' && (() => setWikiPicker(true))} />}
@@ -2027,14 +2056,6 @@ function SlashMenu({ commands, onRun, editor }) {
       })}
       {!commands.length && <p>没有匹配的内容块</p>}
     </div>
-  );
-}
-
-function PreviewSurface(props) {
-  return (
-    <Suspense fallback={<article className='markdown-preview preview-loading' aria-busy='true'>正在加载预览...</article>}>
-      <LazyMarkdownPreview {...props} />
-    </Suspense>
   );
 }
 

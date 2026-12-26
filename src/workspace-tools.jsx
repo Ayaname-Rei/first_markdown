@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, FileClock, FileText, ListTree, Pin, PinOff, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, FileClock, FileText, ListTree, Pin, PinOff, Search, X } from 'lucide-react';
 import { fileStem } from './ui-utils';
 
 function formatDate(value) {
@@ -102,7 +102,8 @@ export function Inspector({ headings, current, onFocusHeading, document, childre
 }
 
 const Outline = React.memo(function Outline({ headings, current, jump }) {
-  const [limit, setLimit] = useState(100);
+  const list = useRef(null);
+  const [manualPage, setManualPage] = useState(null);
   const [filter, setFilter] = useState('');
   const [folded, setFolded] = useState(new Set());
   const term = filter.trim().toLowerCase();
@@ -114,6 +115,24 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
     skipLevel = !term && folded.has(index) ? heading.level : 7;
     shown.push({ ...heading, index, branch: headings[index + 1]?.level > heading.level });
   });
+  const active = shown.findIndex((entry) => entry.index === current);
+  const first = manualPage && manualPage.current === current && manualPage.term === term
+    ? Math.min(manualPage.first, Math.floor(Math.max(0, shown.length - 1) / 100) * 100)
+    : Math.floor(Math.max(0, active) / 100) * 100;
+  function page(offset) {
+    setManualPage({ first: first + offset, current, term });
+    list.current.scrollTop = 0;
+  }
+  useLayoutEffect(() => {
+    const nav = list.current;
+    const button = nav?.querySelector('[aria-current]');
+    if (!button || term) return;
+    const bounds = nav.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+      nav.scrollTop += rect.top - bounds.top - (bounds.height - rect.height) / 2;
+    }
+  }, [current, term, first, active]);
   return (
       <section>
         <div className="inspector-title"><ListTree size={17} /><h2>大纲</h2><span>{headings.length}</span></div>
@@ -128,8 +147,8 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
               }} />
             {filter && <button aria-label="清空标题筛选" onClick={() => setFilter('')}><X size={14} /></button>}
           </div>
-          <nav className="outline-list" aria-label="文档大纲">
-            {shown.slice(0, limit).map(({ index, branch, text, level }) => (
+          <nav ref={list} className="outline-list" aria-label="文档大纲">
+            {shown.slice(first, first + 100).map(({ index, branch, text, level }) => (
               <div key={index} className="outline-entry" style={{ '--outline-level': level }}>
                 <button type="button" title={text} aria-current={index === current ? 'location' : undefined}
                   onClick={() => jump.current(index)}>{text || '未命名标题'}</button>
@@ -144,8 +163,12 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
               </div>
             ))}
             {!shown.length && <p className="quiet-copy">没有匹配的标题</p>}
-            {shown.length > limit && <button type="button" onClick={() => setLimit(limit + 100)}>再显示 100 项 · 剩余 {shown.length - limit}</button>}
           </nav>
+          {shown.length > 100 && <div className="outline-pages">
+            <button aria-label="上一页标题" disabled={first === 0} onClick={() => page(-100)}><ChevronLeft size={15} /></button>
+            <span>{first + 1}–{Math.min(shown.length, first + 100)} / {shown.length}</span>
+            <button aria-label="下一页标题" disabled={first + 100 >= shown.length} onClick={() => page(100)}><ChevronRight size={15} /></button>
+          </div>}
         </> : <p className="quiet-copy">在正文中添加标题，即可在这里快速跳转。</p>}
       </section>
   );

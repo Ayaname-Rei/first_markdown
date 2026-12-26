@@ -1,8 +1,39 @@
 import { Node } from '@tiptap/core';
+import TaskList from '@tiptap/extension-task-list';
+import { Table } from '@tiptap/extension-table';
+import { preserveLineEndings } from './markdown-meta.js';
+import { paragraphStart } from './block-scan.js';
 import Paragraph from '@tiptap/extension-paragraph';
 import { wikiToken } from './wiki.js';
 import { imageSize } from './image-size.js';
+import { nearViewport } from './near-viewport.js';
 import { showImage } from './images.js';
+
+// The upstream task tokenizer splits its entire input into lines, even for
+// plain paragraphs. Its own start predicate accepts every valid candidate.
+const tasks = TaskList.config.markdownTokenizer;
+export const NoteTasks = TaskList.extend({
+  markdownTokenizer: {
+    ...tasks,
+    tokenize(src, tokens, helpers) {
+      if (tasks.start(src) === 0) return tasks.tokenize(src, tokens, helpers);
+    },
+  },
+});
+
+// The table start check only inspects the header and delimiter rows.
+const table = Table.config.markdownTokenizer;
+export const NoteTable = Table.extend({
+  markdownTokenizer: {
+    ...table,
+    start(src) {
+      const header = src.indexOf('\n');
+      if (header < 0) return -1;
+      const end = src.indexOf('\n', header + 1);
+      return table.start(end < 0 ? src : src.slice(0, end));
+    },
+  },
+});
 
 // Keep syntax that the common Markdown schema would otherwise flatten. The
 // source of each atom belongs to the document, so it moves and undoes with it.
@@ -28,7 +59,7 @@ export const MarkdownBlock = Node.create({
   markdownTokenName: 'markdownBlock',
   markdownTokenizer: {
     name: 'markdownBlock', level: 'block',
-    start: (src) => src.search(/^ {0,3}(?:<!--|\[[^\]\n]+\]:|>\s*\[!)/m),
+    start: paragraphStart(/^ {0,3}(?:<!--|\[[^\]\n]+\]:|>\s*\[!)/m),
     tokenize(src, tokens) {
       for (const [label, pattern] of specialBlocks) {
         if (label === '文档属性' && tokens.length) continue;
@@ -42,6 +73,27 @@ export const MarkdownBlock = Node.create({
   },
   renderMarkdown: (node) => (node.content || []).map((n) => n.text).join(''),
 });
+
+// Marked passes the accumulating token array to block tokenizers. Capture
+// it during the initial parse, and drop the tokens as soon as we have source
+// ranges. Nested parses and rewritten raw tokens must not seed an invalid map.
+export function indexedMarkdownBlock(text) {
+  const tokenizer = MarkdownBlock.config.markdownTokenizer;
+  let captured;
+  return MarkdownBlock.extend({
+    markdownTokenizer: {
+      ...tokenizer,
+      tokenize(src, tokens) {
+        captured ??= tokens;
+        return tokenizer.tokenize(src, tokens);
+      },
+    },
+    onCreate() {
+      if (captured) this.storage.mapping = sourceSlices(this.editor.markdown, text, this.editor.state.doc, captured) ?? undefined;
+      captured = false;
+    },
+  });
+}
 
 const literals = /^\[\[[^\n\]]+\]\]|^\[\^[^\]\n]+\]|^!?\[(?:\\.|[^\]\n])*\]\[[^\]\n]*\]|^<!--[\s\S]*?-->/;
 export const MarkdownLiteral = Node.create({
@@ -86,7 +138,7 @@ export const ImageReference = MarkdownLiteral.extend({
   name: 'imageReference',
   markdownTokenName: 'image',
   markdownTokenizer: null,
-  addOptions: () => ({ context: () => null, onResize: null }),
+  addOptions: () => ({ lazyMedia: false, context: () => null, onResize: null }),
   addAttributes: () => ({ raw: { default: '' }, alt: { default: '' }, href: { default: '' }, width: { default: null } }),
   addNodeView() {
     return ({ node, getPos }) => {
@@ -96,7 +148,8 @@ export const ImageReference = MarkdownLiteral.extend({
       dom.textContent = '图片 · ' + (alt || '未命名');
       dom.title = raw;
       const context = this.options.context();
-      if (context) showImage(dom, context.root, context.note, href, alt, width).then((img) => {
+      if (!context) return { dom, ignoreMutation: () => true };
+      const load = () => showImage(dom, context.root, context.note, href, alt, width).then((img) => {
         if (!img) return;
         dom.title = '调整图片尺寸 · ' + alt;
         dom.tabIndex = 0;
@@ -113,7 +166,9 @@ export const ImageReference = MarkdownLiteral.extend({
         dom.onclick = resize;
         dom.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') resize(event); };
       });
-      return { dom, ignoreMutation: () => true };
+      const destroy = this.options.lazyMedia ? nearViewport(dom, load) : undefined;
+      if (!this.options.lazyMedia) void load();
+      return { dom, destroy, ignoreMutation: () => true };
     };
   },
   renderHTML({ node }) {
@@ -124,14 +179,14 @@ export const ImageReference = MarkdownLiteral.extend({
 
 const types = {
   heading: 'heading', paragraph: 'paragraph', hr: 'horizontalRule', table: 'table',
-  code: 'codeBlock', blockquote: 'blockquote', markdownBlock: 'markdownBlock', blockMath: 'blockMath',
+  taskList: 'taskList', code: 'codeBlock', blockquote: 'blockquote', markdownBlock: 'markdownBlock', blockMath: 'blockMath',
 };
 
 // Only reuse source slices when every lexer block maps unambiguously to a
 // top-level editor node. Keep separators separate (including frontmatter).
-export function sourceSlices(manager, text, doc) {
+function sourceSlices(manager, text, doc, captured) {
   const normalized = text.replace(/\r\n?/g, '\n');
-  const tokens = manager.instance.lexer(normalized);
+  const tokens = captured || manager.instance.lexer(normalized);
   if (tokens.map((t) => t.raw).join('') !== normalized) return null;
   const slices = [];
   let offset = 0;
@@ -148,22 +203,42 @@ export function sourceSlices(manager, text, doc) {
   return { normalized, slices };
 }
 
-export function serializeEdits(editor, baseline) {
-  const doc = editor.state.doc;
+export function serializeEdits(doc, manager, baseline) {
   const original = baseline.doc;
+  if (baseline.mapping === undefined) baseline.mapping = sourceSlices(manager, baseline.text, original);
   const mapping = baseline.mapping;
   const trailing = doc.childCount === original.childCount + 1 && doc.lastChild.type.name === 'paragraph'
     && doc.lastChild.content.size === 0 && original.lastChild?.type.name !== 'paragraph';
-  if (!mapping || (original.childCount !== doc.childCount && !trailing)) return editor.getMarkdown();
+  if (!mapping || (original.childCount !== doc.childCount && !trailing)) return manager.serialize(doc.toJSON());
   let result = '';
   let offset = 0;
   for (const [index, slice] of mapping.slices.entries()) {
     const node = doc.child(index);
     if (original.child(index).eq(node)) continue;
-    if (node.type.name !== original.child(index).type.name || !node.content.size) return editor.getMarkdown();
-    const next = editor.markdown.serialize({ type: 'doc', content: [node.toJSON()] });
+    if (node.type.name !== original.child(index).type.name || !node.content.size) return manager.serialize(doc.toJSON());
+    const next = manager.serialize({ type: 'doc', content: [node.toJSON()] });
     result += mapping.normalized.slice(offset, slice.from) + next;
     offset = slice.to;
   }
   return result + mapping.normalized.slice(offset);
+}
+
+// Save timers, exports and mode switches must see this transaction's immutable
+// tree, even when a newer transaction has already replaced editor.state.doc.
+export function richSnapshot(doc, manager, baseline, previous = baseline.text, preserve) {
+  let text;
+  return {
+    get formulaSource() { return text ?? previous; },
+    toString() {
+      if (text === undefined) {
+        if (doc.eq(baseline.doc)) text = baseline.text;
+        else {
+          const next = serializeEdits(doc, manager, baseline);
+          text = preserveLineEndings(baseline.text, preserve ? preserve(previous, next) : next);
+        }
+        doc = manager = baseline = previous = null;
+      }
+      return text;
+    },
+  };
 }

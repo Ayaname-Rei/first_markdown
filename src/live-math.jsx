@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
 import { Pencil, Sigma } from 'lucide-react';
+import { paragraphStart } from './block-scan';
 import katex from 'katex';
 import { Modal, ModalHeading } from './modal';
 
@@ -173,7 +174,7 @@ export const BlockMath = Node.create({
   markdownTokenizer: {
     name: 'blockMath',
     level: 'block',
-    start: '$$',
+    start: paragraphStart(/\$\$/),
     tokenize: blockTokenizer,
   },
 

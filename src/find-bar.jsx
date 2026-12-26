@@ -13,18 +13,25 @@ function richRange(editor, match) {
   return range;
 }
 
+// Keep all results for navigation and replacement, but bound the number of
+// live DOM ranges. Each range participates in subsequent layout and edits.
+const highlightRadius = 100;
+
 // CSS highlights never inject markup into either the editing DOM or exported HTML.
 function showRanges(matches, index, editor, viewport) {
   const other = new Highlight();
   const current = new Highlight();
   let selected;
-  matches.forEach((match, i) => {
+  const start = Math.max(0, index - highlightRadius);
+  const end = Math.min(matches.length, index + highlightRadius + 1);
+  for (let i = start; i < end; i++) {
+    const match = matches[i];
     const range = match.range || richRange(editor, match);
     if (i === index) {
       current.add(range);
       selected = range;
     } else other.add(range);
-  });
+  }
   CSS.highlights.set('find-other', other);
   CSS.highlights.set('find-current', current);
   if (selected) {
@@ -76,11 +83,14 @@ export function FindBar({ request, mode, editor, markdown, source, contentRef, o
     setConfirmAll(false);
     if (!preview) return;
     const root = contentRef.current;
-    const refresh = () => setPreviewMatches(findInPreview(root.querySelector('.markdown-preview'), query, sensitive));
+    const refresh = () => {
+      const article = root.querySelector('.markdown-preview');
+      if (!article?.hasAttribute('aria-busy')) setPreviewMatches(findInPreview(article, query, sensitive));
+    };
     refresh();
     // Preview is lazy loaded and may commit after the search bar.
     const observer = new MutationObserver(refresh);
-    observer.observe(root.querySelector('.preview-pane'), { childList: true, subtree: true });
+    observer.observe(root.querySelector('.preview-pane'), { childList: true, subtree: true, attributeFilter: ['aria-busy'] });
     return () => observer.disconnect();
   }, [query, sensitive, markdown, contentRef, preview, mode]);
 
@@ -171,7 +181,8 @@ export function FindBar({ request, mode, editor, markdown, source, contentRef, o
           <button className="top-icon" type="button" aria-label="区分大小写" title="区分大小写" aria-pressed={sensitive}
             onClick={() => { setSensitive(!sensitive); setIndex(0); }}><CaseSensitive size={19} /></button>
         </div>
-        <output aria-live="polite">{query ? matches.length ? (current + 1) + ' / ' + matches.length : '无结果' : ''}</output>
+        <output aria-live="polite" title={!raw && matches.length > highlightRadius + 1
+          ? '显示全文匹配总数，仅高亮当前位置附近的结果' : undefined}>{query ? matches.length ? (current + 1) + ' / ' + matches.length : '无结果' : ''}</output>
         <button className="top-icon" type="button" disabled={!matches.length} onClick={() => move(-1)} aria-label="上一处" title="上一处 (Shift+Enter)"><ArrowUp size={17} /></button>
         <button className="top-icon" type="button" disabled={!matches.length} onClick={() => move(1)} aria-label="下一处" title="下一处 (Enter)"><ArrowDown size={17} /></button>
         <button className="top-icon" type="button" onClick={close} aria-label="关闭查找" title="关闭查找 (Esc)"><X size={17} /></button>
