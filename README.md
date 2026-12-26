@@ -7,8 +7,8 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 
 前往 [Releases](https://github.com/Ayaname-Rei/first_markdown/releases/latest) 下载以下任一文件：
 
-- `Inkspace-0.2.1-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
-- `Inkspace-0.2.1-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
+- `Inkspace-0.2.2-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
+- `Inkspace-0.2.2-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
 
 当前发行版适用于 Windows 10/11 64 位系统。程序未进行代码签名，Windows SmartScreen 首次运行时可能显示发布者未知的提示；确认下载来源为本仓库后，可在“更多信息”中选择“仍要运行”。
 
@@ -23,6 +23,7 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 
 ## 保存与恢复
 
+- 整篇保存时，先在原目录写入临时文件并同步到磁盘，再次核对原文件后替换。需要对所在目录有写入权限。已开启的增量保存仍支持按字节区间写入。UTF-8 BOM 与文档样式标记使用原来的顺序，保留 LF 或 CRLF 换行格式。
 - 保存前会比较文件内容。如果其他程序修改了原文，Inkspace 会暂停自动保存并显示两份内容。点击“继续编辑”可保留草稿，点击“查看差异”可再次打开对比窗口。
 - “另存副本”只写入新文件。要保留另一程序的修改，可以在确认后“重新载入”，这会放弃当前草稿。
 - 点击底部“版本”或按 `Ctrl+Alt+H`，按保存时间选择旧稿，逐行对比后可恢复为新文件。手动保存与自动保存都会记录被替换的原文。未改动、保存失败或发生冲突时不会新增记录。
@@ -146,7 +147,7 @@ flowchart LR
 - Obsidian 常用预览语法：Frontmatter、Callout 和简单脚注。
 - 代码块支持语言选择、复制、2 空格 Tab/Shift+Tab 缩进和横向滚动。
 - 每篇文档可独立选择无衬线、书法标题或衬线字体，以及字号和行宽。
-- 内置离线字体：Noto Sans SC、Ma Shan Zheng、Source Han Serif CN。
+- 内置离线字体包括 Noto Sans SC、Ma Shan Zheng 和 Source Han Serif CN。常用汉字优先使用随包提供的 Inkspace Sans 子集，其余字符按需读取本地 WOFF2 分片。
 - 导出 Markdown、HTML、PDF；导出过程同样不加载外部资源。
 
 ## 从源码运行或构建
@@ -175,8 +176,8 @@ npm run desktop
 npm run dist:win
 ```
 
-生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.1-setup.exe` 和便携版 `Inkspace-0.2.1-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
+生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.2-setup.exe` 和便携版 `Inkspace-0.2.2-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
 
 ## 第三方声明
 
-依赖和字体的许可证信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。字体许可证原文位于 `licenses/SIL-OFL-1.1.txt`。
+依赖和字体的许可证信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。字体许可证位于 `licenses/SIL-OFL-1.1.txt` 与 `licenses/NotoSansSC-OFL.txt`。

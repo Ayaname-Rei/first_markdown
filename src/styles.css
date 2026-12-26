@@ -1,6 +1,9 @@
+@import '@fontsource-variable/noto-sans-sc';
+
+/* Common glyphs in one read. Rarer characters fall through to unicode-range files. */
 @font-face {
-  font-family: "Noto Sans SC";
-  src: url("./assets/fonts/NotoSansSC-Variable.ttf") format("truetype");
+  font-family: "Inkspace Sans";
+  src: url("./assets/fonts/InkspaceSans.ttf") format("truetype");
   font-display: swap;
   font-style: normal;
   font-weight: 100 900;
@@ -37,7 +40,7 @@
   --danger: #b33933;
   --warning: #925611;
   --shadow: 0 12px 34px #201b1614, 0 2px 7px #201b160a;
-  --font-sans: "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --font-sans: "Inkspace Sans", "Noto Sans SC Variable", "Microsoft YaHei UI", sans-serif;
   --font-display: "Ma Shan Zheng", "KaiTi", cursive;
   --font-serif: "Source Han Serif SC", "Songti SC", SimSun, serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;

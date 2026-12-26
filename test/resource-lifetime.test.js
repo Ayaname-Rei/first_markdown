@@ -5,6 +5,7 @@ import { createLinkIndex } from '../src/use-links.js';
 import { diagramImage } from '../src/diagrams.js';
 import { clearImages, showImage } from '../src/images.js';
 import { highlightCode } from '../src/highlight.js';
+import { syntaxService } from '../src/syntax-service.js';
 import { syntaxTokens } from '../src/syntax-tokens.js';
 
 function replaceGlobal(t, name, replacement) {
@@ -28,6 +29,27 @@ function mockWorkers(t) {
   });
   return workers;
 }
+
+test('idle syntax workers release the grammar heap without losing results or interrupting a new job', t => {
+  const workers = mockWorkers(t);
+  const service = syntaxService(() => {});
+  t.after(service.reset);
+  service.request('first', 'js', () => 'true');
+  const [worker] = workers;
+  worker.reply({ id: 1, state: 'ready' });
+  t.mock.timers.tick(14_000);
+  service.request('next', 'js', () => 'false');
+  t.mock.timers.tick(2_000);
+  assert.ok(!worker.stopped);
+  worker.reply({ id: 2, state: 'ready' });
+  t.mock.timers.tick(15_000);
+  assert.ok(worker.stopped);
+  assert.equal(service.get('next').state, 'ready');
+  service.request('last', 'js', () => 'null');
+  worker.onerror();
+  workers[1].reply({ id: 3, state: 'ready' });
+  assert.equal(service.get('last').state, 'ready');
+});
 
 const folder = { tree: { children: ['a.md', 'b.md'].map(relativePath => ({ kind: 'file', relativePath })) } };
 const link = { wiki: true, target: 'b' };

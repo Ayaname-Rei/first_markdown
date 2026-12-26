@@ -5,8 +5,9 @@ export const maxSyntaxSize = 4 * 1024 * 1024;
 
 export function syntaxService(onChange) {
   const cache = new Map();
-  let worker, job, watchdog, serial = 0;
+  let worker, job, watchdog, idle, serial = 0;
   function stop() {
+    clearTimeout(idle);
     clearTimeout(watchdog);
     worker?.terminate();
     worker = job = null;
@@ -22,6 +23,7 @@ export function syntaxService(onChange) {
     clearTimeout(watchdog);
     cache.set(job.key, data);
     job = null;
+    idle = setTimeout(stop, 15_000);
     onChange();
   }
   return {
@@ -29,12 +31,14 @@ export function syntaxService(onChange) {
     retry: key => cache.delete(key),
     request(key, language, text) {
       if (job || cache.has(key)) return;
+      clearTimeout(idle);
       job = { id: ++serial, key };
       try {
         if (!worker) {
           worker = new Worker(new URL('./syntax-worker.js', import.meta.url), { type: 'module' });
           worker.onmessage = result;
-          worker.onerror = fail;
+          const current = worker;
+          worker.onerror = () => { if (worker === current) fail(); };
         }
         worker.postMessage({ id: job.id, text: text(), language });
         watchdog = setTimeout(fail, 8000);

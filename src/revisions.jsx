@@ -49,7 +49,8 @@ export function RevisionDialog({ conflict, root, enabled, path, draft, onCopy, o
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const title = conflict ? '文件已在其他位置修改' : '历史版本';
+  const unavailable = conflict && conflict.disk == null;
+  const title = unavailable ? '无法读取原文件' : conflict ? '文件已在其他位置修改' : '历史版本';
   const selected = history?.[index];
   const other = conflict ? conflict.disk : snapshot?.id === selected?.id ? snapshot?.content : undefined;
   useEffect(() => {
@@ -86,7 +87,7 @@ export function RevisionDialog({ conflict, root, enabled, path, draft, onCopy, o
       <div className="revision-body">
         <b>{path}</b>
         {conflict ? <>
-          <p>自动保存已暂停。另存副本可保留两份内容，继续编辑不会覆盖磁盘文件。</p>
+          <p>{unavailable ? '文件可能已移动或删除。自动保存已暂停，请另存副本以保留当前草稿。' : '自动保存已暂停。另存副本可保留两份内容，继续编辑不会覆盖磁盘文件。'}</p>
           <Compare draft={draft} other={other} label="磁盘上的版本" />
         </> : <>
           <p className="history-note"><HardDrive size={15} />{enabled ? '保存在本机，重启后仍可查看。每篇保留最近 30 个版本。' : '已暂停记录。可在设置的「本地文件」中重新启用。'}</p>

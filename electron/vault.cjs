@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { isUtf8 } = require('node:buffer');
 
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const revision = (data) => createHash('sha256').update(data).digest('hex');
 
 const folders = new Set();
@@ -87,10 +87,43 @@ async function resolveInVault(root, relativePath = '', options) {
   return target;
 }
 
+function unchanged(current, original) {
+  return current?.isFile() && current.nlink === 1 && current.dev === original.dev
+    && current.ino === original.ino && current.size === original.size
+    && current.mtimeMs === original.mtimeMs && current.ctimeMs === original.ctimeMs;
+}
+
+// Full saves are staged on the destination volume. Only replace after the
+// temporary file is durable and the named target still matches the open file.
+async function replaceDocument(file, bytes, original, expectedRevision) {
+  const temp = path.join(path.dirname(file), '.inkspace-' + randomUUID() + '.tmp');
+  const handle = await fs.open(temp, 'wx', 0o600);
+  try {
+    let saved;
+    try {
+      await handle.writeFile(bytes);
+      if (process.platform !== 'win32') await handle.chmod(original.mode & 0o777);
+      await handle.sync();
+      saved = await handle.stat();
+    } finally {
+      await handle.close();
+    }
+    if (!unchanged(await statIfPresent(file), original)) return null;
+    if (expectedRevision && revision(await fs.readFile(file)) !== expectedRevision) return null;
+    if (!unchanged(await statIfPresent(file), original)) return null;
+    await fs.rename(temp, file);
+    return saved;
+  } finally {
+    await fs.rm(temp, { force: true });
+  }
+}
+
 async function writeChosenFile(destination, contents) {
   const stats = await statIfPresent(destination);
   if (stats && (!stats.isFile() || stats.nlink !== 1)) throw new Error('请选择普通文件或新的文件名。');
-  await fs.writeFile(destination, contents, { flag: stats ? 'w' : 'wx' });
+  if (!stats) return fs.writeFile(destination, contents, { flag: 'wx' });
+  await fs.access(destination, fs.constants.W_OK);
+  if (!await replaceDocument(destination, contents, stats)) throw new Error('目标文件已变更，请重新选择。');
 }
 
 async function readDocument(root, relativePath) {
@@ -109,18 +142,18 @@ async function readDocument(root, relativePath) {
 }
 
 async function writeDocument(root, relativePath, content, expectedRevision, saveHistory, saveBackup) {
-  const file = await resolveInVault(root, relativePath, { document: true });
-  // r+ never recreates a note removed while an autosave was pending.
-  const handle = await fs.open(file, 'r+');
+  let handle;
   try {
+    const file = await resolveInVault(root, relativePath, { document: true });
+    // r+ never recreates a note removed while an autosave was pending.
+    handle = await fs.open(file, 'r+');
     const stats = await handle.stat();
     if (!stats.isFile() || stats.nlink !== 1) throw new Error('不能写入此文件，请另存为。');
     // Check the bytes, not just timestamp/size. Also verify the path still names
     // this handle: sync clients often replace a file instead of editing in place.
     const disk = await handle.readFile();
     const current = await fs.lstat(file);
-    if (current.dev !== stats.dev || current.ino !== stats.ino || current.size !== disk.length
-        || current.mtimeMs !== stats.mtimeMs || revision(disk) !== expectedRevision) {
+    if (!unchanged(current, stats) || current.size !== disk.length || revision(disk) !== expectedRevision) {
       return { conflict: true };
     }
     const change = materialize(disk, content);
@@ -128,8 +161,14 @@ async function writeDocument(root, relativePath, content, expectedRevision, save
     if (disk.equals(bytes)) {
       return { revision: expectedRevision, modifiedAt: stats.mtimeMs, size: disk.length, written: 0 };
     }
-    await applyChange(handle, disk, change);
-    const saved = await handle.stat();
+    let saved;
+    if (typeof content === 'string') {
+      saved = await replaceDocument(file, bytes, stats, expectedRevision);
+      if (!saved) return { conflict: true };
+    } else {
+      await applyChange(handle, disk, change);
+      saved = await handle.stat();
+    }
     const result = { revision: revision(bytes), modifiedAt: saved.mtimeMs, size: saved.size,
       incremental: typeof content !== 'string', written: end - start };
     if (saveHistory) {
@@ -144,8 +183,11 @@ async function writeDocument(root, relativePath, content, expectedRevision, save
       catch { result.backupIssue = '文档已保存，自动备份失败。请在设置中检查备份目录和可用空间。'; }
     }
     return result;
+  } catch (error) {
+    if (expectedRevision && error.code === 'ENOENT') return { conflict: true };
+    throw error;
   } finally {
-    await handle.close();
+    await handle?.close();
   }
 }
 

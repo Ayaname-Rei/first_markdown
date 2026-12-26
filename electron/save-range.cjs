@@ -1,3 +1,5 @@
+const { isUtf8 } = require('node:buffer');
+
 // Decode the verified revision only. Byte offsets come from the actual
 // UTF-8 file, not from a renderer-supplied file position.
 function materialize(disk, input) {
@@ -11,7 +13,7 @@ function materialize(disk, input) {
   const insidePair = i => i > 0 && i < source.length && /[\uDC00-\uDFFF]/.test(source[i]);
   if (length !== source.length || !Number.isSafeInteger(from) || !Number.isSafeInteger(to)
     || from < 0 || to < from || to > length || insidePair(from) || insidePair(to)
-    || !text.isWellFormed() || !Buffer.from(source).equals(disk)) throw new Error('增量保存范围无效。');
+    || !text.isWellFormed() || !isUtf8(disk)) throw new Error('增量保存范围无效。');
   const start = Buffer.byteLength(source.slice(0, from));
   const oldEnd = start + Buffer.byteLength(source.slice(from, to));
   const inserted = Buffer.from(text);

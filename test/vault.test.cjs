@@ -164,3 +164,51 @@ test('templates apply only on creation and do not change an existing file', asyn
   await assert.rejects(createDocument(root, '', '研讨会', '', 'diary'));
   assert.equal((await readDocument(root, file.relativePath)).content, text);
 });
+
+test('a deleted note with a known revision enters conflict recovery and is never recreated', async t => {
+  const root = await grantFolder(await fixture(t));
+  const { revision } = await readDocument(root, '随笔.md');
+  const file = path.join(root, '随笔.md');
+  await fs.unlink(file);
+  assert.deepEqual(await writeDocument(root, '随笔.md', '内容', revision), { conflict: true });
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+});
+
+test('full saves stage a new file, preserve permissions and clean up after errors', async t => {
+  const root = await grantFolder(await fixture(t));
+  const file = path.join(root, '随笔.md');
+  await fs.chmod(file, 0o600);
+  const note = await readDocument(root, '随笔.md');
+  const original = await fs.stat(file);
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', async (temp, target) => {
+    assert.equal(path.dirname(temp), root);
+    assert.equal(target, file);
+    assert.equal(await fs.readFile(file, 'utf8'), note.content);
+    assert.equal(await fs.readFile(temp, 'utf8'), '准备提交');
+    throw new Error('模拟写入失败');
+  });
+  await assert.rejects(writeDocument(root, '随笔.md', '准备提交', note.revision), /模拟写入失败/);
+  fs.rename.mock.restore();
+  assert.equal(fs.rename, rename);
+  assert.equal(await fs.readFile(file, 'utf8'), note.content);
+  await writeDocument(root, '随笔.md', '新稿', note.revision);
+  assert.equal(await fs.readFile(file, 'utf8'), '新稿');
+  assert.equal((await fs.stat(file)).mode, original.mode);
+  assert.equal((await fs.readdir(root)).some(name => name.endsWith('.tmp')), false);
+});
+
+test('an external change during staging wins over the pending full save', async t => {
+  const root = await grantFolder(await fixture(t));
+  const file = path.join(root, '随笔.md');
+  const { revision } = await readDocument(root, '随笔.md');
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (name, ...args) => {
+    const handle = await open(name, ...args);
+    if (name.endsWith('.tmp')) await fs.writeFile(file, '其他程序的版本');
+    return handle;
+  });
+  assert.deepEqual(await writeDocument(root, '随笔.md', '草稿', revision), { conflict: true });
+  assert.equal(await fs.readFile(file, 'utf8'), '其他程序的版本');
+  assert.equal((await fs.readdir(root)).some(name => name.endsWith('.tmp')), false);
+});

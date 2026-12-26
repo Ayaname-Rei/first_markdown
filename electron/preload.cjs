@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('inkspace', {
   storeImage: (root, note, bytes) => ipcRenderer.invoke('image:store', root, note, bytes),
   selectVault: () => ipcRenderer.invoke('vault:select'),
   newDocument: () => ipcRenderer.invoke('document:new'),
-  selectDocument: () => ipcRenderer.invoke('document:select'),
+  selectDocument: (read) => ipcRenderer.invoke('document:select', read === true),
   openRecentVault: (rootPath) => ipcRenderer.invoke('vault:open-recent', rootPath),
   listVault: (rootPath) => ipcRenderer.invoke('vault:list', rootPath),
   readDocument: (rootPath, relativePath) => ipcRenderer.invoke('vault:read-document', rootPath, relativePath),

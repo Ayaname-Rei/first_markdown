@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { countWords, extractHeadings } from './markdown-meta';
+import { analyzeMarkdown } from './markdown-meta';
 
 const pending = { headings: [], words: null };
 
@@ -12,31 +12,50 @@ export function useDocumentMetrics(session, text, large) {
   const input = useRef(null);
   const [result, setResult] = useState(pending);
   const version = useRef(0);
-  useEffect(() => {
-    if (!large) {
-      setResult(pending);
-      return;
-    }
-    const task = new Worker(new URL('./metrics-worker.js', import.meta.url), { type: 'module' });
-    worker.current = task;
-    task.onmessage = ({ data }) => {
-      if (data.id === version.current) setResult({ session, ...pending, ...data, snapshot: input.current });
-    };
-    task.onerror = () => setResult({ session, ...pending, failed: true });
-    return () => {
+  const idle = useRef(null);
+  function stop() {
+    clearTimeout(idle.current);
+    const task = worker.current;
+    if (task) {
+      task.onmessage = task.onerror = null;
       task.terminate();
-      input.current = null;
       worker.current = null;
+    }
+  }
+  useEffect(() => {
+    setResult(pending);
+    return () => {
+      stop();
+      input.current = null;
     };
   }, [large, session]);
   useEffect(() => {
     if (!large) return;
     const id = ++version.current;
     input.current = snapshot;
-    const timer = setTimeout(() => worker.current?.postMessage({ id, text: String(text) }), 350);
+    const timer = setTimeout(() => {
+      clearTimeout(idle.current);
+      function fail() {
+        stop();
+        setResult({ session, ...pending, failed: true });
+      }
+      try {
+        if (!worker.current) {
+          const task = new Worker(new URL('./metrics-worker.js', import.meta.url), { type: 'module' });
+          worker.current = task;
+          task.onmessage = ({ data }) => {
+            if (data.id !== version.current) return;
+            setResult({ session, ...pending, ...data, snapshot: input.current });
+            idle.current = setTimeout(stop, 15_000);
+          };
+          task.onerror = fail;
+        }
+        worker.current.postMessage({ id, text: String(text) });
+      } catch { fail(); }
+    }, 350);
     return () => clearTimeout(timer);
   }, [large, session, text, snapshot]);
-  const inline = useMemo(() => large ? null : { headings: extractHeadings(text), words: countWords(text) }, [text, large]);
+  const inline = useMemo(() => large ? null : analyzeMarkdown(text), [text, large]);
   if (!large) return inline;
   if (result.session !== session) return pending;
   return { ...result, outdated: !result.failed && result.snapshot !== snapshot };

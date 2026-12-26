@@ -232,6 +232,38 @@ async function run() {
     await page.locator('.document-crumb button').filter({ hasText: '恢复.md' }).waitFor();
     assert.equal(await read('恢复'), disk.replace('# 路线笔记', '# 路线笔记 · 副本'));
     assert.equal(await read(name), disk + '\n来自另一台设备\n');
+    await page.locator('.home-link').click();
+    await page.locator('.welcome-screen').waitFor();
+    const encoded = '\uFEFF<!-- inkspace:view {"textSize":"large"} -->\r\n# 归档\r\n\r\n复核\r\n';
+    await fs.writeFile(target('编码'), encoded);
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, target('编码'));
+    await click('打开文件');
+    // The previous document was in split mode, retained for ordinary notes.
+    await click('编辑');
+    const heading = editor.locator('h1').filter({ hasText: '归档' });
+    await heading.click();
+    await key('End');
+    await page.keyboard.insertText('完成');
+    await key('Control+s');
+    await saved();
+    const updated = encoded.replace('归档', '归档完成');
+    assert.equal(await read('编码'), updated);
+    await fs.rename(target('编码'), target('移走的文件'));
+    await key('End');
+    await page.keyboard.insertText('！');
+    await key('Control+s');
+    await page.getByRole('dialog', { name: '无法读取原文件' }).waitFor();
+    assert.ok(await page.getByRole('button', { name: '重新载入' }).isDisabled());
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
+    }, target('新副本'));
+    await click('另存副本');
+    await page.locator('.revision-dialog').waitFor({ state: 'detached' });
+    assert.equal(await read('新副本'), updated.replace('完成', '完成！'));
+    assert.equal(await read('移走的文件'), updated);
+    await assert.rejects(fs.stat(target('编码')), {code:'ENOENT'});
     assert.deepEqual(errors, []);
     console.log('Passed document fidelity, preview, navigation, tabs, workspace search, recovery and conflict checks.');
   } catch (error) {

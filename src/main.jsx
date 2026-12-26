@@ -68,6 +68,7 @@ import {
   X,
 } from 'lucide-react';
 import { useDocumentMetrics, usePreviewText } from './use-document-metrics';
+import { normalizeViewOverrides, readDocumentView, writeDocumentView } from './document-session';
 import { countWords, isLargeNote, preserveLineEndings } from './markdown-meta';
 import { NoteTasks, NoteTable, ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits } from './rich-markdown';
 import { BlockMath, InlineMath, FormulaDialog } from './live-math';
@@ -186,33 +187,6 @@ function normalizeName(value, extension = '.md') {
 function pathExtension(relativePath) {
   const match = /\.(md|markdown)$/i.exec(relativePath || '');
   return match ? match[0] : '.md';
-}
-
-function normalizeViewOverrides(value) {
-  const source = value && typeof value === 'object' ? value : {};
-  const overrides = {};
-  if (['sans', 'display', 'serif'].includes(source.font)) overrides.font = source.font;
-  if (['compact', 'normal', 'large'].includes(source.textSize)) overrides.textSize = source.textSize;
-  if (['narrow', 'standard', 'wide'].includes(source.lineWidth)) overrides.lineWidth = source.lineWidth;
-  return overrides;
-}
-
-function readDocumentView(markdown) {
-  const source = String(markdown || '');
-  const match = /^<!-- inkspace:view ([^\r\n]{1,240}) -->\r?\n?/.exec(source);
-  if (!match) return { content: source, viewOverrides: {} };
-  try {
-    const viewOverrides = normalizeViewOverrides(JSON.parse(match[1]));
-    return { content: source.slice(match[0].length), viewOverrides };
-  } catch {
-    return { content: source, viewOverrides: {} };
-  }
-}
-
-function writeDocumentView(content, viewOverrides) {
-  const view = normalizeViewOverrides(viewOverrides);
-  if (!Object.keys(view).length) return String(content || '');
-  return `<!-- inkspace:view ${JSON.stringify(view)} -->\n${String(content || '')}`;
 }
 
 function effectiveDocumentView(document, preferences) {
@@ -359,7 +333,9 @@ function imageContext(vault, note) {
 // Mount Tiptap only for a real rich-text session. A source-only or empty
 // workspace should not allocate an editor, its plugins or an undo history.
 function RichSession({ options, onReady }) {
-  const editor = useEditor(options, []);
+  // The session key owns content. Avoid reapplying the original Markdown
+  // string to the already-parsed editor on every toolbar or outline update.
+  const editor = useEditor(options, [options.extensions]);
   useLayoutEffect(() => {
     onReady(editor);
     return () => onReady(null);
@@ -851,7 +827,7 @@ function App({ initialPreferences, startupError }) {
       }
       try {
         setSaveState('saving');
-        const nextText = writeDocumentView(content, viewOverrides);
+        const nextText = writeDocumentView(content, viewOverrides, disk);
         const payload = savePayload(disk.content, nextText);
         const result = await desktop.writeDocument(rootPath, relativePath, payload, disk.revision);
         if (result.conflict) {
@@ -981,7 +957,7 @@ function App({ initialPreferences, startupError }) {
     if (path) void openDocument(path, vaultRef.current, { direction });
   }
 
-  async function openDocument(relativePath, sourceVault = vaultRef.current, { savedCopy, searchTerm, direction } = {}) {
+  async function openDocument(relativePath, sourceVault = vaultRef.current, { savedCopy, searchTerm, direction, initialRead } = {}) {
     if (!sourceVault) return false;
     const request = ++requestRef.current;
     if (savedCopy && savedCopy !== documentRef.current) return false;
@@ -989,7 +965,8 @@ function App({ initialPreferences, startupError }) {
     if (request !== requestRef.current) return false;
     const previous = documentRef.current;
     try {
-      const payload = await desktop.readDocument(sourceVault.rootPath, relativePath);
+      // A switch from a live note must read after flushing pending edits.
+      const payload = (!previous && initialRead) || await desktop.readDocument(sourceVault.rootPath, relativePath);
       // Keep the old document paired with its own folder until the read succeeds.
       if (request !== requestRef.current || documentRef.current !== previous) return false;
       if (sourceVault !== vaultRef.current) resetWorkspace(sourceVault);
@@ -1004,12 +981,12 @@ function App({ initialPreferences, startupError }) {
           ? list : [...list, { path: relativePath, pinned: false }]);
       }
       clearImages();
-      diskRef.current = { revision: payload.revision, content: payload.content };
       setConflict(null);
       setRevisionView(null);
       setImageSizing(null);
       setDiagramDraft(null);
       const parsed = readDocumentView(payload.content);
+      diskRef.current = { revision: payload.revision, content: payload.content, bom: parsed.bom, eol: parsed.eol };
       const large = isLargeNote(parsed.content, payload.size);
       setMode(large || searchTerm ? 'edit' : preferredMode.current);
       const next = { session: request, large, relativePath, ...parsed, modifiedAt: payload.modifiedAt, size: payload.size, dirty: false };
@@ -1099,7 +1076,7 @@ function App({ initialPreferences, startupError }) {
 
   async function activateOpenedDocument(request) {
     if (!request?.vault?.rootPath || !request.relativePath) return false;
-    return openDocument(request.relativePath, request.vault);
+    return openDocument(request.relativePath, request.vault, { initialRead: request.initialRead });
   }
 
   async function openFile(create = false) {
@@ -1107,7 +1084,7 @@ function App({ initialPreferences, startupError }) {
     if (fileDialogOpenRef.current) return;
     fileDialogOpenRef.current = true;
     try {
-      const request = create === true ? await desktop.newDocument() : await desktop.selectDocument();
+      const request = create === true ? await desktop.newDocument() : await desktop.selectDocument(!vaultRef.current);
       if (!request) return;
       await activateOpenedDocument(request);
     } catch (error) {
@@ -1248,7 +1225,7 @@ function App({ initialPreferences, startupError }) {
         format,
         name: current.relativePath.split('/').pop(),
         title: fileStem(current.relativePath),
-        markdown: writeDocumentView(current.content, current.viewOverrides),
+        markdown: writeDocumentView(current.content, current.viewOverrides, current),
         html,
       });
       if (destination) setToast(`已导出 ${label}`);
@@ -1314,7 +1291,7 @@ function App({ initialPreferences, startupError }) {
       const request = await desktop.saveDocumentAs(
         currentVault.rootPath,
         current.relativePath,
-        writeDocumentView(current.content, current.viewOverrides),
+        writeDocumentView(current.content, current.viewOverrides, current),
       );
       if (!request) {
         setSaveState(current.dirty ? 'error' : 'saved');
@@ -1928,7 +1905,7 @@ function App({ initialPreferences, startupError }) {
       {linkDraft && <LinkDialog draft={linkDraft} onSubmit={insertLink} onRemove={removeLink}
         onClose={() => { setLinkDraft(null); linkSelectionRef.current = null; }} />}
       {revisionView && activeDocument && <RevisionDialog conflict={conflict}
-        path={activeDocument.relativePath} draft={writeDocumentView(activeMarkdown, activeDocument.viewOverrides)}
+        path={activeDocument.relativePath} draft={writeDocumentView(activeMarkdown, activeDocument.viewOverrides, activeDocument)}
         root={vault.rootPath} enabled={preferences.historyEnabled !== false}
         onClose={() => setRevisionView(null)} onCopy={saveRevisionCopy} onReload={reloadFromDisk} />}
       {toast && <div className='toast' role='status'>{toast}</div>}

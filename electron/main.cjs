@@ -156,15 +156,8 @@ async function scanFolder(rootPath, folderPath = '', state = { count: 0 }) {
     state.count += 1;
     if (state.count > MAX_VAULT_NODES) throw new Error('文件夹中的目录和文档超过 10,000 项。');
 
-    const absoluteFile = path.join(absoluteFolder, entry.name);
-    const stats = await fs.stat(absoluteFile);
-    files.push({
-      kind: 'file',
-      name: entry.name,
-      relativePath: childRelativePath,
-      modifiedAt: stats.mtimeMs,
-      size: stats.size,
-    });
+    // Size and timestamps belong to the open document, not the tree.
+    files.push({ kind: 'file', name: entry.name, relativePath: childRelativePath });
   }
 
   folders.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }));
@@ -219,7 +212,7 @@ async function newDocumentDialog() {
   return prepareDocumentOpen(result.filePath);
 }
 
-async function openDocumentDialog() {
+async function openDocumentDialog(_event, readNow) {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: '打开 Markdown 文件',
     properties: ['openFile'],
@@ -227,7 +220,9 @@ async function openDocumentDialog() {
   });
 
   if (result.canceled || !result.filePaths[0]) return null;
-  return prepareDocumentOpen(result.filePaths[0]);
+  const request = await prepareDocumentOpen(result.filePaths[0]);
+  if (readNow === true) request.initialRead = await readDocument(request.vault.rootPath, request.relativePath);
+  return request;
 }
 
 async function saveDocumentAs(rootPath, relativePath, content, copyOnly) {
