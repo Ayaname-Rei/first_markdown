@@ -9,6 +9,7 @@ const {
   renameNode, deleteNode,
 } = require('./vault.cjs');
 const { storeImage, readImage } = require('./images.cjs');
+const { backupStore, retention } = require('./backups.cjs');
 const { openHistory } = require('./history.cjs');
 let historyDb;
 const getHistory = () => historyDb ??= openHistory(path.join(app.getPath('userData'), 'history.sqlite'));
@@ -63,7 +64,19 @@ function sanitizePreferences(value) {
 
   const shortcuts = Object.fromEntries(Object.entries(source.shortcuts || {})
     .filter(([name, combo]) => name.length <= 48 && typeof combo === 'string' && combo.length < 40).slice(0, 64));
-  return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults, shortcuts, historyEnabled: source.historyEnabled !== false };
+  const palettes = [];
+  for (const item of Array.isArray(source.palettes) ? source.palettes.slice(0, 12) : []) {
+    if (!item || typeof item.name !== 'string' || !item.name.trim() || typeof item.id !== 'string' ||
+      !/^[\da-f-]{36}$/i.test(item.id) || palettes.some((p) => p.id === item.id)) continue;
+    const { paper, ink, accent } = item;
+    if ([paper, ink, accent].every((v) => typeof v === 'string' && /^#[\da-f]{6}$/i.test(v))) {
+      palettes.push({ id: item.id, name: item.name.trim().slice(0, 18), paper, ink, accent });
+    }
+  }
+  const paletteId = palettes.some((p) => p.id === source.paletteId) ? source.paletteId : '';
+  const backupParent = typeof source.backupParent === 'string' && path.isAbsolute(source.backupParent) ? source.backupParent : '';
+  return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults, shortcuts, historyEnabled: source.historyEnabled !== false,
+    paletteId, palettes, backupParent, backupEnabled: source.backupEnabled === true, backupKeep: retention(source.backupKeep) };
 }
 
 async function getPreferences() {
@@ -513,11 +526,47 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
       return getHistory()[action](file, id);
     });
   }
+  const backups = (settings) => backupStore(app.getPath('userData'), settings);
+  ipcMain.handle('backup:choose', async (_event, reset) => {
+    let backupParent = '';
+    if (!reset) {
+      const picked = await dialog.showOpenDialog(mainWindow, { title: '选择备份位置', properties: ['openDirectory', 'createDirectory'] });
+      if (picked.canceled || !picked.filePaths[0]) return null;
+      backupParent = await fs.realpath(picked.filePaths[0]);
+    }
+    await backups({ backupParent }).directory();
+    await savePreferences({ backupParent });
+    return { backupParent };
+  });
+  ipcMain.handle('backup:folder', async () => {
+    await preferenceWrites;
+    const store = backups(await getPreferences());
+    if (await shell.openPath(await store.directory())) throw new Error('无法打开备份目录。');
+  });
+  for (const action of ['list', 'read', 'create']) {
+    ipcMain.handle('backup:' + action, async (_event, root, note, id) => {
+      await preferenceWrites;
+      const store = backups(await getPreferences());
+      const file = await resolveInVault(root, note, { document: true });
+      if (action === 'create') {
+        const saved = await readDocument(root, note);
+        if (saved.revision !== id) throw new Error('磁盘文件已变化，请核对内容后再备份。');
+        await store.save(file, saved.content);
+        return store.list(file);
+      }
+      return store[action](file, id);
+    });
+  }
   ipcMain.handle('vault:write-document', async (_event, root, note, content, revision) => {
     await preferenceWrites;
-    const { historyEnabled } = await getPreferences();
-    return writeDocument(root, note, content, revision,
-      historyEnabled === false ? null : (file, bytes) => getHistory().save(file, bytes));
+    const settings = await getPreferences();
+    const result = await writeDocument(root, note, content, revision,
+      settings.historyEnabled === false ? null : (file, bytes) => getHistory().save(file, bytes));
+    if (settings.backupEnabled && !result.conflict && result.revision !== revision) {
+      try { await backups(settings).save(authorizedPath(root, note, { document: true }), content); }
+      catch { result.backupIssue = '文档已保存，自动备份失败。请在设置中检查备份目录和可用空间。'; }
+    }
+    return result;
   });
   ipcMain.handle('document:save-as', (_event, rootPath, relativePath, content, copyOnly) => saveDocumentAs(rootPath, relativePath, content, copyOnly));
   ipcMain.handle('vault:create-document', (_event, rootPath, folderPath, name, parentRelativePath, template) => createDocument(rootPath, folderPath, name, parentRelativePath, template));
@@ -557,7 +606,7 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   ipcMain.handle('preferences:get', getPreferences);
   // Only a native folder picker may add entries to the recent-folder allowlist.
   ipcMain.handle('preferences:save', (_event, changes) => {
-    const { recentVaults, ...display } = changes;
+    const { recentVaults, backupParent, ...display } = changes;
     return savePreferences(display);
   });
 

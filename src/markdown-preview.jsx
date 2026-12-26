@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, ZoomIn, ZoomOut } from 'lucide-react';
 import { Modal, ModalHeading } from './modal';
+import { markdownTarget } from './wiki';
 import { fillDiagrams } from './diagrams';
 import { fillImages } from './images';
 import { renderMarkdown } from './markdown';
@@ -33,6 +34,9 @@ export default function MarkdownPreview({ markdown, onPage, root, note }) {
   const html = useMemo(() => ({ __html: renderMarkdown(markdown) }), [markdown]);
   useEffect(() => {
     const container = article.current;
+    for (const anchor of container.querySelectorAll('a[href]')) {
+      if (root && markdownTarget(note, anchor.getAttribute('href'))) anchor.classList.add('local-note-link');
+    }
     function enableViewer() {
       for (const img of container.querySelectorAll('img')) {
         img.tabIndex = 0;
@@ -63,7 +67,7 @@ export default function MarkdownPreview({ markdown, onPage, root, note }) {
       target?.focus({ preventScroll: true });
     } else if (href.startsWith('#page-')) {
       try { onPage(decodeURIComponent(href.slice(6))); } catch { /* Invalid fragment. */ }
-    }
+    } else if (/\.(md|markdown)([?#]|$)/i.test(href)) onPage(href, true);
   }
   return <><article ref={article} className="markdown-preview" dangerouslySetInnerHTML={html}
     onKeyDown={link} onClick={link} onAuxClick={link} onContextMenu={link} onDragStart={link} />

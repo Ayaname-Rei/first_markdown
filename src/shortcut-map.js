@@ -4,6 +4,7 @@ export const defaults = {
   切换标签: 'Ctrl+Tab', 上一标签: 'Ctrl+Shift+Tab', 关闭标签: 'Ctrl+F4',
   文内查找: 'Ctrl+F', 查找和替换: 'Ctrl+H', 专注写作: 'F8', 命令面板: 'Ctrl+P',
   插入链接: 'Ctrl+K', 加粗: 'Ctrl+B', 斜体: 'Ctrl+I', 下划线: 'Ctrl+U',
+  知识图谱: 'Ctrl+Alt+G', 插入双链: 'Ctrl+Alt+K',
   插入图表: 'Ctrl+Alt+M', 历史版本: 'Ctrl+Alt+H', 设置: 'Ctrl+,',
 };
 

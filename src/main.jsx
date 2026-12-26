@@ -11,6 +11,9 @@ import TaskItem from '@tiptap/extension-task-item';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import {
   AlignLeft,
+  Archive,
+  Network,
+  FileSymlink,
   Bold,
   ChevronDown,
   ChevronRight,
@@ -69,7 +72,8 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { countWords, extractHeadings, preserveLineEndings } from './markdown-meta';
+import { useDocumentMetrics, usePreviewText } from './use-document-metrics';
+import { countWords, isLargeNote, preserveLineEndings } from './markdown-meta';
 import { ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, serializeEdits, sourceSlices } from './rich-markdown';
 import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import './styles.css';
@@ -81,6 +85,8 @@ import './writing-tools.css';
 import { RevisionDialog } from './revisions';
 import './workspace.css';
 import './features.css';
+import './studio.css';
+import { paletteStyle } from './palette';
 import { CodeFeatures } from './code-blocks';
 import { DiagramDialog } from './diagram-dialog';
 import { fillDiagrams } from './diagrams';
@@ -92,7 +98,10 @@ import { ImageSizeDialog } from './image-size.jsx';
 import { sizedReference } from './image-size.js';
 import { clearImages, fillImages } from './images';
 import { DocumentTabs, SelectionTools, Inspector } from './workspace-tools';
-import { fileStem, pageCandidates } from './ui-utils';
+import { LinkPanel, KnowledgeGraph } from './knowledge';
+import { useLinks } from './use-links';
+import { markdownTarget } from './wiki';
+import { fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
 
 const SourcePane = lazy(() => import('./source-pane'));
 const LazyMarkdownPreview = lazy(() => import('./markdown-preview'));
@@ -330,6 +339,9 @@ function App() {
   const shortcuts = useMemo(() => bindingsFor(preferences.shortcuts), [preferences.shortcuts]);
   const [vault, setVault] = useState(null);
   const [activeDocument, setActiveDocument] = useState(null);
+  const { network, push: updateLinks } = useLinks(vault, activeDocument);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [wikiPicker, setWikiPicker] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [pageChoices, setPageChoices] = useState(null);
   const [tabs, setTabs] = useState([]);
@@ -345,10 +357,12 @@ function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [mode, setMode] = useState('live');
+  const preferredMode = useRef('live');
   const [source, setSource] = useState(null);
   const [syncScroll, setSyncScroll] = useState(true);
   const following = useRef(new WeakMap());
   const nextFind = useRef(null);
+  const pendingHeading = useRef(null);
   const [findRequest, setFindRequest] = useState(null);
   const [focusMode, setFocusMode] = useState(false);
   const [diagramDraft, setDiagramDraft] = useState(null);
@@ -385,13 +399,18 @@ function App() {
   const saveAsActiveRef = useRef(false);
 
   const activeMarkdown = activeDocument?.content || '';
-  const deferredMarkdown = useDeferredValue(activeMarkdown);
+  // A deferred value from a different file must not reach the new editor.
+  const deferredDocument = useDeferredValue(activeDocument);
+  const deferredMarkdown = deferredDocument?.session === activeDocument?.session && !activeDocument?.large
+    ? deferredDocument?.content || '' : activeMarkdown;
   const activeView = effectiveDocumentView(activeDocument, preferences);
   const sourceMode = mode === 'edit' || mode === 'split';
   const previewEnabled = mode === 'split' || mode === 'preview';
-  const previewMarkdown = previewEnabled ? deferredMarkdown : '';
-  const headings = useMemo(() => extractHeadings(deferredMarkdown), [deferredMarkdown]);
-  const words = useMemo(() => countWords(deferredMarkdown), [deferredMarkdown]);
+  const large = Boolean(activeDocument?.large);
+  const mountRich = !sourceMode && (mode === 'live' || !large);
+  const previewMarkdown = usePreviewText(activeDocument?.session, previewEnabled ? deferredMarkdown : '', large && mode === 'split');
+  const { headings, words, failed: metricsFailed, outdated } = useDocumentMetrics(activeDocument?.session,
+    large ? activeMarkdown : deferredMarkdown, large);
   const visibleTree = useMemo(() => filterTree(vault?.tree, searchQuery.trim()), [vault, searchQuery]);
   const activePageNode = useMemo(() => findTreeNode(vault?.tree, activeDocument?.relativePath), [vault, activeDocument?.relativePath]);
   const filteredSlashCommands = useMemo(
@@ -430,7 +449,7 @@ function App() {
       BlockMath.configure({ onEdit: setFormulaDialog }),
       Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
     ],
-    content: sourceMode ? '' : activeMarkdown,
+    content: mountRich ? String(activeMarkdown) : '',
     contentType: 'markdown',
     editorProps: {
       attributes: { class: 'editor-content', spellcheck: 'true' },
@@ -446,15 +465,15 @@ function App() {
       // Serialization can normalize whitespace and list markers. An undo back
       // to the original tree should restore the original bytes instead.
       if (richBaseline.current?.editor !== updatedEditor) {
-        richBaseline.current = { editor: updatedEditor, doc: transaction.before, text: current.content,
-          mapping: sourceSlices(updatedEditor.markdown, current.content, transaction.before) };
+        richBaseline.current = { editor: updatedEditor, doc: transaction.before, text: String(current.content),
+          mapping: sourceSlices(updatedEditor.markdown, String(current.content), transaction.before) };
       }
       const baseline = richBaseline.current;
       if (updatedEditor.state.doc.eq(baseline.doc)) {
         changeContent(baseline.text);
       } else {
         const markdown = serializeEdits(updatedEditor, baseline);
-        const next = transaction.getMeta('formulaEdit') ? markdown : preserveUnchangedMath(current.content, markdown);
+        const next = transaction.getMeta('formulaEdit') ? markdown : preserveUnchangedMath(String(current.content), markdown);
         changeContent(preserveLineEndings(baseline.text, next));
       }
       setEditorTick((tick) => tick + 1);
@@ -471,7 +490,7 @@ function App() {
       }
     },
     onSelectionUpdate: () => setEditorTick((tick) => tick + 1),
-  }, [activeDocument?.session, sourceMode]);
+  }, [activeDocument?.session, mountRich]);
 
   captureRef.current = () => {
     if (!contentRef.current || !activeDocument) return;
@@ -484,6 +503,7 @@ function App() {
     captureRef.current();
     pendingPosition.current = positions.current.get(activeDocument.relativePath);
     if (next !== 'edit' && next !== 'split') setSourceSelection('');
+    if (!large) preferredMode.current = next;
     setMode(next);
     setSlashOpen(false);
   }
@@ -554,7 +574,12 @@ function App() {
     if (!list.length) return;
     const top = viewport.getBoundingClientRect().top + 48;
     let index = 0;
-    while (index + 1 < list.length && list[index + 1].getBoundingClientRect().top <= top) index++;
+    let end = list.length;
+    while (index + 1 < end) {
+      const mid = (index + end) >> 1;
+      if (list[mid].getBoundingClientRect().top <= top) index = mid;
+      else end = mid;
+    }
     if (viewport.scrollTop > 0 && viewport.scrollHeight - viewport.scrollTop <= viewport.clientHeight + 1) index = list.length - 1;
     setCurrentHeading(index);
   }
@@ -563,7 +588,7 @@ function App() {
     const current = documentRef.current;
     const currentVault = vaultRef.current;
     if (!current || !currentVault || content === current.content) return;
-    const next = { ...current, content, dirty: true };
+    const next = { ...current, content, large: current.large || typeof content !== 'string', dirty: true };
     documentRef.current = next;
     setActiveDocument(next);
     setSaveState('pending');
@@ -585,6 +610,19 @@ function App() {
     if (!desktop?.isDesktop) return;
     desktop.getPreferences().then((next) => setPreferences({ ...DEFAULT_PREFERENCES, ...next })).catch((error) => setToast(error.message));
   }, []);
+
+  useLayoutEffect(() => {
+    const palette = preferences.palettes?.find((p) => p.id === preferences.paletteId);
+    if (!palette) return;
+    const el = document.documentElement;
+    const { vars } = paletteStyle(palette);
+    el.dataset.palette = palette.id;
+    for (const [key, value] of Object.entries(vars)) el.style.setProperty(key, value);
+    return () => {
+      delete el.dataset.palette;
+      for (const key of Object.keys(vars)) el.style.removeProperty(key);
+    };
+  }, [preferences.paletteId, preferences.palettes]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -705,6 +743,8 @@ function App() {
           case '文内查找': return openFind();
           case '查找和替换': return openFind(true);
           case '专注写作': return setFocusMode((value) => !value);
+          case '知识图谱': if (!vault.singleFile) setGraphOpen(true); return;
+          case '插入双链': if (!vault.singleFile && mode !== 'preview') setWikiPicker(true); return;
           case '历史版本': return showHistory();
           case '插入图表': if (mode === 'live') openDiagram(); return;
           case '插入链接': if (rich) openLinkDialog(); return;
@@ -756,7 +796,8 @@ function App() {
           setSaveState('conflict');
           return false;
         }
-        if (result.historyIssue) setToast(result.historyIssue);
+        if (result.backupIssue || result.historyIssue) setToast(result.backupIssue || result.historyIssue);
+        if (vaultRef.current?.rootPath === rootPath) updateLinks.current?.(relativePath, String(content));
         disk.content = nextText;
         disk.revision = result.revision;
         const current = documentRef.current;
@@ -811,6 +852,8 @@ function App() {
     pendingPosition.current = null;
     setTabs([]);
     setPageChoices(null);
+    setGraphOpen(false);
+    setWikiPicker(false);
     diskRef.current = null;
     setConflict(null);
     setRevisionView(null);
@@ -879,7 +922,6 @@ function App() {
       else captureRef.current?.();
       pendingPosition.current = searchTerm ? null : positions.current.get(relativePath);
       if (searchTerm) {
-        setMode('edit');
         nextFind.current = { seed: searchTerm, replace: false };
       }
       if (!sourceVault.singleFile) {
@@ -893,7 +935,9 @@ function App() {
       setImageSizing(null);
       setDiagramDraft(null);
       const parsed = readDocumentView(payload.content);
-      const next = { session: request, relativePath, ...parsed, modifiedAt: payload.modifiedAt, size: payload.size, dirty: false };
+      const large = isLargeNote(parsed.content, payload.size);
+      setMode(large || searchTerm ? 'edit' : preferredMode.current);
+      const next = { session: request, large, relativePath, ...parsed, modifiedAt: payload.modifiedAt, size: payload.size, dirty: false };
       documentRef.current = next;
       setActiveDocument(next);
       setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(relativePath)]));
@@ -928,7 +972,36 @@ function App() {
     setTabs((list) => list.filter((tab) => tab.path !== path));
   }
 
-  function openLinkedPage(value) {
+  function navigatePage(path) {
+    setGraphOpen(false);
+    if (path !== activeDocument?.relativePath) void openDocument(path);
+  }
+
+  function handleUnresolved({ target, wiki, ambiguous }) {
+    if (ambiguous && wiki) return openLinkedPage(target);
+    if (!wiki || target.includes('/') || nameError(target, false)) {
+      return setToast('找不到页面「' + target + '」，请检查路径或刷新文件夹。');
+    }
+    setNameDialog({ type: 'new-file', folderPath: '', node: null, value: target });
+  }
+
+  function insertWiki(path) {
+    const name = fileStem(path);
+    const duplicate = network.byName.get(name.normalize('NFC').toLowerCase())?.length > 1;
+    const target = path.includes('/') ? path.replace(/\.(md|markdown)$/i, '') : duplicate ? '/' + name : name;
+    const raw = '[[' + target + (name === target ? '' : '|' + name) + ']]';
+    if (sourceMode) source?.insert(raw);
+    else if (mode === 'live') editor.chain().focus().insertContent({ type: 'markdownLiteral', attrs: { raw } }).run();
+  }
+
+  function openLinkedPage(value, relative = false) {
+    if (relative) {
+      const target = markdownTarget(activeDocument.relativePath, value);
+      if (!target) return;
+      const file = flattenFiles(vault.tree).find((item) => item.relativePath === target);
+      if (file) return navigatePage(file.relativePath);
+      return setToast('找不到文档，请检查相对路径。');
+    }
     const matches = pageCandidates(vault.tree, value);
     if (matches.length === 1) {
       if (matches[0].relativePath !== activeDocument.relativePath) openDocument(matches[0].relativePath);
@@ -1076,7 +1149,7 @@ function App() {
       const folder = vaultRef.current;
       if (format !== 'md') {
         const container = document.createElement('article');
-        container.innerHTML = (await import('./markdown')).renderMarkdown(current.content);
+        container.innerHTML = (await import('./markdown')).renderMarkdown(String(current.content));
         if (!folder.singleFile) await fillImages(container, folder.rootPath, current.relativePath);
         await fillDiagrams(container);
         html = container.innerHTML;
@@ -1101,6 +1174,14 @@ function App() {
     if (await flushPendingDocument()) setRevisionView('history');
   }
 
+  async function backupNow() {
+    const session = documentRef.current?.session;
+    if (!(await flushPendingDocument()) || session !== documentRef.current?.session || !session) {
+      throw new Error('请先处理保存冲突，再备份文档。');
+    }
+    return desktop.createBackup(vaultRef.current.rootPath, documentRef.current.relativePath, diskRef.current.revision);
+  }
+
   async function saveRevisionCopy(contents) {
     const current = documentRef.current;
     const folder = vaultRef.current;
@@ -1115,6 +1196,7 @@ function App() {
       await refreshVault();
     }
     setToast('已另存副本 · ' + copy.relativePath);
+    return true;
   }
 
   async function reloadFromDisk() {
@@ -1205,6 +1287,7 @@ function App() {
   }
 
   function updatePreferences(changes) {
+    if (changes.theme && !changes.paletteId) changes = { ...changes, paletteId: '' };
     setPreferences((previous) => ({ ...previous, ...changes }));
     desktop?.savePreferences(changes).catch((error) => setToast(error.message || '无法保存设置。'));
   }
@@ -1429,7 +1512,21 @@ function App() {
     linkSelectionRef.current = null;
   }
 
+  useLayoutEffect(() => {
+    const request = pendingHeading.current;
+    if (outdated || !request) return;
+    pendingHeading.current = null;
+    if (request.session !== activeDocument?.session || request.mode !== mode) return;
+    const index = headings[request.index]?.text === request.text ? request.index :
+      headings.findIndex((item) => item.text === request.text);
+    if (index >= 0) focusHeading(index);
+  }, [headings, outdated, activeDocument?.session, mode]);
+
   function focusHeading(index) {
+    if (outdated && sourceMode) {
+      pendingHeading.current = { index, text: headings[index].text, session: activeDocument.session, mode };
+      return;
+    }
     const root = contentRef.current;
     if (!root) return;
     // An explicit jump has exact positions in both panes. Ignore the proportional scroll handler for this frame.
@@ -1444,7 +1541,8 @@ function App() {
 
   const liveSelection = mode === 'live' && editor && !editor.isDestroyed && !editor.state.selection.empty
     ? editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to, ' ') : '';
-  const selectedWords = countWords(sourceMode ? sourceSelection : liveSelection);
+  const selectionText = sourceMode ? sourceSelection : liveSelection;
+  const selectedWords = useMemo(() => countWords(selectionText), [selectionText]);
   const newNote = () => openNameDialog('new-file', selectedFolder || parentPath(activeDocument?.relativePath));
   const toggleSidebar = () => updatePreferences({ sidebarOpen: !preferences.sidebarOpen });
   const sidebarLabel = preferences.sidebarOpen ? '收起侧栏' : '展开侧栏';
@@ -1460,6 +1558,10 @@ function App() {
     { label: '查找和替换', requiresDocument: true, detail: '替换当前文档中的文字', icon: Search, action: () => openFind(true) },
     { label: focusMode ? '退出专注' : '专注写作', requiresDocument: true, detail: '切换两侧面板与格式栏', icon: Scan, action: () => setFocusMode(!focusMode) },
     ...(mode === 'live' ? [{ label: '插入图表', requiresDocument: true, detail: '编辑 Mermaid 图表', icon: Workflow, action: () => openDiagram() }] : []),
+    { label: '知识图谱', requiresFolder: true, detail: '查看工作区页面关系', icon: Network, action: () => setGraphOpen(true) },
+    ...(activeDocument && mode !== 'preview' ? [{ label: '插入双链', requiresFolder: true, detail: '选择工作区页面', icon: FileSymlink, action: () => setWikiPicker(true) }] : []),
+    { label: '自定义主题', detail: '编辑纸张、文字与强调色', icon: Palette, action: () => setSettingsOpen('theme') },
+    { label: '自动备份', detail: '管理备份位置与恢复副本', icon: Archive, action: () => setSettingsOpen('backup') },
     { label: '历史版本', requiresDocument: true, detail: '对比或恢复本地历史版本', icon: FileClock, action: showHistory },
     { label: '保存', requiresDocument: true, detail: '保存到本机', icon: Save, action: saveCurrentDocument },
     { label: '另存为', requiresDocument: true, detail: '另存到其他位置', icon: Save, action: saveDocumentAs },
@@ -1501,6 +1603,7 @@ function App() {
             <div className="vault-label">
               <span title={vault.rootPath}>{vault.singleFile ? '当前文档' : vault.tree.name}</span>
               {!vault.singleFile && <>
+                <IconButton icon={Network} label="知识图谱" hint={'知识图谱 (' + shortcuts.知识图谱 + ')'} onClick={() => setGraphOpen(true)} />
                 <IconButton icon={Search} label="搜索文件" hint={'搜索文件 (' + shortcuts.搜索文件 + ')'} onClick={() => setSearchOpen(true)} />
                 <IconButton icon={FolderPlus} label="新建文件夹" onClick={() => openNameDialog('new-folder', selectedFolder)} />
                 <IconButton icon={RefreshCw} label="刷新文件夹" onClick={refreshVault} />
@@ -1607,12 +1710,12 @@ function App() {
                       }} />
                     {mode === 'live' && !focusMode && editor?.isActive('table') && <TableTools editor={editor} onDelete={() => setTableDialog('delete')} />}
                     {findRequest && <FindBar request={findRequest} mode={mode} editor={editor}
-                      markdown={activeMarkdown} source={source} contentRef={contentRef} onMessage={setToast}
+                      markdown={String(activeMarkdown)} source={source} contentRef={contentRef} onMessage={setToast}
                       onClose={() => setFindRequest(null)} />}
                     <div className="document-content" ref={contentRef} onScrollCapture={trackReadingPosition}>
                       <div className={classNames('document-body', 'mode-' + mode)}>
                         {sourceMode && <Suspense fallback={<div className="pane-title">正在加载源码…</div>}>
-                          <SourcePane onReady={setSource} markdown={activeMarkdown} onChange={changeContent}
+                          <SourcePane large={large} onReady={setSource} markdown={activeMarkdown} onChange={changeContent}
                           onCursor={(offset, selected) => {
                             setSourceSelection(selected);
                             setCurrentHeading(Math.max(0, headings.findLastIndex((entry) => entry.offset <= offset)));
@@ -1621,7 +1724,17 @@ function App() {
                         {mode === 'live' && (
                           <div className="editor-pane" onPasteCapture={receiveImage} onDropCapture={receiveImage}
                             onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
-                            <EditorContent editor={editor} />
+                            <EditorContent editor={editor} onKeyDownCapture={(event) => {
+                              const page = event.target.closest('[data-wiki-page]')?.dataset.wikiPage;
+                              if (page && (event.key === 'Enter' || event.key === ' ')) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                openLinkedPage(page);
+                              }
+                            }} onClickCapture={(event) => {
+                              const page = event.target.closest('[data-wiki-page]')?.dataset.wikiPage;
+                              if (page) { event.preventDefault(); openLinkedPage(page); }
+                            }} />
                             {slashOpen && <SlashMenu key={slashQuery} commands={filteredSlashCommands} onRun={runSlashCommand} editor={editor} />}
                           </div>
                         )}
@@ -1632,7 +1745,7 @@ function App() {
                               {syncScroll ? <Link2 size={16} /> : <Link2Off size={16} />}同步滚动
                             </button>
                           </div>}
-                          <PreviewSurface markdown={previewMarkdown} onPage={openLinkedPage}
+                          <PreviewSurface markdown={String(previewMarkdown)} onPage={openLinkedPage}
                             root={vault.singleFile ? null : vault.rootPath} note={activeDocument.relativePath} />
                         </div>}
                       </div>
@@ -1640,16 +1753,22 @@ function App() {
                         onCreate={activePageNode ? () => openNameDialog('new-subpage', parentPath(activeDocument.relativePath), activePageNode) : null} />}
                     </div>
                   </div>
-                  {inspectorOpen && !focusMode && <Inspector headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument} />}
+                  {inspectorOpen && !focusMode && <Inspector headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument}>
+                    {!vault.singleFile && <LinkPanel network={network} path={activeDocument.relativePath} onOpen={navigatePage}
+                      onGraph={() => setGraphOpen(true)} onMissing={handleUnresolved}
+                      onInsert={mode !== 'preview' && (() => setWikiPicker(true))} />}
+                  </Inspector>}
                 </section>
                 <footer className="status-bar">
                   <button type="button" className={classNames('save-indicator', saveState)} onClick={saveCurrentDocument} title={'立即保存 (' + shortcuts.保存 + ')'} aria-live="polite">
                     {saveState === 'saved' ? <CircleCheck size={14} /> : saveState === 'conflict' ? <FileWarning size={14} /> : saveState === 'error' ? <X size={14} /> : <RefreshCw size={13} />}{saveLabel}
                   </button>
-                  <span>{words} 字</span>
+                  {large && <span className="large-indicator" title="大文档优先使用源码模式。大纲和字数在后台更新，分栏预览在输入暂停后刷新。">大文档</span>}
+                  <span>{words == null ? (metricsFailed ? '统计不可用' : '统计中…') : words + ' 字'}</span>
                   {selectedWords > 0 && <span className="selection-count">选中 {selectedWords} 字</span>}
-                  <span><Clock3 size={13} />约 {Math.ceil(words / 400)} 分钟</span>
+                  {words != null && <span className="reading-time"><Clock3 size={13} />约 {Math.ceil(words / 400)} 分钟</span>}
                   <span className="encoding">UTF-8</span>
+                  <button type="button" aria-label="自动备份" className="backup-button" title={preferences.backupEnabled ? '自动备份已开启' : '设置自动备份'} onClick={() => setSettingsOpen('backup')}><Archive size={14} /><span>备份</span></button>
                   <button type="button" onClick={showHistory} title={'查看本地历史版本 (' + shortcuts.历史版本 + ')'}><FileClock size={14} />版本</button>
                   <button type="button" onClick={saveDocumentAs} title={'另存为 (' + shortcuts.另存为 + ')'}><Copy size={13} />另存为</button>
                   <button type="button" onClick={revealActiveDocument} title="在资源管理器中显示"><FolderOpen size={14} />文件位置</button>
@@ -1667,13 +1786,21 @@ function App() {
         </>
       )}
 
+      {graphOpen && vault && <KnowledgeGraph network={network} active={activeDocument?.relativePath || network.nodes.keys().next().value}
+        onOpen={navigatePage} onRefresh={refreshVault} onClose={() => setGraphOpen(false)} />}
+      {wikiPicker && activeDocument && <Picker files heading="插入双链" items={flattenFiles(vault.tree)
+        .filter((item) => item.relativePath !== activeDocument.relativePath && !/[\[\]|#]/.test(item.relativePath))
+        .map((item) => ({ label: fileStem(item.name), detail: item.relativePath, icon: FileText }))}
+        onOpenFile={insertWiki} onClose={() => setWikiPicker(false)} />}
       {pageChoices && <Picker files heading="选择同名页面" items={pageChoices.map((item) => ({
         label: fileStem(item.name), detail: item.relativePath, icon: FileText,
       }))} onOpenFile={openDocument} onClose={() => setPageChoices(null)} />}
       {searchOpen && <SearchOverlay tree={vault?.tree} rootPath={vault?.rootPath} active={activeDocument}
         onOpenFile={(path, searchTerm) => openDocument(path, vaultRef.current, { searchTerm })} onClose={() => setSearchOpen(false)} />}
       {commandOpen && <Picker items={commandItems} onClose={() => setCommandOpen(false)} />}
-      {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences}
+      {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences} initial={settingsOpen}
+        document={activeDocument && { root: vault.rootPath, note: activeDocument.relativePath }}
+        onBackup={backupNow} onRestore={saveRevisionCopy}
         onDefaults={openDefaultAppSettings} onClose={() => setSettingsOpen(false)} />}
       {nameDialog && vault && <FileDialog dialog={nameDialog} location={[vault.tree.name, destination].filter(Boolean).join(' / ')}
         onSubmit={nameDialog.type === 'delete' ? confirmDelete : submitNameDialog} onClose={() => setNameDialog(null)} />}

@@ -4,6 +4,7 @@ import { Compartment, Prec, EditorState, StateEffect, StateField } from '@codemi
 import { Decoration, EditorView, ViewPlugin, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { sourceSnapshot } from './source-text';
 import { colorRanges } from './highlight';
 import { HighlightStyle, syntaxTree, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -71,6 +72,10 @@ function sourceActions(view) {
     blockTop(offset) {
       return view.lineBlockAt(Math.min(offset, view.state.doc.length)).top + view.documentPadding.top;
     },
+    insert(text) {
+      view.dispatch({ ...view.state.replaceSelection(text), annotations: isolateHistory.of('full'), userEvent: 'input' });
+      view.focus();
+    },
     selectedText() {
       const { from, to } = view.state.selection.main;
       return view.state.sliceDoc(from, to);
@@ -102,7 +107,7 @@ function sourceActions(view) {
 
 // The surrounding document shell is keyed by session. Keep one view and undo
 // history when switching between source and split views of the same document.
-export default function SourcePane({ markdown: initialText, onChange, onCursor, onReady }) {
+export default function SourcePane({ markdown: content, large, onChange, onCursor, onReady }) {
   const host = useRef(null);
   const viewRef = useRef(null);
   const handlers = useRef({ onChange, onCursor });
@@ -112,6 +117,7 @@ export default function SourcePane({ markdown: initialText, onChange, onCursor, 
   const [wrapping] = useState(() => new Compartment());
 
   useLayoutEffect(() => {
+    const initialText = String(content);
     const crlf = initialText.includes('\r\n');
     const view = new EditorView({
       parent: host.current,
@@ -130,8 +136,9 @@ export default function SourcePane({ markdown: initialText, onChange, onCursor, 
           const line = doc.lineAt(offset);
           setPosition({ line: line.number, column: offset - line.from + 1 });
           if (update.docChanged) {
-            const text = doc.toString();
-            handlers.current.onChange(crlf ? text.replaceAll('\n', '\r\n') : text);
+            const separator = crlf ? '\r\n' : '\n';
+            handlers.current.onChange(large || doc.length >= 200000 || doc.lines >= 4000
+              ? sourceSnapshot(doc, separator) : doc.sliceString(0, doc.length, separator));
           }
           handlers.current.onCursor(offset, update.state.sliceDoc(selection.main.from, selection.main.to));
         }),

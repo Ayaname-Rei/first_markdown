@@ -1,19 +1,21 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUpRight, Check, Command, CornerDownLeft, FileCode2, FilePlus2, FileText, Folder,
+  Archive, ArrowUpRight, Check, Command, CornerDownLeft, FileCode2, FilePlus2, FileText, Folder,
   FolderOpen, FolderPlus, HardDrive, Keyboard, Link2, Monitor, Moon, Palette, Pencil,
   RotateCcw, Search, SearchX, Sun, Trash2, Unlink, X,
 } from 'lucide-react';
 import { Modal, ModalHeading } from './modal';
 import { fileErrorMessage, filterOptions, flattenFiles, nameError, normalizeLink } from './ui-utils';
 import './dialogs.css';
+import { ThemeStudio } from './theme-studio';
+import { BackupSettings } from './backup-settings';
 import { useShortcuts, ShortcutSettings } from './shortcuts';
 
 const themes = [['light', '浅色', Sun], ['dark', '深色', Moon], ['system', '跟随系统', Monitor]];
 const fonts = [['sans', '无衬线'], ['serif', '衬线'], ['display', '书法标题']];
 const sizes = [['compact', '小号'], ['normal', '标准'], ['large', '大号']];
 const widths = [['narrow', '窄'], ['standard', '标准'], ['wide', '宽']];
-const sections = [['外观与排版', Palette], ['快捷键', Keyboard], ['本地文件', HardDrive]];
+const sections = [['外观与排版', Palette], ['快捷键', Keyboard], ['本地文件', HardDrive], ['自动备份', Archive], ['自定义主题', Palette]];
 
 function AppearanceOptions({ view, onChange, compact = false }) {
   return [
@@ -47,8 +49,8 @@ export function DocumentAppearanceControls({ view, onChange, onReset, customized
   );
 }
 
-export function SettingsDialog({ preferences, onChange, onClose, onDefaults }) {
-  const [section, setSection] = useState(0);
+export function SettingsDialog({ preferences, onChange, onClose, onDefaults, initial, document, onBackup, onRestore }) {
+  const [section, setSection] = useState(initial === 'backup' ? 3 : initial === 'theme' ? 4 : 0);
   return (
     <Modal className="settings-dialog" title="设置" onClose={onClose}>
       <aside>
@@ -70,16 +72,20 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults }) {
           <h3>界面主题</h3>
           <div role="group" aria-label="界面主题" className="theme-grid">
             {themes.map(([value, text, Icon]) => (
-              <button type="button" key={value} aria-pressed={preferences.theme === value} onClick={() => onChange({ theme: value })}>
+              <button type="button" key={value} aria-pressed={!preferences.paletteId && preferences.theme === value} onClick={() => onChange({ theme: value })}>
                 <span aria-hidden="true" className={'theme-sample sample-' + value}><i /><i /><i /><i /></span>
-                <span><Icon size={16} />{text}{preferences.theme === value && <Check size={16} />}</span>
+                <span><Icon size={16} />{text}{!preferences.paletteId && preferences.theme === value && <Check size={16} />}</span>
               </button>
             ))}
           </div>
+          {preferences.paletteId && <button className="current-palette" onClick={() => setSection(4)}><Palette size={14} />当前主题 · {preferences.palettes.find((p) => p.id === preferences.paletteId)?.name}</button>}
           <h3>默认排版</h3>
           <p>修改后自动保存。单独设置过页面样式的文档会保留自己的排版。</p>
           <AppearanceOptions view={preferences} onChange={onChange} />
         </>}
+        {section === 4 && <ThemeStudio preferences={preferences} onChange={onChange} />}
+        {section === 3 && <BackupSettings preferences={preferences} onChange={onChange}
+          document={document} onBackup={onBackup} onRestore={onRestore} />}
         {section === 1 && <ShortcutSettings onChange={onChange} />}
         {section === 2 && <div className="file-guide">
           <h3>自动保存</h3>
@@ -132,7 +138,7 @@ export function Picker({ items, files, heading, rootPath, active, onOpenFile, on
       for (let i = 0; i < items.length && !cancelled; i += 6) {
         const batch = await Promise.all(items.slice(i, i + 6).map(async (file) => {
           try {
-            const text = active?.relativePath === file.detail ? active.content
+            const text = active?.relativePath === file.detail ? String(active.content)
               : (await window.inkspace.readDocument(rootPath, file.detail)).content;
             const offset = text.toLowerCase().indexOf(lower);
             if (offset < 0) return;

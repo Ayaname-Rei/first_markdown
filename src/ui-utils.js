@@ -57,7 +57,7 @@ export function pageCandidates(tree, value) {
   const normalize = (text) => text.replace(/\.(md|markdown)$/i, '').normalize('NFC').toLowerCase();
   const key = normalize(value.trim());
   const files = flattenFiles(tree);
-  return files.filter((file) => normalize(key.includes('/') ? file.relativePath : file.name) === key);
+  return files.filter((file) => normalize(key.includes('/') ? file.relativePath : file.name) === key.replace(/^\//, ''));
 }
 
 export function fileStem(relativePath) {

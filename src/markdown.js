@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify';
 import katex from 'katex';
+import { wikiToken } from './wiki';
 import { imageSize } from './image-size.js';
 import { highlightCode, languageName } from './highlight';
 import { Marked, marked } from 'marked';
@@ -60,11 +61,7 @@ function parserForDocument() {
       },
       {
         name: 'pageLink', level: 'inline', start: (src) => src.indexOf('[['),
-        tokenizer(src) {
-          const match = /^\[\[([^\]|#\n]+)(?:\|([^\]\n]+))?\]\]/.exec(src);
-          if (match && match[1].trim()) return { type: 'pageLink', raw: match[0],
-            page: match[1].trim(), label: (match[2] || match[1]).trim() };
-        },
+        tokenizer: wikiToken,
         renderer: ({ page, label }) => '<a class="wiki-link" href="#page-' + encodeURIComponent(page)
           + '" title="打开 ' + escapeHtml(page) + '">' + escapeHtml(label) + '</a>',
       },

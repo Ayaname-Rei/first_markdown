@@ -1,5 +1,6 @@
 import { Node } from '@tiptap/core';
 import Paragraph from '@tiptap/extension-paragraph';
+import { wikiToken } from './wiki.js';
 import { imageSize } from './image-size.js';
 import { showImage } from './images.js';
 
@@ -51,6 +52,8 @@ export const MarkdownLiteral = Node.create({
   addAttributes: () => ({ raw: { default: '' } }),
   renderHTML({ node }) {
     const raw = node.attrs.raw;
+    const link = wikiToken(raw);
+    if (link) return ['span', { class: 'wiki-link', role: 'link', tabindex: 0, 'data-wiki-page': link.page, title: '打开 ' + link.page }, link.label];
     return ['span', { class: 'verbatim-inline', title: raw }, raw];
   },
   markdownTokenName: 'markdownLiteral',

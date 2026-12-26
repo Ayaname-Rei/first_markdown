@@ -1,5 +1,14 @@
 import { marked } from 'marked';
 
+export function isLargeNote(text, bytes = 0) {
+  if (bytes >= 512 * 1024 || text.length >= 200000) return true;
+  let lines = 1;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) {
+    if (++lines >= 4000) return true;
+  }
+  return false;
+}
+
 // Keep source positions for the raw editor, including repeated headings.
 // CodeMirror positions and Marked both use LF line endings.
 export function extractHeadings(markdown) {
@@ -29,7 +38,12 @@ export function countWords(markdown) {
   const plain = (markdown || '')
     .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, '')
     .replace(/\[([^\]]*)\]\([^)]+\)/g, '$1');
-  return plain.replace(/\p{Script=Han}/gu, ' $& ').match(/[\p{L}\p{N}]+/gu)?.length || 0;
+  // Count directly without allocating a second expanded string or a match
+  // array with an entry for every CJK character.
+  const word = /\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu;
+  let count = 0;
+  while (word.test(plain)) count++;
+  return count;
 }
 
 export function preserveLineEndings(original, markdown) {

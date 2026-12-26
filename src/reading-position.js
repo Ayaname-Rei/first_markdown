@@ -4,6 +4,7 @@ function metrics(viewport, headings, source) {
   const height = viewport.scrollHeight;
   const max = height - viewport.clientHeight;
   const top = viewport.getBoundingClientRect().top;
+  if (headings.length > 400) return { max, offsets: [] };
   const offsets = viewport.matches('.cm-scroller')
     ? headings.map(({ offset }) => source?.blockTop(offset) ?? 0)
     : Array.from(viewport.querySelectorAll('h1,h2,h3,h4,h5,h6'),
