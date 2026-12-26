@@ -24,6 +24,11 @@ jobs:
           node-version: '24'
       - name: Check Windows save and recovery paths
         run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/editor-smoke.cjs
+        timeout-minutes: 3
+
   build:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
@@ -97,7 +102,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" assets/*
 
   benchmark:
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

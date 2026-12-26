@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createPortal } from 'react-dom';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from '@tiptap/markdown';
@@ -330,6 +331,20 @@ function imageContext(vault, note) {
   };
 }
 
+// EditorContent installs node views and synchronizes the selection on mount.
+// Let it finish in a detached host so native selection reads don't repeatedly
+// force layout of the whole document. Attach before the first paint.
+function RichContent({ editor, ...handlers }) {
+  const container = useRef(null);
+  const host = useMemo(() => document.createElement('div'), [editor]);
+  useLayoutEffect(() => {
+    if (!editor) return;
+    container.current.append(host);
+    return () => host.remove();
+  }, [editor, host]);
+  return <div ref={container}>{editor && createPortal(<EditorContent editor={editor} {...handlers} />, host)}</div>;
+}
+
 // Mount Tiptap only for a real rich-text session. A source-only or empty
 // workspace should not allocate an editor, its plugins or an undo history.
 function RichSession({ options, onReady }) {
@@ -446,6 +461,16 @@ function App({ initialPreferences, startupError }) {
     () => SLASH_COMMANDS.filter((item) => `${item.id} ${item.label} ${item.detail}`.toLowerCase().includes(slashQuery)),
     [slashQuery],
   );
+
+  // On Windows the system UI font covers the home page. Preload just
+  // the small document face while idle, before the first editable layout.
+  useEffect(() => {
+    if (vault || activeView.font === 'serif' || !document.fonts) return;
+    const id = requestIdleCallback(() => {
+      document.fonts.load('16px "Inkspace Sans"').catch(() => {});
+    });
+    return () => cancelIdleCallback(id);
+  }, [vault, activeView.font]);
 
   const paged = large && mountRich;
   const [richEditor, setRichEditor] = useState(null);
@@ -1813,7 +1838,7 @@ function App({ initialPreferences, startupError }) {
                         {(mode === 'live' || (large && mountRich)) && (
                           <div className="editor-pane" hidden={mode !== 'live'} onPasteCapture={receiveImage} onDropCapture={receiveImage}
                             onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
-                            <EditorContent editor={editor} onKeyDownCapture={(event) => {
+                            <RichContent editor={editor} onKeyDownCapture={(event) => {
                               const page = event.target.closest('[data-wiki-page]')?.dataset.wikiPage;
                               if (page && (event.key === 'Enter' || event.key === ' ')) {
                                 event.preventDefault();

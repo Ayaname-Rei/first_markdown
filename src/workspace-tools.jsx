@@ -110,6 +110,7 @@ export function Inspector({ headings, current, onFocusHeading, document, childre
 
 const Outline = React.memo(function Outline({ headings, current, jump }) {
   const list = useRef(null);
+  const positioned = useRef(false);
   const [manualPage, setManualPage] = useState(null);
   const [filter, setFilter] = useState('');
   const [folded, setFolded] = useState(new Set());
@@ -132,6 +133,12 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
   }
   useLayoutEffect(() => {
     const nav = list.current;
+    // The first entry is already visible on mount. Reading geometry here
+    // would force synchronous layout before the editor is attached.
+    if (!positioned.current) {
+      positioned.current = true;
+      if (active === first) return;
+    }
     const button = nav?.querySelector('[aria-current]');
     if (!button || term) return;
     const bounds = nav.getBoundingClientRect();

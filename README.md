@@ -7,8 +7,8 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 
 前往 [Releases](https://github.com/Ayaname-Rei/first_markdown/releases/latest) 下载以下任一文件：
 
-- `Inkspace-0.2.2-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
-- `Inkspace-0.2.2-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
+- `Inkspace-0.2.3-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
+- `Inkspace-0.2.3-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
 
 当前发行版适用于 Windows 10/11 64 位系统。程序未进行代码签名，Windows SmartScreen 首次运行时可能显示发布者未知的提示；确认下载来源为本仓库后，可在“更多信息”中选择“仍要运行”。
 
@@ -176,7 +176,7 @@ npm run desktop
 npm run dist:win
 ```
 
-生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.2-setup.exe` 和便携版 `Inkspace-0.2.2-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
+生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.3-setup.exe` 和便携版 `Inkspace-0.2.3-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
 
 ## 第三方声明
 
