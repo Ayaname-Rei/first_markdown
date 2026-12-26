@@ -1,4 +1,4 @@
-// npm run build && node scripts/benchmark.cjs [app-directory] > benchmark.json
+// npm run build && node scripts/benchmark.cjs [app-directory] [benchmark.json]
 // Compare medians on the same machine. Fresh profiles, warm OS cache, no forced GC.
 // Latencies include Playwright. The file picker is stubbed to select a temporary note.
 const { _electron: electron } = require('playwright-core');
@@ -120,11 +120,15 @@ async function run() {
       if (i) samples.push(result);
       console.error(i ? 'Sample ' + i + '/' + runs : 'Warm-up', JSON.stringify(medians([result])));
     }
-    console.log(JSON.stringify({
+    const report = JSON.stringify({
       platform: process.platform, arch: process.arch, electron: require('electron/package.json').version,
       entry: html.match(/src="([^"]+\.js)"/)?.[1], flags, noteBytes: Buffer.byteLength(note),
       idleMs, runs, warmUps: 1, median: medians(samples), samples,
-    }, null, 2));
+    }, null, 2);
+    // Electron may download its binary on first use and log to stdout.
+    // Keep machine-readable reports independent of installer output.
+    if (process.argv[3]) await fs.writeFile(process.argv[3], report + '\n');
+    else console.log(report);
   } finally {
     await fs.rm(temp, { recursive: true, force: true, maxRetries: 5 });
   }

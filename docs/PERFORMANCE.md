@@ -2,7 +2,7 @@
 
 ## 如何复测
 
-在同一台空闲机器上安装 Node.js 24，关闭其他 Electron 实例，在项目根目录执行 `npm ci` 和 `npm run benchmark`。也可以先执行 `npm run build`，再用 `node scripts/benchmark.cjs > results.json` 单独保存原始样本。参数可指定另一份构建好的项目目录。用环境变量 `INKSPACE_BENCH_RUNS` 调整采样轮数。
+在同一台空闲机器上安装 Node.js 24，关闭其他 Electron 实例，在项目根目录执行 `npm ci` 和 `npm run benchmark`。也可以先执行 `npm run build`，再用 `node scripts/benchmark.cjs . results.json` 单独保存原始样本。第一个参数是构建好的项目目录，第二个参数是可选的 JSON 文件路径。用环境变量 `INKSPACE_BENCH_RUNS` 调整采样轮数。
 
 每轮依次启动两个独立的 Electron 进程，分别使用新的临时用户目录。第一组打开首页、点击打开文件、返回首页，第二组通过命令行直接打开同一份 11,044 字节的中文 Markdown 笔记。脚本模拟文件选择结果，会检查文档没有被改写。计时包括 Playwright 的驱动开销，直到窗口可见，且按钮或可编辑标题可命中。每个状态静置一秒后测量私有内存，汇总 Electron 进程，不重复计算共享页。Linux 读取 `smaps_rollup`，Windows 使用 Electron 报告的 `privateBytes`。缺失的数据记为 null。
 
@@ -18,3 +18,16 @@ Electron 43.10.1，无头模式，关闭 GPU。每个版本预热一轮后取七
 | 直接打开文件至可编辑 | 1,250.5 ms | 821.9 ms | 222.0 MiB | 179.4 MiB |
 
 首页省去了空编辑器和完整字标字体的加载。第一次点击打开文件时才创建富文本编辑器，这一段的中位数增加了 11.5 ms。更换笔记、字体、插件、工作区规模或硬件都会影响结果。发布工作流会在同一台 Windows 运行器上对相邻版本重复这项测试，可在 GitHub Actions 中查看摘要和原始样本。
+
+## Windows x64 对比
+
+[Windows 运行器上的测量日志](https://github.com/Ayaname-Rei/first_markdown/actions/runs/51921302108/job/160528914637)包含两个版本各一轮预热和七轮正式样本。首次运行的 Electron 下载提示影响了 JSON 汇总，以下数据按日志中每个场景的七个正式样本分别取中位数。脚本现将报告直接写入文件。计时从启动 Electron 开始，两个版本均使用同一份运行时和测试脚本。
+
+| 场景 | 0.2.0 耗时 | 0.2.1 耗时 | 0.2.0 私有内存 | 0.2.1 私有内存 |
+| --- | ---: | ---: | ---: | ---: |
+| 启动至首页可操作 | 482.4 ms | 362.0 ms | 244.5 MiB | 143.4 MiB |
+| 从首页点击打开至可编辑 | 161.5 ms | 193.4 ms | 267.9 MiB | 205.4 MiB |
+| 返回首页 | 50.7 ms | 44.5 ms | 271.1 MiB | 212.9 MiB |
+| 直接打开文件至可编辑 | 944.3 ms | 519.1 ms | 266.9 MiB | 214.4 MiB |
+
+这组样本中，从首页点击打开至可编辑的中位数增加了 31.9 ms。测试不含在文件选择器中寻找文档的时间。GitHub 托管机器的负载有波动，绝对时间因硬件与系统环境而异。
