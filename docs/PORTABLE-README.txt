@@ -1,10 +1,10 @@
-Inkspace 0.1.0 - Windows 便携版
+Inkspace 0.2.0 - Windows 便携版
 ================================
 
 运行方法
 --------
 1. 解压此压缩包到任意本地目录。
-2. 双击 Inkspace-0.1.0-portable.exe。
+2. 双击 Inkspace-0.2.0-portable.exe。
 3. 在应用中点击“打开文件”直接编辑单个文件，或点击“打开文件夹”管理整个 Markdown 文件夹。
 
 不需要安装，不需要账户，也不需要联网。文档直接保存为 UTF-8 .md 文件。便携版不会修改系统默认应用；如需双击 .md 自动打开，请使用安装版。
@@ -25,7 +25,7 @@ Windows 安全提示
 
 本压缩包内容
 --------------
-- Inkspace-0.1.0-portable.exe：Windows x64 便携版程序。
+- Inkspace-0.2.0-portable.exe：Windows x64 便携版程序。
 - THIRD_PARTY_NOTICES.md：第三方依赖和字体声明。
 - licenses/SIL-OFL-1.1.txt：内置字体许可证。
 
