@@ -1,6 +1,7 @@
 const { materialize, applyChange } = require('./save-range.cjs');
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const { isUtf8 } = require('node:buffer');
 
 const { createHash } = require('node:crypto');
 const revision = (data) => createHash('sha256').update(data).digest('hex');
@@ -99,8 +100,8 @@ async function readDocument(root, relativePath) {
     const stats = await handle.stat();
     if (!stats.isFile()) throw new Error('请选择 Markdown 文件。');
     const bytes = await handle.readFile();
+    if (!isUtf8(bytes)) throw new Error('此文件不是有效的 UTF-8 文本，请转换编码后再打开。');
     const content = bytes.toString('utf8');
-    if (!Buffer.from(content).equals(bytes)) throw new Error('此文件不是有效的 UTF-8 文本，请转换编码后再打开。');
     return { content, revision: revision(bytes), modifiedAt: stats.mtimeMs, size: stats.size };
   } finally {
     await handle.close();

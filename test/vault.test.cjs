@@ -28,6 +28,18 @@ test('opening a file grants access only to that file', async (t) => {
   await assert.rejects(renameNode(dir, relativePath, '新名称'));
 });
 
+test('reading UTF-8 preserves a BOM and literal replacement characters but rejects malformed bytes', async (t) => {
+  const dir = await grantFolder(await fixture(t));
+  const file = path.join(dir, '随笔.md');
+  const text = '\uFEFF# 随笔\r\n\uFFFD🌙';
+  await fs.writeFile(file, text);
+  const result = await readDocument(dir, '随笔.md');
+  assert.equal(result.content, text);
+  assert.equal(result.size, Buffer.byteLength(text));
+  await fs.writeFile(file, Buffer.from([0xe4, 0xb8]));
+  await assert.rejects(readDocument(dir, '随笔.md'), /UTF-8/);
+});
+
 test('invalid paths and reserved Windows names are rejected', async (t) => {
   const root = await grantFolder(await fixture(t));
   for (const name of ['NUL.md', 'con', 'aux.txt', '..', 'a/b', 'a:b', 'file.']) {

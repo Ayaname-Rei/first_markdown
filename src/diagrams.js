@@ -1,22 +1,30 @@
 // Render serially off the UI thread. Never mount SVG markup or bind events
 // from a document in the application. Consumers receive an inert image URL.
 let worker;
+let idle;
 let queue = Promise.resolve();
 const cache = new Map();
 
+function releaseWorker() {
+  worker?.terminate();
+  worker = null;
+}
+
 function render(source) {
   return new Promise((resolve, reject) => {
+    clearTimeout(idle);
     worker ??= new Worker(new URL('./diagram-worker.js', import.meta.url), { type: 'module' });
     function stop(reason) {
       clearTimeout(timeout);
-      worker.terminate();
-      worker = null;
+      releaseWorker();
       reject(new Error(reason));
     }
     const timeout = setTimeout(() => stop('渲染超时，请简化图表。'), 8000);
     worker.onerror = () => stop('无法加载本地图表引擎。');
     worker.onmessage = ({ data }) => {
       clearTimeout(timeout);
+      worker.onerror = worker.onmessage = null;
+      idle = setTimeout(releaseWorker, 15_000);
       if (data.error) reject(new Error(data.error));
       else resolve('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg));
     };

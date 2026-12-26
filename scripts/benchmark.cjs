@@ -1,0 +1,133 @@
+// npm run build && node scripts/benchmark.cjs [app-directory] > benchmark.json
+// Compare medians on the same machine. Fresh profiles, warm OS cache, no forced GC.
+// Latencies include Playwright. The file picker is stubbed to select a temporary note.
+const { _electron: electron } = require('playwright-core');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
+
+const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
+const runs = Number(process.env.INKSPACE_BENCH_RUNS || 7);
+const idleMs = 1000;
+const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
+const title = '溪谷观察笔记';
+const note = '# ' + title + '\n\n' + Array.from({ length: 48 }, (_, i) =>
+  '## 第 ' + (i + 1) + ' 天 · 样本记录\n\n' +
+  '沿溪向北，记录两岸植被与水位变化。**样本 ' + (i + 1) + '** 的坐标和温度已归档，返程时沿原路检查标记点。\n\n' +
+  '- [x] 整理当天的照片\n- [ ] 核对相机时间和路线图\n\n').join('');
+
+const round = n => Math.round(n * 10) / 10;
+
+async function privateKiB({ pid, memory }) {
+  // Electron reports privateBytes (in KiB) on Windows. Never substitute RSS.
+  if (process.platform !== 'linux') return memory.privateBytes ?? null;
+  const rollup = await fs.readFile('/proc/' + pid + '/smaps_rollup', 'utf8');
+  const fields = [...rollup.matchAll(/^Private_(?:Clean|Dirty|Hugetlb):\s+(\d+) kB/gm)];
+  assert.ok(fields.length >= 2, 'Missing private memory data');
+  return fields.reduce((total, match) => total + Number(match[1]), 0);
+}
+
+async function memorySample(app) {
+  const { metrics, renderer } = await app.evaluate(({ app, BrowserWindow }) => ({
+    metrics: app.getAppMetrics(),
+    renderer: BrowserWindow.getAllWindows()[0].webContents.getOSProcessId(),
+  }));
+  const sizes = await Promise.all(metrics.map(privateKiB));
+  const index = metrics.findIndex(m => m.pid === renderer);
+  assert.ok(index >= 0, 'Main renderer missing');
+  return {
+    privateMiB: sizes.includes(null) ? null : round(sizes.reduce((sum, n) => sum + n, 0) / 1024),
+    rendererPrivateMiB: sizes[index] == null ? null : round(sizes[index] / 1024),
+    processes: metrics.map(({ type, name, memory }, i) => ({
+      type: name || type, privateKiB: sizes[i], rssKiB: memory.workingSetSize,
+    })),
+  };
+}
+
+async function measure(app, page, start, editing) {
+  await page.waitForFunction(({ editing, title }) => {
+    const target = editing
+      ? document.querySelector('.editor-content[contenteditable="true"] h1')
+      : [...document.querySelectorAll('.welcome-actions button:enabled')].find(b => b.textContent.trim().startsWith('打开文件') && !b.textContent.includes('文件夹'));
+    if (document.hidden || !target || !target.checkVisibility() || (editing && target.textContent !== title)) return false;
+    const rect = target.getBoundingClientRect();
+    return target.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  }, { editing, title });
+  const readyMs = round(performance.now() - start);
+  await sleep(idleMs);
+  return { readyMs, ...await memorySample(app) };
+}
+
+async function launch(profile, file, direct) {
+  const args = [...flags, '--user-data-dir=' + profile, root];
+  if (direct) args.push(file);
+  const start = performance.now();
+  const app = await electron.launch({ executablePath: require('electron'), args });
+  try {
+    const page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const first = await measure(app, page, start, direct);
+    assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
+    if (direct) {
+      assert.deepEqual(errors, []);
+      return { direct: first };
+    }
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, file);
+    const openStart = performance.now();
+    await page.getByRole('button', { name: '打开文件', exact: true }).click();
+    const open = await measure(app, page, openStart, true);
+    const homeStart = performance.now();
+    await page.locator('.home-link').click();
+    const back = await measure(app, page, homeStart, false);
+    assert.deepEqual(errors, []);
+    return { home: first, open, back };
+  } finally {
+    await app.close();
+  }
+}
+
+function medians(samples) {
+  return Object.fromEntries(Object.keys(samples[0]).map(stage => {
+    const summary = {};
+    for (const key of ['readyMs', 'privateMiB', 'rendererPrivateMiB']) {
+      const values = samples.map(s => s[stage][key]).sort((a, b) => a - b);
+      const mid = Math.floor(values.length / 2);
+      summary[key] = values.includes(null) ? null : round((values[mid] + values[values.length - 1 - mid]) / 2);
+    }
+    return [stage, summary];
+  }));
+}
+
+async function run() {
+  assert.ok(Number.isSafeInteger(runs) && runs > 0, 'INKSPACE_BENCH_RUNS must be a positive integer');
+  const html = await fs.readFile(path.join(root, 'dist/index.html'), 'utf8');
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-benchmark-'));
+  try {
+    const file = path.join(temp, title + '.md');
+    await fs.writeFile(file, note);
+    const samples = [];
+    for (let i = 0; i <= runs; i++) {
+      const result = {
+        ...await launch(path.join(temp, 'home-' + i), file, false),
+        ...await launch(path.join(temp, 'direct-' + i), file, true),
+      };
+      assert.equal(await fs.readFile(file, 'utf8'), note);
+      if (i) samples.push(result);
+      console.error(i ? 'Sample ' + i + '/' + runs : 'Warm-up', JSON.stringify(medians([result])));
+    }
+    console.log(JSON.stringify({
+      platform: process.platform, arch: process.arch, electron: require('electron/package.json').version,
+      entry: html.match(/src="([^"]+\.js)"/)?.[1], flags, noteBytes: Buffer.byteLength(note),
+      idleMs, runs, warmUps: 1, median: medians(samples), samples,
+    }, null, 2));
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -22,6 +22,14 @@
   font-weight: 200 900;
 }
 
+/* Only the wordmark and the small theme samples need these serif glyphs. */
+@font-face {
+  font-family: "Inkspace Wordmark";
+  src: url("./assets/fonts/InkspaceWordmark.woff2") format("woff2");
+  font-display: swap;
+  font-weight: 650;
+}
+
 :root {
   color-scheme: light dark;
   --canvas: light-dark(#fffefc, #222220);
@@ -33,7 +41,7 @@
   --font-display: "Ma Shan Zheng", "KaiTi", cursive;
   --font-serif: "Source Han Serif SC", "Songti SC", SimSun, serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
-  --font-ui: var(--font-sans);
+  --font-ui: "Segoe UI", "Microsoft YaHei UI", system-ui, var(--font-sans);
   --document-font: var(--font-sans);
   --heading-font: var(--font-sans);
 }
@@ -76,7 +84,7 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
   display: inline-flex;
   align-items: center;
   gap: .28em;
-  font: 650 24px/1.17 var(--font-serif);
+  font: 650 24px/1.17 "Inkspace Wordmark", Georgia, serif;
   letter-spacing: -.045em;
 }
 .brand svg { width: 1.1em; height: 1.1em; color: var(--accent); }

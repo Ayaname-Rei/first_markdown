@@ -7,8 +7,8 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 
 前往 [Releases](https://github.com/Ayaname-Rei/first_markdown/releases/latest) 下载以下任一文件：
 
-- `Inkspace-0.2.0-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
-- `Inkspace-0.2.0-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
+- `Inkspace-0.2.1-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
+- `Inkspace-0.2.1-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
 
 当前发行版适用于 Windows 10/11 64 位系统。程序未进行代码签名，Windows SmartScreen 首次运行时可能显示发布者未知的提示；确认下载来源为本仓库后，可在“更多信息”中选择“仍要运行”。
 
@@ -79,6 +79,7 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 | 专注写作 | 按 `F8` 临时收起两侧面板和格式栏。按 Esc 或再次按 F8 退出。 |
 | 创建和修改表格 | 点击表格按钮或输入 `/table`，选择网格或输入行列数。点进单元格即可添加、删除行列或设置整列对齐。 |
 | 切换文档 | 打开第二篇文档后显示标签栏。将鼠标移到标签上可固定或关闭文档。只有一篇时，将鼠标移到顶部文件名旁也能操作。用 `Ctrl+Tab`、`Ctrl+Shift+Tab` 切换，用 `Ctrl+F4` 关闭当前标签。切换前会保存修改，返回时重新读取文件。 |
+| 浏览记录 | 文件夹中用顶部左右箭头或 `Alt+←`、`Alt+→` 后退和前进。也可用命令面板或在设置里改键。专注模式下保留快捷键。记录仅在当前工作区保留，最多 80 步。按 `Ctrl+Shift+F` 可快速切换到最近访问的其他文档。 |
 | 全文搜索 | 按 `Ctrl+Shift+F` 并选择“全文”，输入连续文字。每篇文档显示首个匹配位置，选择结果会在源码中定位。 |
 | 跳转链接 | 在预览中点击脚注编号或返回箭头。点击 `[[页面]]` 打开当前文件夹内的笔记，重名时选择路径，也可写成 `[[目录/页面]]`。 |
 | 导航与排版 | 在大纲中筛选或折叠标题。选中正文可用浮动工具栏设置格式，底栏会显示选区字数。 |
@@ -158,6 +159,8 @@ npm test
 npm run desktop
 ```
 
+运行 `npm run benchmark` 可测量首页与文档启动耗时、打开和返回时的私有内存。详见[测试方法与结果](docs/PERFORMANCE.md)。
+
 运行 `npm run test:ui` 可构建应用并在临时工作区执行 Electron 界面回归测试。测试使用临时目录替代系统文件选择结果，实际读写文档及图片，检查内容保留、撤销、保存冲突、导航、查找、重启后恢复版本、图片尺寸、图表与代码渲染、快捷键冲突、独立备份、图谱、主题和导出。前两个长文测试默认各生成 4,200 段正文，虚拟滚动测试默认使用 12,000 段。这三项测试可用环境变量 `INKSPACE_BLOCKS` 调整段落数。
 
 - `node scripts/large-file.cjs` 检查默认打开方式、源码编辑、保存和跨文件切换。
@@ -172,7 +175,7 @@ npm run desktop
 npm run dist:win
 ```
 
-生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.0-setup.exe` 和便携版 `Inkspace-0.2.0-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
+生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.1-setup.exe` 和便携版 `Inkspace-0.2.1-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
 
 ## 第三方声明
 

@@ -202,6 +202,13 @@ async function run() {
     await shot('conflict');
     await click('继续编辑');
     await page.locator('.conflict-strip').waitFor();
+    const destination = await page.getByRole('button', { name: '后退', exact: true }).getAttribute('title');
+    await key('Alt+ArrowLeft');
+    await page.getByRole('dialog', { name: '文件已在其他位置修改' }).waitFor();
+    await click('继续编辑');
+    assert.equal(await page.getByRole('button', { name: '后退', exact: true }).getAttribute('title'), destination);
+    assert.match(await page.locator('.document-crumb > button').textContent(), /08 路线笔记/);
+    assert.equal(await read(name), disk);
     await click('查看差异');
     await click('重新载入');
     await click('确认放弃草稿');

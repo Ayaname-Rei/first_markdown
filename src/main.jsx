@@ -14,6 +14,7 @@ import {
   FileSymlink,
   Bold,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Code2,
   Copy,
@@ -73,7 +74,7 @@ import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import './styles.css';
 import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog } from './dialogs';
 
-import MarkdownPreview from './markdown-preview';
+
 import { FindBar } from './find-bar';
 import { TableDialog, TableTools } from './table-tools';
 import './writing-tools.css';
@@ -88,6 +89,7 @@ import { fillDiagrams } from './diagrams';
 import { languageName } from './highlight';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
+import { emptyNavigation, remapNavigation, visitDocument } from './document-navigation';
 import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
 import { blockIndex, partAt } from './block-index';
 import { syntaxStatus, toggleSyntax } from './code-paint';
@@ -104,6 +106,7 @@ import { useLinks } from './use-links';
 import { markdownTarget } from './wiki';
 import { fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
 
+const MarkdownPreview = lazy(() => import('./markdown-preview'));
 const SourcePane = lazy(() => import('./source-pane'));
 
 
@@ -353,6 +356,27 @@ function imageContext(vault, note) {
   };
 }
 
+// Mount Tiptap only for a real rich-text session. A source-only or empty
+// workspace should not allocate an editor, its plugins or an undo history.
+function RichSession({ options, onReady }) {
+  const editor = useEditor(options, []);
+  useLayoutEffect(() => {
+    onReady(editor);
+    return () => onReady(null);
+  }, [editor, onReady]);
+  return null;
+}
+
+// The tree can contain thousands of rows. Keep handlers stable while always
+// dispatching through the most recently committed workspace state.
+function useTreeActions(actions) {
+  const latest = useRef(actions);
+  useLayoutEffect(() => { latest.current = actions; });
+  const [handlers] = useState(() => Object.fromEntries(Object.keys(actions).map((name) =>
+    [name, (...args) => latest.current[name](...args)])));
+  return handlers;
+}
+
 function App({ initialPreferences, startupError }) {
   const [preferences, setPreferences] = useState(initialPreferences);
   useAppearance(preferences);
@@ -365,6 +389,9 @@ function App({ initialPreferences, startupError }) {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [pageChoices, setPageChoices] = useState(null);
   const [tabs, setTabs] = useState([]);
+  const [navigation, setNavigation] = useState(emptyNavigation);
+  const backPath = navigation.back.at(-1);
+  const forwardPath = navigation.forward.at(-1);
   const positions = useRef(new Map());
   const captureRef = useRef(null);
   const pendingPosition = useRef(null);
@@ -430,7 +457,7 @@ function App({ initialPreferences, startupError }) {
   // Keep the undo stack on a round trip through read-only preview. Opening
   // preview directly from source must still skip the rich editor entirely.
   const previewFromRich = useRef(null);
-  const mountRich = !sourceMode && (mode === 'live' || !large || previewFromRich.current === activeDocument?.session);
+  const mountRich = activeDocument && !sourceMode && (mode === 'live' || previewFromRich.current === activeDocument.session);
   const initialRichText = useMemo(() => mountRich ? String(activeMarkdown) : '', [activeDocument?.session, mountRich]);
   const documentBlocks = useMemo(() => large && mountRich ? indexedMarkdownBlock(initialRichText) : MarkdownBlock,
     [activeDocument?.session, large, mountRich, initialRichText]);
@@ -445,8 +472,9 @@ function App({ initialPreferences, startupError }) {
   );
 
   const paged = large && mountRich;
-  const editor = useEditor({
-    extensions: [
+  const [richEditor, setRichEditor] = useState(null);
+  const editor = mountRich ? richEditor : null;
+  const extensions = useMemo(() => !mountRich ? [] : [
       ImageParagraph,
       BlockLayout,
       ...(paged ? [LongDocument, LayoutPage] : []),
@@ -477,7 +505,9 @@ function App({ initialPreferences, startupError }) {
       InlineMath.configure({ onEdit: setFormulaDialog }),
       BlockMath.configure({ onEdit: setFormulaDialog }),
       (paged ? PagedMarkdown : Markdown).configure({ markedOptions: { gfm: true, breaks: false } }),
-    ],
+    ], [mountRich, paged, large, documentBlocks]);
+  const richOptions = {
+    extensions,
     content: initialRichText,
     contentType: 'markdown',
     editorProps: richEditorProps,
@@ -521,7 +551,7 @@ function App({ initialPreferences, startupError }) {
       }
     },
     onSelectionUpdate: () => setEditorTick((tick) => tick + 1),
-  }, [activeDocument?.session, mountRich]);
+  };
 
   useEffect(() => {
     if (!mountRich) richBaseline.current = null;
@@ -591,7 +621,11 @@ function App({ initialPreferences, startupError }) {
     nextFind.current = null;
     setSourceSelection('');
     richBaseline.current = null;
-    if (!activeDocument) setFocusMode(false);
+    if (!activeDocument) {
+      clearImages();
+      diskRef.current = null;
+      setFocusMode(false);
+    }
   }, [activeDocument?.session]);
 
   function trackReadingPosition(event) {
@@ -749,6 +783,8 @@ function App({ initialPreferences, startupError }) {
           case '命令面板': return setCommandOpen(true);
           case '设置': return setSettingsOpen(true);
           case '搜索文件': if (vault && !vault.singleFile) setSearchOpen(true); return;
+          case '后退': return navigateHistory('back');
+          case '前进': return navigateHistory('forward');
         }
         if (!activeDocument) return;
         switch (action) {
@@ -883,6 +919,7 @@ function App({ initialPreferences, startupError }) {
     positions.current.clear();
     pendingPosition.current = null;
     setTabs([]);
+    setNavigation(emptyNavigation);
     setPageChoices(null);
     setGraphOpen(false);
     setWikiPicker(false);
@@ -939,7 +976,12 @@ function App({ initialPreferences, startupError }) {
     }
   }
 
-  async function openDocument(relativePath, sourceVault = vaultRef.current, { savedCopy, searchTerm } = {}) {
+  function navigateHistory(direction) {
+    const path = navigation[direction].at(-1);
+    if (path) void openDocument(path, vaultRef.current, { direction });
+  }
+
+  async function openDocument(relativePath, sourceVault = vaultRef.current, { savedCopy, searchTerm, direction } = {}) {
     if (!sourceVault) return false;
     const request = ++requestRef.current;
     if (savedCopy && savedCopy !== documentRef.current) return false;
@@ -957,6 +999,7 @@ function App({ initialPreferences, startupError }) {
         nextFind.current = { seed: searchTerm, replace: false };
       }
       if (!sourceVault.singleFile) {
+        setNavigation((history) => visitDocument(history, relativePath, direction));
         setTabs((list) => list.some((tab) => tab.path === relativePath)
           ? list : [...list, { path: relativePath, pinned: false }]);
       }
@@ -980,6 +1023,11 @@ function App({ initialPreferences, startupError }) {
       setCurrentHeading(0);
       return true;
     } catch (error) {
+      if (direction && request === requestRef.current && /\bENOENT\b/.test(error.message)) {
+        setNavigation((history) => remapNavigation(history, (path) => path === relativePath ? null : path));
+        setToast('找不到该文档，已从浏览记录中移除。');
+        return false;
+      }
       setToast(error.message || '无法读取文档。');
       return false;
     }
@@ -1003,6 +1051,8 @@ function App({ initialPreferences, startupError }) {
         requestRef.current++;
         documentRef.current = null;
         diskRef.current = null;
+        setNavigation((history) => visitDocument(history, null));
+        setFocusMode(false);
         setActiveDocument(null);
       }
     }
@@ -1130,6 +1180,7 @@ function App({ initialPreferences, startupError }) {
     const renamed = (path) => path === node.relativePath ? result.relativePath
       : path.startsWith(before + '/') ? after + path.slice(before.length) : path;
     positions.current = new Map([...positions.current].map(([path, pos]) => [renamed(path), pos]));
+    setNavigation((history) => remapNavigation(history, renamed));
     setTabs((list) => list.map((tab) => ({ ...tab, path: renamed(tab.path) })));
     if (current?.relativePath === node.relativePath || current?.relativePath.startsWith(before + '/')) {
       const relativePath = current.relativePath === node.relativePath
@@ -1164,12 +1215,14 @@ function App({ initialPreferences, startupError }) {
     const current = documentRef.current;
     const nestedPath = dialog.node.kind === 'file' ? pageChildrenPath(dialog.node.relativePath) : dialog.node.relativePath;
     const removed = (path) => path === dialog.node.relativePath || path.startsWith(nestedPath + '/');
+    setNavigation((history) => remapNavigation(history, (path) => removed(path) ? null : path));
     setTabs((list) => list.filter((tab) => !removed(tab.path)));
     for (const path of positions.current.keys()) if (removed(path)) positions.current.delete(path);
     if (selectedFolder === nestedPath || selectedFolder.startsWith(nestedPath + '/')) setSelectedFolder('');
     if (current && (current.relativePath === dialog.node.relativePath || current.relativePath.startsWith(nestedPath + '/'))) {
       documentRef.current = null;
       setActiveDocument(null);
+      setFocusMode(false);
       setSelectedFolder('');
     }
     await refreshVault();
@@ -1587,9 +1640,11 @@ function App({ initialPreferences, startupError }) {
   const sidebarLabel = preferences.sidebarOpen ? '收起侧栏' : '展开侧栏';
   const saveLabel = { conflict: '保存暂停', pending: '已修改', saving: '保存中', error: '保存失败', saved: '已保存' }[saveState];
 
-  const commandItems = [
+  const commandItems = commandOpen ? [
     { label: '打开文件', detail: '选择本地 Markdown 文档', icon: FileText, action: openFile },
     { label: '打开文件夹', detail: '选择本地工作区', icon: FolderOpen, action: openVault },
+    ...(backPath ? [{ label: '后退', detail: backPath, icon: ChevronLeft, action: () => navigateHistory('back') }] : []),
+    ...(forwardPath ? [{ label: '前进', detail: forwardPath, icon: ChevronRight, action: () => navigateHistory('forward') }] : []),
     { label: '搜索文件', requiresFolder: true, detail: '按文件名或路径查找', icon: Search, action: () => setSearchOpen(true) },
     { label: '新建文档', detail: '创建 Markdown 文件', icon: FilePlus2, action: newNote },
     { label: '新建文件夹', requiresFolder: true, detail: '在工作区创建文件夹', icon: FolderPlus, action: () => openNameDialog('new-folder', selectedFolder || parentPath(activeDocument?.relativePath)) },
@@ -1612,6 +1667,18 @@ function App({ initialPreferences, startupError }) {
   ].filter((item) => {
     if (item.requiresFolder) return vault && !vault.singleFile;
     return !item.requiresDocument || activeDocument;
+  }) : [];
+
+  const treeActions = useTreeActions({
+    onToggleFolder: toggleFolder,
+    onOpenFile: openDocument,
+    onOpenMenu: (node) => setNodeMenu((current) => current?.relativePath === node.relativePath ? null : node),
+    onCreateFile: (path) => openNameDialog('new-file', path),
+    onCreateFolder: (path) => openNameDialog('new-folder', path),
+    onCreateSubpage: (node) => openNameDialog('new-subpage', parentPath(node.relativePath), node),
+    onRename: requestRename,
+    onDelete: requestDelete,
+    onReveal: revealNode,
   });
 
   if (!desktop?.isDesktop) return <DesktopRequired />;
@@ -1620,6 +1687,7 @@ function App({ initialPreferences, startupError }) {
 
   return (
     <ShortcutContext.Provider value={shortcuts}>
+    {mountRich && <RichSession key={activeDocument.session} options={richOptions} onReady={setRichEditor} />}
     <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, (!preferences.sidebarOpen || focusMode) && 'sidebar-collapsed', focusMode && 'focus-mode')}>
       {!vault ? (
         <WelcomeScreen preferences={preferences} onNew={newNote} onOpenFile={openFile}
@@ -1657,7 +1725,7 @@ function App({ initialPreferences, startupError }) {
             </div>
             <div className="tree-scroll">
               {visibleTree.children.length ? (
-                <VaultTree
+                <MemoVaultTree
                   node={visibleTree}
                   depth={0}
                   expandedFolders={expandedFolders}
@@ -1665,15 +1733,8 @@ function App({ initialPreferences, startupError }) {
                   activePath={activeDocument?.relativePath}
                   selectedFolder={selectedFolder}
                   nodeMenu={nodeMenu}
-                  onToggleFolder={toggleFolder}
-                  onOpenFile={openDocument}
-                  onOpenMenu={vault.singleFile ? null : (node) => setNodeMenu((current) => current?.relativePath === node.relativePath ? null : node)}
-                  onCreateFile={(folderPath) => openNameDialog('new-file', folderPath)}
-                  onCreateFolder={(folderPath) => openNameDialog('new-folder', folderPath)}
-                  onCreateSubpage={(node) => openNameDialog('new-subpage', parentPath(node.relativePath), node)}
-                  onRename={requestRename}
-                  onDelete={requestDelete}
-                  onReveal={revealNode}
+                  {...treeActions}
+                  onOpenMenu={vault.singleFile ? null : treeActions.onOpenMenu}
                 />
               ) : (
                 <div className="empty-tree"><FolderSearch size={20} />{searchQuery ? '没有匹配的页面' : '文件夹中还没有页面'}</div>
@@ -1691,6 +1752,14 @@ function App({ initialPreferences, startupError }) {
                 <IconButton icon={PanelLeftOpen} label={sidebarLabel} onClick={toggleSidebar} />
                 <ThemeButton theme={preferences.theme} onChange={updatePreferences} />
               </>}
+              {!focusMode && !vault.singleFile && (
+                <nav className="document-navigation" aria-label="文档导航">
+                  <IconButton icon={ChevronLeft} label="后退" disabled={!backPath} onClick={() => navigateHistory('back')}
+                    hint={'后退 (' + shortcuts.后退 + ')' + (backPath ? ' · ' + backPath : '')} />
+                  <IconButton icon={ChevronRight} label="前进" disabled={!forwardPath} onClick={() => navigateHistory('forward')}
+                    hint={'前进 (' + shortcuts.前进 + ')' + (forwardPath ? ' · ' + forwardPath : '')} />
+                </nav>
+              )}
               <div className="document-crumb">
                 <FolderOpen size={16} />
                 <span title={vault.rootPath}>{vault.tree.name}</span>
@@ -1788,8 +1857,10 @@ function App({ initialPreferences, startupError }) {
                               {syncScroll ? <Link2 size={16} /> : <Link2Off size={16} />}同步滚动
                             </button>
                           </div>}
-                          <MarkdownPreview key={activeDocument.session} onReady={resolveHeading} large={large} markdown={String(previewMarkdown)} onPage={openLinkedPage}
-                            root={vault.singleFile ? null : vault.rootPath} note={activeDocument.relativePath} />
+                          <Suspense fallback={<div className="markdown-preview" aria-busy="true">正在加载预览…</div>}>
+                            <MarkdownPreview key={activeDocument.session} onReady={resolveHeading} large={large} markdown={String(previewMarkdown)} onPage={openLinkedPage}
+                              root={vault.singleFile ? null : vault.rootPath} note={activeDocument.relativePath} />
+                          </Suspense>
                         </div>}
                       </div>
                       {!focusMode && !vault.singleFile && <SubpageList pages={activePageNode?.children?.filter((item) => item.kind === 'file') || []} onOpen={openDocument}
@@ -1841,7 +1912,7 @@ function App({ initialPreferences, startupError }) {
       {pageChoices && <Picker files heading="选择同名页面" items={pageChoices.map((item) => ({
         label: fileStem(item.name), detail: item.relativePath, icon: FileText,
       }))} onOpenFile={openDocument} onClose={() => setPageChoices(null)} />}
-      {searchOpen && <SearchOverlay tree={vault?.tree} rootPath={vault?.rootPath} active={activeDocument}
+      {searchOpen && <SearchOverlay recent={navigation.recent} tree={vault?.tree} rootPath={vault?.rootPath} active={activeDocument}
         onOpenFile={(path, searchTerm) => openDocument(path, vaultRef.current, { searchTerm })} onClose={() => setSearchOpen(false)} />}
       {commandOpen && <Picker items={commandItems} onClose={() => setCommandOpen(false)} />}
       {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences} initial={settingsOpen}
@@ -1878,14 +1949,16 @@ function DesktopRequired() {
   );
 }
 
-function IconButton({ icon: Icon, label, onClick, expanded, hint }) {
+function IconButton({ icon: Icon, label, onClick, expanded, hint, disabled }) {
   return (
-    <button className="top-icon" type="button"
+    <button className="top-icon" type="button" disabled={disabled}
       title={hint || label} aria-label={label} aria-expanded={expanded} onClick={onClick}>
       <Icon size={17} />
     </button>
   );
 }
+
+const MemoVaultTree = React.memo(VaultTree);
 
 function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, selectedFolder, nodeMenu, onToggleFolder, onOpenFile, onOpenMenu, onCreateFile, onCreateFolder, onCreateSubpage, onRename, onDelete, onReveal }) {
   if (node.kind === 'file') {
