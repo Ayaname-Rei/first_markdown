@@ -1,0 +1,27 @@
+[
+  {
+    "id": "", "name": "素纸",
+    "light": { "paper": "#fffefc", "ink": "#2b2926", "accent": "#a34c31", "panel": "#f6f5f1", "code": "#f6f5f2" },
+    "dark": { "paper": "#222220", "ink": "#eeeae3", "accent": "#efa584", "panel": "#1b1b19", "code": "#191917" }
+  },
+  {
+    "id": "bamboo", "name": "青竹",
+    "light": { "paper": "#fffefa", "ink": "#203733", "accent": "#196b5b", "panel": "#f4f5f1", "code": "#f1f4ef" },
+    "dark": { "paper": "#1c2927", "ink": "#e5ede7", "accent": "#8bd8c3", "panel": "#162220", "code": "#14211f" }
+  },
+  {
+    "id": "autumn", "name": "秋笺",
+    "light": { "paper": "#fff7e8", "ink": "#482f25", "accent": "#a34d22", "panel": "#f6ecd9" },
+    "dark": { "paper": "#2c231f", "ink": "#f7e7cf", "accent": "#f8b373", "panel": "#221b18" }
+  },
+  {
+    "id": "mountain", "name": "远山",
+    "light": { "paper": "#f4f6ff", "ink": "#253253", "accent": "#5154a8", "panel": "#ebeef9" },
+    "dark": { "paper": "#252539", "ink": "#edecff", "accent": "#bdb4ff", "panel": "#1e1e30" }
+  },
+  {
+    "id": "night", "name": "星夜", "original": "dark",
+    "light": { "paper": "#f6faff", "ink": "#1c304a", "accent": "#2f629f", "panel": "#eaf1fa" },
+    "dark": { "paper": "#181f33", "ink": "#e0e8ff", "accent": "#91baff", "panel": "#12192a" }
+  }
+]

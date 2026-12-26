@@ -1,0 +1,121 @@
+name: Windows release assets
+
+on:
+  push:
+    tags: ['v*.*.*']
+    branches: [main]
+    paths: ['scripts/benchmark.cjs']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Check tag
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag and package version differ" }
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/editor-smoke.cjs
+      - run: npx --no-install electron-builder --win nsis portable --publish never
+      - name: Install, launch and close Inkspace
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        shell: pwsh
+        run: ./scripts/windows-smoke.ps1
+      - name: Bundle portable edition and checksums
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $base = "Inkspace-$version"
+          New-Item -ItemType Directory -Path bundle,assets
+          Copy-Item "release/$base-setup.exe","release/$base-portable.exe" assets
+          Copy-Item "release/$base-portable.exe","docs/PORTABLE-README.txt","THIRD_PARTY_NOTICES.md","licenses" bundle -Recurse
+          Compress-Archive -Path bundle/* -DestinationPath "assets/$base-windows-x64.zip" -CompressionLevel NoCompression
+          Get-ChildItem assets -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+          Move-Item SHA256SUMS.txt assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: assets/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  upload:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: assets
+      - name: Verify files and upload to an existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd assets && sha256sum -c SHA256SUMS.txt)
+          test "$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" assets/*
+
+  benchmark:
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Compare the last two tags on the same machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          previous=$(git describe --abbrev=0 --tags --match 'v[0-9]*' --exclude "v$version" HEAD)
+          npm ci
+          npm run build
+          git worktree add --detach previous "$previous"
+          (cd previous && npm ci && npm run build)
+          node scripts/benchmark.cjs previous before.json
+          node scripts/benchmark.cjs . after.json
+          {
+            echo "### Windows x64 · $previous → $GITHUB_REF_NAME"
+            echo 'Median time to interactive (ms) and private memory (MiB), using the same Electron runtime.'
+            echo '```json'
+            node -e "console.log(JSON.stringify({before:require('./before.json').median, after:require('./after.json').median},null,2))"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-benchmark
+          path: |
+            before.json
+            after.json
+          retention-days: 14

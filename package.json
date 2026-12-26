@@ -1,34 +1,46 @@
 {
   "name": "inkspace-md",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.2",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
-    "test": "node --test",
     "dev": "vite",
     "build": "vite build",
     "desktop": "npm run build && electron .",
     "start": "npm run desktop",
     "preview": "vite preview",
-    "dist:win": "npm run build && electron-builder --win nsis portable"
+    "dist:win": "npm run build && electron-builder --win nsis portable",
+    "test": "node --test",
+    "test:ui": "npm run build && node scripts/editor-smoke.cjs && node scripts/document-safety.cjs && node scripts/features-smoke.cjs && node scripts/studio-smoke.cjs && node scripts/large-file.cjs && node scripts/rendering-smoke.cjs && node scripts/virtual-scroll.cjs && node scripts/block-layout.cjs && node scripts/nested-layout.cjs",
+    "benchmark": "npm run build && node scripts/benchmark.cjs"
   },
   "dependencies": {
-    "@tiptap/extension-highlight": "^3.29.2",
-    "@tiptap/extension-link": "^3.29.2",
-    "@tiptap/extension-placeholder": "^3.29.2",
-    "@tiptap/extension-table": "^3.29.2",
-    "@tiptap/extension-table-cell": "^3.29.2",
-    "@tiptap/extension-table-header": "^3.29.2",
-    "@tiptap/extension-table-row": "^3.29.2",
-    "@tiptap/extension-task-item": "^3.29.2",
-    "@tiptap/extension-task-list": "^3.29.2",
-    "@tiptap/extension-underline": "^3.29.2",
-    "@tiptap/markdown": "^3.29.2",
-    "@tiptap/react": "^3.29.2",
-    "@tiptap/starter-kit": "^3.29.2",
-    "dompurify": "^3.2.6",
-    "katex": "^0.16.21",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-code-block": "^3.35.3",
+    "@tiptap/extension-highlight": "^3.35.3",
+    "@tiptap/extension-link": "^3.35.3",
+    "@tiptap/extension-paragraph": "^3.35.3",
+    "@tiptap/extension-placeholder": "^3.35.3",
+    "@tiptap/extension-table": "^3.35.3",
+    "@tiptap/extension-table-cell": "^3.35.3",
+    "@tiptap/extension-table-header": "^3.35.3",
+    "@tiptap/extension-table-row": "^3.35.3",
+    "@tiptap/extension-task-item": "^3.35.3",
+    "@tiptap/extension-task-list": "^3.35.3",
+    "@tiptap/extension-underline": "^3.35.3",
+    "@tiptap/markdown": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/react": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "dompurify": "^3.5.2",
+    "katex": "^0.19.1",
     "lucide-react": "^0.468.0",
     "marked": "^15.0.7",
     "react": "^19.0.0",
@@ -37,9 +49,12 @@
   "devDependencies": {
     "@fontsource-variable/noto-sans-sc": "^5.3.2",
     "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^43.3.0",
+    "electron": "^43.10.1",
     "electron-builder": "^26.15.3",
-    "vite": "^6.1.0"
+    "highlight.js": "^11.13.0",
+    "mermaid": "^13.0.0",
+    "playwright-core": "^1.62.1",
+    "vite": "^6.4.6"
   },
   "build": {
     "appId": "com.inkspace.local",
@@ -58,12 +73,12 @@
       "electron/**/*",
       "package.json",
       "THIRD_PARTY_NOTICES.md",
-      "licenses/**/*"
+      "licenses/**/*",
+      "!node_modules/**/*"
     ],
     "win": {
       "icon": "build/icon.ico",
       "signExecutable": false,
-      "signAndEditExecutable": false,
       "fileAssociations": [
         {
           "ext": [
@@ -100,5 +115,13 @@
       "perMachine": true,
       "artifactName": "Inkspace-${version}-setup.${ext}"
     }
+  },
+  "overrides": {
+    "semver@>=7 <7.8.6": "^7.8.6",
+    "minimatch@>=7 <11": "^11.0.8",
+    "tar@7": "^8.0.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

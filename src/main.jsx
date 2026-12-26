@@ -1,43 +1,51 @@
-import React, { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from '@tiptap/markdown';
 import Placeholder from '@tiptap/extension-placeholder';
 import Highlight from '@tiptap/extension-highlight';
-import TaskList from '@tiptap/extension-task-list';
-import TaskItem from '@tiptap/extension-task-item';
-import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { Brand, ThemeButton, WelcomeScreen } from './welcome';
+import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import {
   AlignLeft,
+  Archive,
+  Network,
+  FileSymlink,
   Bold,
-  Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Code2,
-  Columns2,
   Copy,
   Download,
   Eye,
-  File,
+  Clock3,
+  Palette,
+  CircleCheck,
   FilePlus2,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
   FolderSearch,
-  Heading1,
   Heading2,
-  Heading3,
   Highlighter,
   Italic,
+  ImagePlus,
   Link2,
   List,
   ListChecks,
   Minus,
   ListOrdered,
   Menu,
-  Moon,
+  SquareCode,
+  Scan,
+  Minimize2,
+  Type,
+  Link2Off,
+  FileClock,
+  FileWarning,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -45,29 +53,66 @@ import {
   PanelRightOpen,
   Pencil,
   Plus,
+  SquarePen,
   Quote,
   RefreshCw,
   Save,
   Search,
   Settings2,
   Sigma,
-  SlidersHorizontal,
   Strikethrough,
-  Sun,
   Table2,
   Trash2,
   Underline,
+  Workflow,
   X,
 } from 'lucide-react';
-import { analyzeMarkdown, splitFrontmatter } from './markdown-meta';
-import { createDocumentSaver, normalizeViewOverrides, openSnapshot, serializeDocument, relocatedPath } from './document-session';
-import { BlockMath, InlineMath } from './live-math';
+import { useDocumentMetrics, usePreviewText } from './use-document-metrics';
+import { normalizeViewOverrides, readDocumentView, writeDocumentView } from './document-session';
+import { countWords, isLargeNote, preserveLineEndings } from './markdown-meta';
+import { NoteTasks, NoteTable, ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits } from './rich-markdown';
+import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import './styles.css';
+import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog } from './dialogs';
 
-const LazyMarkdownPreview = lazy(() => import('./markdown-preview'));
+
+import { FindBar } from './find-bar';
+import { TableDialog, TableTools } from './table-tools';
+import './writing-tools.css';
+import { RevisionDialog } from './revisions';
+import './workspace.css';
+import './features.css';
+import './studio.css';
+import { useAppearance } from './appearance';
+import { CodeFeatures } from './code-blocks';
+import { DiagramDialog } from './diagram-dialog';
+import { fillDiagrams } from './diagrams';
+import { languageName } from './highlight';
+import { ShortcutContext, useShortcuts } from './shortcuts';
+import { bindingsFor, defaults, keyCombo } from './shortcut-map';
+import { emptyNavigation, remapNavigation, visitDocument } from './document-navigation';
+import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
+import { blockIndex, partAt } from './block-index';
+import { syntaxStatus, toggleSyntax } from './code-paint';
+import { BlockLayout, WindowTaskItem, blockLayout, syncBlocks, watchBlocks } from './block-layout';
+import { savePayload } from './save-patch';
+import { ReadingBar } from './reading-bar';
+import { readPosition, restorePosition } from './reading-position';
+import { ImageSizeDialog } from './image-size.jsx';
+import { sizedReference } from './image-size.js';
+import { clearImages, fillImages } from './images';
+import { DocumentTabs, TabActions, SelectionTools, Inspector } from './workspace-tools';
+import { LinkPanel, KnowledgeGraph } from './knowledge';
+import { useLinks } from './use-links';
+import { markdownTarget } from './wiki';
+import { fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
+
+const MarkdownPreview = lazy(() => import('./markdown-preview'));
+const SourcePane = lazy(() => import('./source-pane'));
+
 
 const DEFAULT_PREFERENCES = {
-  theme: 'dark',
+  theme: 'light',
   font: 'sans',
   textSize: 'normal',
   lineWidth: 'standard',
@@ -82,11 +127,12 @@ const SLASH_COMMANDS = [
   { id: 'numbered', label: '有序列表', detail: '步骤列表', icon: ListOrdered },
   { id: 'tasks', label: '待办清单', detail: '可勾选项目', icon: ListChecks },
   { id: 'quote', label: '引用', detail: '引用内容', icon: Quote },
-  { id: 'code', label: '代码块', detail: '代码片段', icon: Code2 },
+  { id: 'mermaid', label: '插入图表', detail: 'Mermaid 流程图、时序图等', icon: Workflow },
+  { id: 'code', label: '代码块', detail: '代码片段', icon: SquareCode },
   { id: 'inline-code', label: '行内代码', detail: '突出显示一小段代码', icon: Code2 },
   { id: 'math', label: '数学公式', detail: '插入块级 LaTeX 公式', icon: Sigma },
   { id: 'rule', label: '分隔线', detail: '插入一条水平分隔线', icon: Minus },
-  { id: 'table', label: '表格', detail: '三列三行表格', icon: Table2 },
+  { id: 'table', label: '表格', detail: '选择行数和列数', icon: Table2 },
 ];
 
 const CODE_BLOCK_LANGUAGES = [
@@ -106,6 +152,8 @@ const CODE_BLOCK_LANGUAGES = [
   ['cpp', 'C++'],
   ['csharp', 'C#'],
   ['sql', 'SQL'],
+  ['go', 'Go'],
+  ['rust', 'Rust'],
   ['yaml', 'YAML'],
   ['xml', 'XML'],
   ['mermaid', 'Mermaid'],
@@ -118,11 +166,6 @@ function classNames(...values) {
   return values.filter(Boolean).join(' ');
 }
 
-function fileStem(relativePath) {
-  const leaf = (relativePath || '').split('/').pop() || 'Untitled';
-  return leaf.replace(/\.(md|markdown)$/i, '');
-}
-
 function parentPath(relativePath) {
   const parts = (relativePath || '').split('/');
   parts.pop();
@@ -133,12 +176,6 @@ function pageChildrenPath(relativePath) {
   const parent = parentPath(relativePath);
   const folder = fileStem(relativePath);
   return parent ? `${parent}/${folder}` : folder;
-}
-
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-function formatDate(value) {
-  return value ? dateFormat.format(value) : '尚未保存';
 }
 
 function normalizeName(value, extension = '.md') {
@@ -193,8 +230,15 @@ function expandAncestors(relativePath) {
 
 function filterTree(node, query) {
   if (!node || !query) return node;
+  const normalized = query.toLowerCase();
+  if (node.kind === 'file') {
+    const children = (node.children || []).map((child) => filterTree(child, query)).filter(Boolean);
+    return node.name.toLowerCase().includes(normalized) || children.length ? { ...node, children } : null;
+  }
   const children = (node.children || []).map((child) => filterTree(child, query)).filter(Boolean);
-  if (!node.relativePath || node.name.toLowerCase().includes(query) || children.length) return { ...node, children };
+  if (!node.relativePath || node.name.toLowerCase().includes(normalized) || children.length) {
+    return { ...node, children };
+  }
   return null;
 }
 
@@ -208,6 +252,57 @@ function blockLinkInteraction(event) {
   return true;
 }
 
+function withNonCodeMarkdownParts(markdown, transform) {
+  return String(markdown || '').split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g).map((part, index) => (index % 2 ? part : transform(part))).join('');
+}
+
+function mathFingerprint(value) {
+  // Markdown parsers may consume escapes before punctuation. Compare formulas in that normalized form.
+  return String(value || '').replace(/\\\\/g, '\\').replace(/\\_/g, '_').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
+}
+
+function preserveUnchangedMath(previousMarkdown, nextMarkdown) {
+  if (!previousMarkdown.includes('$')) return nextMarkdown;
+  const blockPattern = /\$\$([\s\S]*?)\$\$/g;
+  const inlinePattern = /(?<!\\)\$(?!\$)([^\r\n$]+?)(?<!\\)\$(?!\$)/g;
+  const originalBlocks = new Map();
+  const originalInline = new Map();
+
+  withNonCodeMarkdownParts(previousMarkdown, (part) => {
+    for (const match of part.matchAll(blockPattern)) {
+      const key = mathFingerprint(match[1]);
+      const entries = originalBlocks.get(key) || [];
+      entries.push(match[0]);
+      originalBlocks.set(key, entries);
+    }
+    for (const match of part.matchAll(inlinePattern)) {
+      const key = mathFingerprint(match[1]);
+      const entries = originalInline.get(key) || [];
+      entries.push(match[0]);
+      originalInline.set(key, entries);
+    }
+    return part;
+  });
+
+  return withNonCodeMarkdownParts(nextMarkdown, (part) => {
+    // The Markdown extension represents unsupported display math as a plain paragraph.
+    // Restore an unchanged paragraph to its original $$ block before saving.
+    const paragraphs = part.split(/(\r?\n[ \t]*\r?\n)/);
+    for (let index = 0; index < paragraphs.length; index += 2) {
+      const entries = originalBlocks.get(mathFingerprint(paragraphs[index]));
+      if (entries?.length) paragraphs[index] = entries.shift();
+    }
+
+    return paragraphs.join('').replace(inlinePattern, (source, formula) => {
+      const entries = originalInline.get(mathFingerprint(formula));
+      return entries?.length ? entries.shift() : source;
+    }).replace(blockPattern, (source, formula) => {
+      const entries = originalBlocks.get(mathFingerprint(formula));
+      return entries?.length ? entries.shift() : source;
+    });
+  });
+}
+
 function currentCodeBlock(editor) {
   const { selection, doc } = editor.state;
   for (let depth = selection.$from.depth; depth > 0; depth -= 1) {
@@ -218,45 +313,108 @@ function currentCodeBlock(editor) {
   return selectedNode?.type.name === 'codeBlock' ? selectedNode : null;
 }
 
-function App() {
-  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+// Long-lived callbacks must not capture an App render, which also contains
+// the outgoing editor and its entire document during a file switch.
+const richEditorProps = {
+  attributes: { class: 'editor-content', spellcheck: 'true' },
+  handleDOMEvents: {
+    click: (_view, event) => blockLinkInteraction(event),
+    auxclick: (_view, event) => blockLinkInteraction(event),
+    contextmenu: (_view, event) => blockLinkInteraction(event),
+  },
+};
+
+function imageContext(vault, note) {
+  return () => vault.current?.singleFile ? null : {
+    root: vault.current?.rootPath, note: note.current?.relativePath,
+  };
+}
+
+// Mount Tiptap only for a real rich-text session. A source-only or empty
+// workspace should not allocate an editor, its plugins or an undo history.
+function RichSession({ options, onReady }) {
+  // The session key owns content. Avoid reapplying the original Markdown
+  // string to the already-parsed editor on every toolbar or outline update.
+  const editor = useEditor(options, [options.extensions]);
+  useLayoutEffect(() => {
+    onReady(editor);
+    return () => onReady(null);
+  }, [editor, onReady]);
+  return null;
+}
+
+// The tree can contain thousands of rows. Keep handlers stable while always
+// dispatching through the most recently committed workspace state.
+function useTreeActions(actions) {
+  const latest = useRef(actions);
+  useLayoutEffect(() => { latest.current = actions; });
+  const [handlers] = useState(() => Object.fromEntries(Object.keys(actions).map((name) =>
+    [name, (...args) => latest.current[name](...args)])));
+  return handlers;
+}
+
+function App({ initialPreferences, startupError }) {
+  const [preferences, setPreferences] = useState(initialPreferences);
+  useAppearance(preferences);
+  const shortcuts = useMemo(() => bindingsFor(preferences.shortcuts), [preferences.shortcuts]);
   const [vault, setVault] = useState(null);
   const [activeDocument, setActiveDocument] = useState(null);
-  const [titleDraft, setTitleDraft] = useState('');
+  const { network, push: updateLinks } = useLinks(vault, activeDocument);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [wikiPicker, setWikiPicker] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [pageChoices, setPageChoices] = useState(null);
+  const [tabs, setTabs] = useState([]);
+  const [navigation, setNavigation] = useState(emptyNavigation);
+  const backPath = navigation.back.at(-1);
+  const forwardPath = navigation.forward.at(-1);
+  const positions = useRef(new Map());
+  const captureRef = useRef(null);
+  const pendingPosition = useRef(null);
+  const [currentHeading, setCurrentHeading] = useState(0);
+  const contentRef = useRef(null);
+  const jumpingToHeading = useRef(false);
+  const requestRef = useRef(0);
   const [selectedFolder, setSelectedFolder] = useState('');
   const [expandedFolders, setExpandedFolders] = useState(new Set(['']));
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [mode, setMode] = useState('live');
+  const preferredMode = useRef('live');
+  const [source, setSource] = useState(null);
+  const [syncScroll, setSyncScroll] = useState(true);
+  const following = useRef(new WeakMap());
+  const nextFind = useRef(null);
+  const pendingHeading = useRef(null);
+  const [findRequest, setFindRequest] = useState(null);
+  const [focusMode, setFocusMode] = useState(false);
+  const [diagramDraft, setDiagramDraft] = useState(null);
+  const [imageSizing, setImageSizing] = useState(null);
+  const [tableDialog, setTableDialog] = useState(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState('');
   const [nodeMenu, setNodeMenu] = useState(null);
   const [nameDialog, setNameDialog] = useState(null);
-  const [confirmDialog, setConfirmDialog] = useState(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
-  const [linkDraft, setLinkDraft] = useState({ url: '', text: '' });
+  const [formulaDialog, setFormulaDialog] = useState(null);
+  const [linkDraft, setLinkDraft] = useState(null);
   const [saveState, setSaveState] = useState('idle');
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState(startupError);
+  const [sourceSelection, setSourceSelection] = useState('');
   const [editorTick, setEditorTick] = useState(0);
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
   const vaultRef = useRef(vault);
   const documentRef = useRef(activeDocument);
-  const openIdRef = useRef(0);
-  const sourceRef = useRef(null);
-  const previewRef = useRef(null);
-  const [saver] = useState(() => createDocumentSaver({
-    current: () => documentRef.current,
-    update: showDocument,
-    write: (...args) => desktop.writeDocument(...args),
-    setState: setSaveState,
-    onError: (error) => setToast(error.message || '保存失败，请另存为副本。'),
-  }));
+  const saveTimerRef = useRef();
+  const diskRef = useRef(null);
+  const [revisionView, setRevisionView] = useState(null);
+  const [conflict, setConflict] = useState(null);
+  const saveChainRef = useRef(Promise.resolve());
   const linkSelectionRef = useRef(null);
-  const titleInputRef = useRef(null);
+  const imageInput = useRef(null);
+  const richBaseline = useRef(null);
   const openRequestChainRef = useRef(Promise.resolve());
   const closingRef = useRef(false);
   const fileDialogOpenRef = useRef(false);
@@ -264,62 +422,104 @@ function App() {
   const saveAsActiveRef = useRef(false);
 
   const activeMarkdown = activeDocument?.content || '';
-  const deferredMarkdown = useDeferredValue(activeMarkdown);
+  // A deferred value from a different file must not reach the new editor.
+  const deferredDocument = useDeferredValue(activeDocument);
+  const deferredMarkdown = deferredDocument?.session === activeDocument?.session && !activeDocument?.large
+    ? deferredDocument?.content || '' : activeMarkdown;
   const activeView = effectiveDocumentView(activeDocument, preferences);
+  const sourceMode = mode === 'edit' || mode === 'split';
   const previewEnabled = mode === 'split' || mode === 'preview';
-  const previewMarkdown = previewEnabled ? deferredMarkdown : '';
-  const { headings, words } = useMemo(() => analyzeMarkdown(deferredMarkdown), [deferredMarkdown]);
-  const sourceMode = mode === 'source';
-  const { frontmatter, body } = useMemo(() => splitFrontmatter(activeMarkdown), [activeMarkdown]);
-  const visibleTree = useMemo(() => filterTree(vault?.tree, searchQuery.trim().toLowerCase()), [vault, searchQuery]);
+  const large = Boolean(activeDocument?.large);
+  // Keep the undo stack on a round trip through read-only preview. Opening
+  // preview directly from source must still skip the rich editor entirely.
+  const previewFromRich = useRef(null);
+  const mountRich = activeDocument && !sourceMode && (mode === 'live' || previewFromRich.current === activeDocument.session);
+  const initialRichText = useMemo(() => mountRich ? String(activeMarkdown) : '', [activeDocument?.session, mountRich]);
+  const documentBlocks = useMemo(() => large && mountRich ? indexedMarkdownBlock(initialRichText) : MarkdownBlock,
+    [activeDocument?.session, large, mountRich, initialRichText]);
+  const previewMarkdown = usePreviewText(activeDocument?.session, previewEnabled ? deferredMarkdown : '', large && mode === 'split');
+  const { headings, words, failed: metricsFailed, outdated } = useDocumentMetrics(activeDocument?.session,
+    large ? activeMarkdown : deferredMarkdown, large);
+  const visibleTree = useMemo(() => filterTree(vault?.tree, searchQuery.trim()), [vault, searchQuery]);
   const activePageNode = useMemo(() => findTreeNode(vault?.tree, activeDocument?.relativePath), [vault, activeDocument?.relativePath]);
   const filteredSlashCommands = useMemo(
     () => SLASH_COMMANDS.filter((item) => `${item.id} ${item.label} ${item.detail}`.toLowerCase().includes(slashQuery)),
     [slashQuery],
   );
 
-  // A new editor on each file or source-mode transition keeps undo histories separate.
-  const editor = useEditor({
-    extensions: [
+  const paged = large && mountRich;
+  const [richEditor, setRichEditor] = useState(null);
+  const editor = mountRich ? richEditor : null;
+  const extensions = useMemo(() => !mountRich ? [] : [
+      ImageParagraph,
+      BlockLayout,
+      ...(paged ? [LongDocument, LayoutPage] : []),
       StarterKit.configure({
+        document: paged ? false : {},
+        paragraph: false,
         heading: { levels: [1, 2, 3, 4, 5, 6] },
-        codeBlock: { enableTabIndentation: true, tabSize: 2 },
+        codeBlock: false,
         link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
         // Keep a writable paragraph after atom nodes such as display math.
-        trailingNode: { node: 'paragraph' },
+        trailingNode: paged ? false : { node: 'paragraph' },
       }),
-      Placeholder.configure({ placeholder: '开始写作，或输入 / 选择内容块…' }),
+      Placeholder.configure({ placeholder: '开始写作，或输入 / 插入内容…' }),
       Highlight,
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      Table.configure({ resizable: false }),
+      CodeFeatures.configure({ lazyMedia: large, enableTabIndentation: true, tabSize: 2, onEdit: setDiagramDraft }),
+      NoteTasks,
+      WindowTaskItem.configure({ nested: true }),
+      NoteTable.configure({ resizable: false, renderWrapper: true }),
       TableRow,
       TableHeader,
       TableCell,
-      InlineMath,
-      BlockMath,
-      Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
-    ],
-    content: sourceMode ? '' : body,
+      documentBlocks, MarkdownLiteral,
+      ImageReference.configure({
+        lazyMedia: large,
+        onResize: setImageSizing,
+        context: imageContext(vaultRef, documentRef),
+      }),
+      InlineMath.configure({ onEdit: setFormulaDialog }),
+      BlockMath.configure({ onEdit: setFormulaDialog }),
+      (paged ? PagedMarkdown : Markdown).configure({ markedOptions: { gfm: true, breaks: false } }),
+    ], [mountRich, paged, large, documentBlocks]);
+  const richOptions = {
+    extensions,
+    content: initialRichText,
     contentType: 'markdown',
-    editorProps: {
-      attributes: { class: 'editor-content', spellcheck: 'true' },
-      handleDOMEvents: {
-        click: (_view, event) => blockLinkInteraction(event),
-        auxclick: (_view, event) => blockLinkInteraction(event),
-        contextmenu: (_view, event) => blockLinkInteraction(event),
-      },
-    },
-    onUpdate: ({ editor: updatedEditor }) => {
-      if (sourceMode || documentRef.current?.id !== activeDocument?.id) return;
-      const separator = frontmatter && !frontmatter.endsWith('\n') ? '\n' : '';
-      updateContent(frontmatter + separator + updatedEditor.getMarkdown());
+    editorProps: richEditorProps,
+    onUpdate: ({ editor: updatedEditor, transaction }) => {
+      const current = documentRef.current;
+      if (!current || current.session !== activeDocument?.session || mode !== 'live') return;
+      // Serialization can normalize whitespace and list markers. An undo back
+      // to the original tree should restore the original bytes instead.
+      if (richBaseline.current?.editor !== updatedEditor) {
+        const text = String(current.content);
+        richBaseline.current = { editor: updatedEditor, doc: transaction.before, text,
+          mapping: updatedEditor.storage.markdownBlock.mapping };
+      }
+      const baseline = richBaseline.current;
+      const { doc } = updatedEditor.state;
+      if (current.large) {
+        // Preserve the last materialized formula spelling without retaining a
+        // chain of draft snapshots. Formula dialog edits are explicit commits.
+        const explicit = transaction.getMeta('formulaEdit');
+        const previous = typeof current.content === 'string' ? current.content : current.content.formulaSource;
+        const draft = richSnapshot(doc, updatedEditor.markdown, baseline, previous, explicit ? null : preserveUnchangedMath);
+        changeContent(explicit ? String(draft) : draft);
+      } else if (doc.eq(baseline.doc)) {
+        changeContent(baseline.text);
+      } else {
+        const markdown = serializeEdits(doc, updatedEditor.markdown, baseline);
+        const next = transaction.getMeta('formulaEdit') ? markdown : preserveUnchangedMath(String(current.content), markdown);
+        changeContent(preserveLineEndings(baseline.text, next));
+      }
       setEditorTick((tick) => tick + 1);
+      if (transaction.getMeta('findReplace')) return;
 
       const selection = updatedEditor.state.selection;
       const line = selection.$from.parent.textContent.slice(0, selection.$from.parentOffset);
       const match = /\/([a-zA-Z]*)$/.exec(line);
-      if (match && !updatedEditor.isActive('codeBlock') && match.index === 0) {
+      if (match && !updatedEditor.isActive('codeBlock') && !updatedEditor.isActive('table') && !/\S\/[a-zA-Z]*$/.test(line)) {
         setSlashQuery(match[1].toLowerCase());
         setSlashOpen(true);
       } else {
@@ -327,38 +527,150 @@ function App() {
       }
     },
     onSelectionUpdate: () => setEditorTick((tick) => tick + 1),
-  }, [activeDocument?.id, sourceMode]);
+  };
 
-  function showDocument(next) {
-    documentRef.current = next;
-    setActiveDocument(next);
+  useEffect(() => {
+    if (!mountRich) richBaseline.current = null;
+  }, [mountRich]);
+
+  useLayoutEffect(() => {
+    if (mode === 'live' && paged) return connectPages(editor, contentRef.current);
+  }, [editor, mode, paged]);
+
+  useLayoutEffect(() => {
+    if (mode === 'live') return watchBlocks(editor, contentRef.current);
+  }, [editor, mode]);
+
+  captureRef.current = () => {
+    if (!contentRef.current || !activeDocument) return;
+    const anchor = pendingPosition.current || readPosition(contentRef.current, headings, source);
+    positions.current.set(activeDocument.relativePath, anchor);
+  };
+
+  function switchMode(next) {
+    if (next === mode) return;
+    captureRef.current();
+    pendingPosition.current = positions.current.get(activeDocument.relativePath);
+    if (next !== 'edit' && next !== 'split') setSourceSelection('');
+    previewFromRich.current = mode === 'live' && next === 'preview' ? activeDocument.session : null;
+    if (!large) preferredMode.current = next;
+    setMode(next);
+    setSlashOpen(false);
   }
 
-  function updateContent(content) {
+  useLayoutEffect(() => {
+    const root = contentRef.current;
+    if (!root) return;
+    const anchor = pendingPosition.current;
+    if (!anchor) return;
+    if (sourceMode && !source) return;
+    if (findRequest && root.closest('.writing-area')?.querySelector('.find-field input')?.value) {
+      pendingPosition.current = null;
+      return;
+    }
+    let frame;
+    let stopped = false;
+    const restore = () => {
+      if (stopped || pendingPosition.current !== anchor) return;
+      const waitingForPreview = anchor.ratio !== 0 && root.querySelector('.markdown-preview[aria-busy="true"]');
+      if (waitingForPreview || (mode === 'live' && !root.querySelector('.editor-content'))) {
+        frame = requestAnimationFrame(restore);
+        return;
+      }
+      pendingPosition.current = null;
+      jumpingToHeading.current = true;
+      restorePosition(root, anchor, headings, source);
+      setCurrentHeading(Math.max(0, anchor.index));
+      frame = requestAnimationFrame(() => { jumpingToHeading.current = false; });
+    };
+    frame = requestAnimationFrame(restore);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      jumpingToHeading.current = false;
+    };
+  }, [mode, activeDocument?.session, source, headings]);
+
+  useLayoutEffect(() => {
+    setImageSizing(null);
+    setFindRequest(nextFind.current);
+    nextFind.current = null;
+    setSourceSelection('');
+    richBaseline.current = null;
+    if (!activeDocument) {
+      clearImages();
+      diskRef.current = null;
+      setFocusMode(false);
+    }
+  }, [activeDocument?.session]);
+
+  function trackReadingPosition(event) {
+    const viewport = event.target;
+    if (mode === 'live' && viewport === contentRef.current) syncBlocks(editor, viewport);
+    const pages = paged && mode === 'live' && viewport === contentRef.current && pageController(editor?.view.dom);
+    if (pages) {
+      pages.sync();
+      if (!jumpingToHeading.current) setCurrentHeading(pages.currentHeading());
+      return;
+    }
+    if (jumpingToHeading.current) return;
+    const fromSource = viewport.matches('.cm-scroller');
+    const fromPreview = viewport.matches('.mode-split .markdown-preview');
+    if (mode === 'split' && syncScroll && (fromSource || fromPreview)) {
+      const expected = following.current.get(viewport);
+      following.current.delete(viewport);
+      // Ignore the paired scroll event, including Chromium's sub-pixel rounding.
+      if (expected == null || Math.abs(viewport.scrollTop - expected) > 1) {
+        const other = contentRef.current.querySelector(fromSource ? '.markdown-preview' : '.cm-scroller');
+        const range = viewport.scrollHeight - viewport.clientHeight;
+        if (other && range > 0) {
+          other.scrollTop = viewport.scrollTop / range * (other.scrollHeight - other.clientHeight);
+          following.current.set(other, other.scrollTop);
+        }
+      }
+    }
+    if (fromSource) return;
+    if (viewport !== contentRef.current && !viewport.matches('.mode-split .markdown-preview')) return;
+    if (sourceMode && viewport === contentRef.current) return;
+    const surface = viewport.querySelector('.markdown-preview, .editor-pane:not([hidden]) .editor-content') || viewport;
+    const list = surface.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    if (!list.length) return;
+    const top = viewport.getBoundingClientRect().top + 48;
+    let index = 0;
+    let end = list.length;
+    while (index + 1 < end) {
+      const mid = (index + end) >> 1;
+      if (list[mid].getBoundingClientRect().top <= top) index = mid;
+      else end = mid;
+    }
+    if (viewport.scrollTop > 0 && viewport.scrollHeight - viewport.scrollTop <= viewport.clientHeight + 1) index = list.length - 1;
+    setCurrentHeading(index);
+  }
+
+  function changeContent(content) {
     const current = documentRef.current;
-    if (!current || current.content === content) return;
-    showDocument({ ...current, content, dirty: true });
-    saver.schedule();
+    const currentVault = vaultRef.current;
+    if (!current || !currentVault || content === current.content) return;
+    const next = { ...current, content, large: current.large || typeof content !== 'string', dirty: true };
+    documentRef.current = next;
+    setActiveDocument(next);
+    setSaveState('pending');
+    queueSave(currentVault.rootPath, current.relativePath, content, next.viewOverrides);
   }
 
   useEffect(() => {
-    if (!desktop?.isDesktop) return;
-    desktop.getPreferences().then((next) => setPreferences({ ...DEFAULT_PREFERENCES, ...next })).catch((error) => setToast(error.message));
+    function dismiss(event) {
+      if (!event.target.closest('.export-control')) setExportMenuOpen(false);
+      if (!event.target.closest('.appearance-control')) setAppearanceOpen(false);
+      if (!event.target.closest('.node-menu, .tree-more')) setNodeMenu(null);
+      if (!event.target.closest('.slash-menu')) setSlashOpen(false);
+    }
+    window.addEventListener('pointerdown', dismiss);
+    return () => window.removeEventListener('pointerdown', dismiss);
   }, []);
 
   useEffect(() => {
-    const system = window.matchMedia('(prefers-color-scheme: dark)');
-    const applyTheme = () => {
-      document.documentElement.dataset.theme = preferences.theme === 'system'
-        ? (system.matches ? 'dark' : 'light') : preferences.theme;
-    };
-    applyTheme();
-    system.addEventListener('change', applyTheme);
-    return () => system.removeEventListener('change', applyTheme);
-  }, [preferences.theme]);
-
-  useEffect(() => {
-    document.title = activeDocument ? `${fileStem(activeDocument.relativePath)} - Inkspace` : 'Inkspace';
+    document.title = activeDocument ? fileStem(activeDocument.relativePath) + ' - Inkspace' : 'Inkspace';
   }, [activeDocument?.relativePath]);
 
   useEffect(() => {
@@ -367,26 +679,26 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  useEffect(() => saver.cancelTimer, [saver]);
+  useEffect(() => () => {
+    window.clearTimeout(saveTimerRef.current);
+  }, []);
 
-  useEffect(() => {
-    if (!desktop?.onCommand) return undefined;
-    return desktop.onCommand((command, payload) => {
-      if (command === 'open-file') openFile();
-      if (command === 'open-folder') openVault();
-      if (command === 'new-note') openNameDialog('new-file', selectedFolder || parentPath(documentRef.current?.relativePath));
-      if (command === 'new-folder') openNameDialog('new-folder', selectedFolder || parentPath(documentRef.current?.relativePath));
-      if (command === 'save') saveCurrentDocument();
-      if (command === 'reload') saveCurrentDocument().then((saved) => { if (saved) window.location.reload(); });
-      if (command === 'save-as') saveDocumentAs();
-      if (command === 'reveal-active-document') revealActiveDocument();
-      if (command === 'export-markdown') exportActiveDocument('md');
-      if (command === 'export-html') exportActiveDocument('html');
-      if (command === 'export-pdf') exportActiveDocument('pdf');
-      if (command === 'open-default-app-settings') openDefaultAppSettings();
-      if (command === 'open-document-error') setToast(payload || '无法打开此 Markdown 文件。');
-    });
-  }, [vault, selectedFolder]);
+  const handleCommand = useEffectEvent((command, payload) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (command === 'open-file') openFile();
+    if (command === 'open-folder') openVault();
+    if (command === 'new-note') openNameDialog('new-file', selectedFolder || parentPath(documentRef.current?.relativePath));
+    if (command === 'new-folder') openNameDialog('new-folder', selectedFolder || parentPath(documentRef.current?.relativePath));
+    if (command === 'save') saveCurrentDocument();
+    if (command === 'save-as') saveDocumentAs();
+    if (command === 'reveal-active-document') revealActiveDocument();
+    if (command === 'export-markdown') exportActiveDocument('md');
+    if (command === 'export-html') exportActiveDocument('html');
+    if (command === 'export-pdf') exportActiveDocument('pdf');
+    if (command === 'open-default-app-settings') openDefaultAppSettings();
+    if (command === 'open-document-error') setToast(payload || '无法打开此 Markdown 文件。');
+  });
+  useEffect(() => desktop?.onCommand?.(handleCommand), []);
 
   useEffect(() => {
     if (!desktop?.onOpenDocument) return undefined;
@@ -408,61 +720,169 @@ function App() {
     if (desktop?.signalReady) desktop.signalReady();
   }, []);
 
+  function openFind(replace = false) {
+    if (!activeDocument) return;
+    const selection = window.getSelection();
+    const selected = sourceMode ? source?.selectedText()
+      : mode === 'live' && editor ? editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to, '\n')
+      : contentRef.current?.contains(selection?.anchorNode) ? selection.toString() : '';
+    const seed = selected && selected.length <= 300 && !/[\r\n]/.test(selected) ? selected : '';
+    if (replace && mode === 'preview') switchMode('edit');
+    setFindRequest({ replace, seed });
+    setSlashOpen(false);
+    setAppearanceOpen(false);
+    setExportMenuOpen(false);
+    setNodeMenu(null);
+  }
+
   useEffect(() => {
-    const handleShortcut = (event) => {
-      if (event.isComposing) return;
-      const modifier = event.ctrlKey || event.metaKey;
-      if (modifier && event.shiftKey && event.key.toLowerCase() === 'f') {
+    function handleShortcut(event) {
+      if (event.isComposing || document.querySelector('dialog[open]')) return;
+      const combo = keyCombo(event);
+      const action = Object.keys(shortcuts).find((name) => shortcuts[name] === combo);
+      const rich = mode === 'live' && editor?.isFocused && activeDocument;
+      if (!action && rich && [defaults.加粗, defaults.斜体, defaults.下划线].includes(combo)) {
+        // Suppress Tiptap's old bindings after remapping a mark.
         event.preventDefault();
-        setSearchOpen(true);
+        event.stopPropagation();
         return;
       }
-      if (modifier && event.key.toLowerCase() === 'p') {
+      if (action) {
         event.preventDefault();
-        setCommandOpen(true);
-        setCommandQuery('');
-      }
-      if (modifier && event.key.toLowerCase() === 'o') {
-        event.preventDefault();
-        if (event.shiftKey) openVault();
-        else openFile();
-        return;
-      }
-      if (modifier && event.shiftKey && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        saveDocumentAs();
-        return;
-      }
-      if (modifier && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        saveCurrentDocument();
+        event.stopPropagation();
+        if (event.repeat) return;
+        switch (action) {
+          case '打开文件': return void openFile();
+          case '打开文件夹': return void openVault();
+          case '新建文档': return newNote();
+          case '新建文件夹': return openNameDialog('new-folder', selectedFolder);
+          case '命令面板': return setCommandOpen(true);
+          case '设置': return setSettingsOpen(true);
+          case '搜索文件': if (vault && !vault.singleFile) setSearchOpen(true); return;
+          case '后退': return navigateHistory('back');
+          case '前进': return navigateHistory('forward');
+        }
+        if (!activeDocument) return;
+        switch (action) {
+          case '切换标签':
+          case '上一标签': {
+            const current = tabs.findIndex((tab) => tab.path === activeDocument.relativePath);
+            if (tabs.length > 1) openDocument(tabs[(current + (action === '上一标签' ? -1 : 1) + tabs.length) % tabs.length].path);
+            return;
+          }
+          case '关闭标签': if (!vault.singleFile) closeTab(activeDocument.relativePath); return;
+          case '保存': return void saveCurrentDocument();
+          case '另存为': return void saveDocumentAs();
+          case '导出 Markdown': return void exportActiveDocument('md');
+          case '文内查找': return openFind();
+          case '查找和替换': return openFind(true);
+          case '专注写作': return setFocusMode((value) => !value);
+          case '知识图谱': if (!vault.singleFile) setGraphOpen(true); return;
+          case '插入双链': if (!vault.singleFile && mode !== 'preview') setWikiPicker(true); return;
+          case '历史版本': return showHistory();
+          case '插入图表': if (mode === 'live') openDiagram(); return;
+          case '插入链接': if (rich) openLinkDialog(); return;
+          case '加粗': if (rich) editor.chain().focus().toggleBold().run(); return;
+          case '斜体': if (rich) editor.chain().focus().toggleItalic().run(); return;
+          case '下划线': if (rich) editor.chain().focus().toggleUnderline().run(); return;
+        }
       }
       if (event.key === 'Escape') {
-        setSearchOpen(false);
-        setNameDialog(null);
-        setConfirmDialog(null);
-        setSettingsOpen(false);
+        // The editor can consume Escape before Chromium dismisses the popover.
+        const formats = document.querySelector('.format-extras:popover-open');
+        if (formats) {
+          event.preventDefault();
+          event.stopPropagation();
+          formats.hidePopover();
+          return;
+        }
+        if (!findRequest && !nodeMenu && !slashOpen && !appearanceOpen && !exportMenuOpen) setFocusMode(false);
         setNodeMenu(null);
         setSlashOpen(false);
-        setCommandOpen(false);
         setExportMenuOpen(false);
-        setLinkDialogOpen(false);
+        setAppearanceOpen(false);
       }
     };
-    window.addEventListener('keydown', handleShortcut);
-    return () => window.removeEventListener('keydown', handleShortcut);
-  }, []);
+    window.addEventListener('keydown', handleShortcut, true);
+    return () => window.removeEventListener('keydown', handleShortcut, true);
+  });
 
-  function saveCurrentDocument() {
-    return saver.flush();
+  function queueSave(rootPath, relativePath, content, viewOverrides = {}) {
+    window.clearTimeout(saveTimerRef.current);
+    if (diskRef.current?.conflict) {
+      setSaveState('conflict');
+      return;
+    }
+    saveTimerRef.current = window.setTimeout(() => persistDocument(rootPath, relativePath, content, viewOverrides), 650);
+  }
+
+  async function persistDocument(rootPath, relativePath, content, viewOverrides = {}) {
+    if (!desktop?.writeDocument) return false;
+    const disk = diskRef.current;
+    const operation = saveChainRef.current.then(async () => {
+      if (!disk || disk !== diskRef.current) return false;
+      if (disk.conflict) {
+        setRevisionView('conflict');
+        return false;
+      }
+      try {
+        setSaveState('saving');
+        const nextText = writeDocumentView(content, viewOverrides, disk);
+        const payload = savePayload(disk.content, nextText);
+        const result = await desktop.writeDocument(rootPath, relativePath, payload, disk.revision);
+        if (result.conflict) {
+          disk.conflict = true;
+          window.clearTimeout(saveTimerRef.current);
+          const latest = await desktop.readDocument(rootPath, relativePath).catch(() => null);
+          setConflict({ disk: latest?.content });
+          setRevisionView('conflict');
+          setSaveState('conflict');
+          return false;
+        }
+        if (result.backupIssue || result.historyIssue) setToast(result.backupIssue || result.historyIssue);
+        if (vaultRef.current?.rootPath === rootPath) updateLinks.current?.(relativePath, String(content));
+        disk.content = nextText;
+        disk.revision = result.revision;
+        const current = documentRef.current;
+        if (vaultRef.current?.rootPath === rootPath && current?.relativePath === relativePath && current.content === content && JSON.stringify(current.viewOverrides || {}) === JSON.stringify(normalizeViewOverrides(viewOverrides))) {
+          const saved = { ...current, dirty: false, modifiedAt: result.modifiedAt, size: result.size,
+            savedBytes: result.incremental ? result.written : undefined };
+          documentRef.current = saved;
+          setActiveDocument(saved);
+          setSaveState('saved');
+        }
+        return true;
+      } catch {
+        setSaveState('error');
+        setToast('保存失败，编辑内容仍在。请尝试另存为。');
+        return false;
+      }
+    });
+    saveChainRef.current = operation.catch(() => false);
+    return operation;
+  }
+
+  async function saveCurrentDocument() {
+    const current = documentRef.current;
+    const currentVault = vaultRef.current;
+    if (!current || !currentVault || !current.dirty) return true;
+    window.clearTimeout(saveTimerRef.current);
+    return persistDocument(currentVault.rootPath, current.relativePath, current.content, current.viewOverrides);
+  }
+
+  async function flushPendingDocument() {
+    while (documentRef.current?.dirty) {
+      if (!(await saveCurrentDocument())) return false;
+    }
+    return true;
   }
 
   async function refreshVault() {
-    const currentVault = vaultRef.current;
-    if (!currentVault || !desktop?.listVault) return;
+    const current = vaultRef.current;
+    if (!current || current.singleFile) return;
     try {
-      const next = await desktop.listVault(currentVault.rootPath);
-      if (currentVault !== vaultRef.current) return;
+      const next = await desktop.listVault(current.rootPath);
+      if (vaultRef.current !== current) return;
       vaultRef.current = next;
       setVault(next);
     } catch (error) {
@@ -470,12 +890,61 @@ function App() {
     }
   }
 
-  async function openVault(rootPath) {
-    if (!desktop?.selectVault || vaultDialogOpenRef.current) return;
+  function resetWorkspace(next) {
+    clearImages();
+    positions.current.clear();
+    pendingPosition.current = null;
+    setTabs([]);
+    setNavigation(emptyNavigation);
+    setPageChoices(null);
+    setGraphOpen(false);
+    setWikiPicker(false);
+    diskRef.current = null;
+    setConflict(null);
+    setRevisionView(null);
+    setImageSizing(null);
+    setDiagramDraft(null);
+    vaultRef.current = next;
+    setVault(next);
+    setSearchQuery('');
+    setExpandedFolders(new Set(['']));
+    setSelectedFolder('');
+    setNodeMenu(null);
+    setNameDialog(null);
+    setFormulaDialog(null);
+    setTableDialog(null);
+    setFocusMode(false);
+    setSearchOpen(false);
+    setLinkDraft(null);
+    setSlashOpen(false);
+    setCurrentHeading(0);
+    documentRef.current = null;
+    setActiveDocument(null);
+    setSaveState('idle');
+  }
+
+  async function goHome() {
+    if (!(await flushPendingDocument())) return;
+    requestRef.current++;
+    resetWorkspace(null);
+  }
+
+  async function openVault(recent) {
+    if (vaultDialogOpenRef.current) return;
     vaultDialogOpenRef.current = true;
     try {
-      const next = typeof rootPath === 'string' ? await desktop.openRecentVault(rootPath) : await desktop.selectVault();
-      if (next) await openDocument(findFirstFile(next.tree)?.relativePath, next, { replaceVault: true });
+      const next = typeof recent === 'string' ? await desktop.openRecentVault(recent) : await desktop.selectVault();
+      if (!next) return;
+      setPreferences((prev) => ({
+        ...prev,
+        recentVaults: [next.rootPath, ...prev.recentVaults.filter((item) => item !== next.rootPath)].slice(0, 8),
+      }));
+      const first = findFirstFile(next.tree);
+      if (first) await openDocument(first.relativePath, next);
+      else if (await flushPendingDocument()) {
+        requestRef.current++;
+        resetWorkspace(next);
+      }
     } catch (error) {
       setToast(error.message || '无法打开文件夹。');
     } finally {
@@ -483,55 +952,139 @@ function App() {
     }
   }
 
-  async function openDocument(relativePath, sourceVault = vaultRef.current, options = {}) {
-    if (!sourceVault || !desktop?.readDocument) return false;
-    const requestId = ++openIdRef.current;
-    if (!options.skipSave && !(await saveCurrentDocument())) return false;
-    if (requestId !== openIdRef.current) return false;
-    const current = documentRef.current;
-    try {
-      const payload = relativePath ? await desktop.readDocument(sourceVault.rootPath, relativePath) : null;
-      if (requestId !== openIdRef.current) return false;
-      if (documentRef.current !== current) {
-        setToast('读取期间文档有新的修改，请再次打开目标页面。');
-        return false;
-      }
+  function navigateHistory(direction) {
+    const path = navigation[direction].at(-1);
+    if (path) void openDocument(path, vaultRef.current, { direction });
+  }
 
-      // Never point the editor at another folder until the new file was actually read.
-      const next = payload ? openSnapshot(sourceVault.rootPath, relativePath, payload) : null;
-      if (options.replaceVault) {
-        vaultRef.current = sourceVault;
-        setVault(sourceVault);
-        setSearchQuery('');
+  async function openDocument(relativePath, sourceVault = vaultRef.current, { savedCopy, searchTerm, direction, initialRead } = {}) {
+    if (!sourceVault) return false;
+    const request = ++requestRef.current;
+    if (savedCopy && savedCopy !== documentRef.current) return false;
+    if (!savedCopy && !(await flushPendingDocument())) return false;
+    if (request !== requestRef.current) return false;
+    const previous = documentRef.current;
+    try {
+      // A switch from a live note must read after flushing pending edits.
+      const payload = (!previous && initialRead) || await desktop.readDocument(sourceVault.rootPath, relativePath);
+      // Keep the old document paired with its own folder until the read succeeds.
+      if (request !== requestRef.current || documentRef.current !== previous) return false;
+      if (sourceVault !== vaultRef.current) resetWorkspace(sourceVault);
+      else captureRef.current?.();
+      pendingPosition.current = searchTerm ? null : positions.current.get(relativePath);
+      if (searchTerm) {
+        nextFind.current = { seed: searchTerm, replace: false };
       }
-      showDocument(next);
-      setTitleDraft(next ? fileStem(relativePath) : '');
-      setExpandedFolders((previous) => new Set([...(options.replaceVault ? [] : previous), ...expandAncestors(relativePath)]));
+      if (!sourceVault.singleFile) {
+        setNavigation((history) => visitDocument(history, relativePath, direction));
+        setTabs((list) => list.some((tab) => tab.path === relativePath)
+          ? list : [...list, { path: relativePath, pinned: false }]);
+      }
+      clearImages();
+      setConflict(null);
+      setRevisionView(null);
+      setImageSizing(null);
+      setDiagramDraft(null);
+      const parsed = readDocumentView(payload.content);
+      diskRef.current = { revision: payload.revision, content: payload.content, bom: parsed.bom, eol: parsed.eol };
+      const large = isLargeNote(parsed.content, payload.size);
+      setMode(large || searchTerm ? 'edit' : preferredMode.current);
+      const next = { session: request, large, relativePath, ...parsed, modifiedAt: payload.modifiedAt, size: payload.size, dirty: false };
+      documentRef.current = next;
+      setActiveDocument(next);
+      setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(relativePath)]));
       setSelectedFolder(parentPath(relativePath));
-      setSaveState(next ? 'saved' : 'idle');
-      setSlashOpen(false);
+      setSaveState('saved');
       setNodeMenu(null);
-      setLinkDialogOpen(false);
-      setConfirmDialog(null);
-      setNameDialog(null);
+      setSlashOpen(false);
+      setCurrentHeading(0);
       return true;
     } catch (error) {
-      if (requestId === openIdRef.current) setToast(error.message || '无法读取文件。');
+      if (direction && request === requestRef.current && /\bENOENT\b/.test(error.message)) {
+        setNavigation((history) => remapNavigation(history, (path) => path === relativePath ? null : path));
+        setToast('找不到该文档，已从浏览记录中移除。');
+        return false;
+      }
+      setToast(error.message || '无法读取文档。');
       return false;
     }
   }
 
-  function activateOpenedDocument(request, options = {}) {
-    if (!request?.vault?.rootPath || !request?.relativePath) return false;
-    return openDocument(request.relativePath, request.vault, { ...options, replaceVault: true });
+  function pinTab(path) {
+    setTabs(list => list.map(item => item.path === path ? { ...item, pinned: !item.pinned } : item)
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned)));
   }
 
-  async function openFile() {
+  async function closeTab(path) {
+    const remaining = tabs.filter((tab) => tab.path !== path);
+    if (path === activeDocument?.relativePath) {
+      const index = tabs.findIndex((tab) => tab.path === path);
+      const next = remaining[index] || remaining.at(-1);
+      if (next) {
+        if (!(await openDocument(next.path))) return;
+      } else {
+        if (!(await flushPendingDocument())) return;
+        captureRef.current();
+        requestRef.current++;
+        documentRef.current = null;
+        diskRef.current = null;
+        setNavigation((history) => visitDocument(history, null));
+        setFocusMode(false);
+        setActiveDocument(null);
+      }
+    }
+    setTabs((list) => list.filter((tab) => tab.path !== path));
+  }
+
+  function navigatePage(path) {
+    setGraphOpen(false);
+    if (path !== activeDocument?.relativePath) void openDocument(path);
+  }
+
+  function handleUnresolved({ target, wiki, ambiguous }) {
+    if (ambiguous && wiki) return openLinkedPage(target);
+    if (!wiki || target.includes('/') || nameError(target, false)) {
+      return setToast('找不到页面「' + target + '」，请检查路径或刷新文件夹。');
+    }
+    setNameDialog({ type: 'new-file', folderPath: '', node: null, value: target });
+  }
+
+  function insertWiki(path) {
+    const name = fileStem(path);
+    const duplicate = network.byName.get(name.normalize('NFC').toLowerCase())?.length > 1;
+    const target = path.includes('/') ? path.replace(/\.(md|markdown)$/i, '') : duplicate ? '/' + name : name;
+    const raw = '[[' + target + (name === target ? '' : '|' + name) + ']]';
+    if (sourceMode) source?.insert(raw);
+    else if (mode === 'live') editor.chain().focus().insertContent({ type: 'markdownLiteral', attrs: { raw } }).run();
+  }
+
+  function openLinkedPage(value, relative = false) {
+    if (relative) {
+      const target = markdownTarget(activeDocument.relativePath, value);
+      if (!target) return;
+      const file = flattenFiles(vault.tree).find((item) => item.relativePath === target);
+      if (file) return navigatePage(file.relativePath);
+      return setToast('找不到文档，请检查相对路径。');
+    }
+    const matches = pageCandidates(vault.tree, value);
+    if (matches.length === 1) {
+      if (matches[0].relativePath !== activeDocument.relativePath) openDocument(matches[0].relativePath);
+      else contentRef.current.querySelector('.markdown-preview')?.scrollIntoView({ block: 'start' });
+    } else if (matches.length) setPageChoices(matches);
+    else setToast(vault.singleFile ? '请先打开文件夹，再跳转到其他页面。' : '找不到页面「' + value + '」');
+  }
+
+  async function activateOpenedDocument(request) {
+    if (!request?.vault?.rootPath || !request.relativePath) return false;
+    return openDocument(request.relativePath, request.vault, { initialRead: request.initialRead });
+  }
+
+  async function openFile(create = false) {
     if (!desktop?.selectDocument) return;
     if (fileDialogOpenRef.current) return;
     fileDialogOpenRef.current = true;
     try {
-      const request = await desktop.selectDocument();
+      const request = create === true ? await desktop.newDocument() : await desktop.selectDocument(!vaultRef.current);
       if (!request) return;
       await activateOpenedDocument(request);
     } catch (error) {
@@ -552,69 +1105,41 @@ function App() {
   }
 
   function openNameDialog(type, folderPath = '', node = null) {
-    if (!vaultRef.current) {
-      openVault();
+    if (!vaultRef.current || vaultRef.current.singleFile) {
+      if (type === 'new-file') openFile(true);
+      else openVault();
       return;
     }
     setNodeMenu(null);
-    setNameDialog({ type, folderPath: folderPath || '', node, value: node?.name || '' });
+    setNameDialog({ type, folderPath: folderPath || '', node, value: type === 'rename' ? (node.kind === 'file' ? fileStem(node.name) : node.name) : '' });
   }
 
-  async function submitNameDialog(value) {
+  async function submitNameDialog(value, template) {
     const dialog = nameDialog;
     const currentVault = vaultRef.current;
     if (!dialog || !currentVault) return;
     const trimmed = value.trim();
     if (!trimmed) return;
 
-    try {
-      if (dialog.type === 'new-file') {
-        const result = await desktop.createDocument(currentVault.rootPath, dialog.folderPath, trimmed);
-        await refreshVault();
-        setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(result.relativePath)]));
-        await openDocument(result.relativePath);
-        setToast('已新建页面');
-      }
-      if (dialog.type === 'new-subpage') {
-        const result = await desktop.createDocument(currentVault.rootPath, dialog.folderPath, trimmed, dialog.node.relativePath);
-        await refreshVault();
-        setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(result.relativePath)]));
-        await openDocument(result.relativePath);
-        setToast('已新建子页面');
-      }
-      if (dialog.type === 'new-folder') {
-        const result = await desktop.createFolder(currentVault.rootPath, dialog.folderPath, trimmed);
-        await refreshVault();
-        setExpandedFolders((previous) => new Set([...previous, dialog.folderPath, result.relativePath]));
-        setSelectedFolder(result.relativePath);
-        setToast('已新建文件夹');
-      }
-      if (dialog.type === 'rename') {
-        await renameNodeOnDisk(dialog.node, trimmed);
-      }
-      setNameDialog(null);
-    } catch (error) {
-      setToast(error.message || 'That name cannot be used.');
+    if (dialog.type === 'new-file' || dialog.type === 'new-subpage') {
+      if (!(await flushPendingDocument())) throw new Error('保存失败，请先将文档另存为。');
+      const result = await desktop.createDocument(currentVault.rootPath, dialog.folderPath, trimmed, dialog.node?.relativePath, template);
+      await refreshVault();
+      setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(result.relativePath)]));
+      await openDocument(result.relativePath);
+      setToast(dialog.type === 'new-subpage' ? '已新建子页面' : '已新建文档');
     }
-  }
-
-  async function renameFromTitle() {
-    const current = documentRef.current;
-    if (!current || current.id !== activeDocument?.id) return;
-    if (!titleDraft.trim()) {
-      setTitleDraft(fileStem(current.relativePath));
-      return;
+    if (dialog.type === 'new-folder') {
+      const result = await desktop.createFolder(currentVault.rootPath, dialog.folderPath, trimmed);
+      await refreshVault();
+      setExpandedFolders((previous) => new Set([...previous, dialog.folderPath, result.relativePath]));
+      setSelectedFolder(result.relativePath);
+      setToast('已新建文件夹');
     }
-    const extension = /\.(md|markdown)$/i.exec(current.relativePath)?.[0] || '.md';
-    const expectedName = normalizeName(titleDraft, extension);
-    const currentName = current.relativePath.split('/').pop();
-    if (expectedName === currentName) return;
-    try {
-      await renameNodeOnDisk({ kind: 'file', relativePath: current.relativePath, name: currentName }, titleDraft);
-    } catch (error) {
-      if (documentRef.current?.id === current.id) setTitleDraft(fileStem(current.relativePath));
-      setToast(error.message || '重命名失败。');
+    if (dialog.type === 'rename') {
+      await renameNodeOnDisk(dialog.node, trimmed);
     }
+    setNameDialog(null);
   }
 
   async function renameNodeOnDisk(node, value) {
@@ -622,30 +1147,31 @@ function App() {
     if (!currentVault || !node || !desktop?.renameNode) return;
     const trimmed = value.trim();
     if (!trimmed) return;
-    const current = documentRef.current;
-    const extension = pathExtension(node.relativePath);
-    const requestedName = node.kind === 'file' ? normalizeName(trimmed, extension) : trimmed;
-    const currentName = node.relativePath.split('/').pop();
-    if (requestedName === currentName) {
-      if (current?.relativePath === node.relativePath) setTitleDraft(fileStem(node.relativePath));
-      return;
-    }
-    if (!(await saveCurrentDocument())) {
-      if (current?.relativePath === node.relativePath) setTitleDraft(fileStem(node.relativePath));
-      return;
-    }
+    if (!(await flushPendingDocument())) throw new Error('保存失败，请先将文档另存为。');
+    const requestedName = node.kind === 'file' ? normalizeName(trimmed, pathExtension(node.relativePath)) : trimmed;
+    if (requestedName === node.name) return;
     const result = await desktop.renameNode(currentVault.rootPath, node.relativePath, requestedName);
-    if (currentVault.rootPath !== vaultRef.current?.rootPath) return;
-    const latest = documentRef.current;
-    const relocate = (path) => relocatedPath(path, node, result.relativePath);
-    if (latest && relocate(latest.relativePath) !== latest.relativePath) {
-      showDocument({ ...latest, relativePath: relocate(latest.relativePath) });
-      if (latest.relativePath === node.relativePath) setTitleDraft(fileStem(result.relativePath));
+    const current = documentRef.current;
+    const before = node.kind === 'file' ? pageChildrenPath(node.relativePath) : node.relativePath;
+    const after = node.kind === 'file' ? pageChildrenPath(result.relativePath) : result.relativePath;
+    const renamed = (path) => path === node.relativePath ? result.relativePath
+      : path.startsWith(before + '/') ? after + path.slice(before.length) : path;
+    positions.current = new Map([...positions.current].map(([path, pos]) => [renamed(path), pos]));
+    setNavigation((history) => remapNavigation(history, renamed));
+    setTabs((list) => list.map((tab) => ({ ...tab, path: renamed(tab.path) })));
+    if (current?.relativePath === node.relativePath || current?.relativePath.startsWith(before + '/')) {
+      const relativePath = current.relativePath === node.relativePath
+        ? result.relativePath : after + current.relativePath.slice(before.length);
+      const next = { ...current, relativePath };
+      documentRef.current = next;
+      setActiveDocument(next);
+      setSelectedFolder(parentPath(relativePath));
+      setExpandedFolders((prev) => new Set([...prev, ...expandAncestors(relativePath)]));
+    } else if (selectedFolder === before || selectedFolder.startsWith(before + '/')) {
+      setSelectedFolder(after + selectedFolder.slice(before.length));
     }
-    setSelectedFolder(relocate);
-    setExpandedFolders((previous) => new Set([...previous].map(relocate)));
     await refreshVault();
-    setToast('已重命名');
+    setToast(result.historyIssue || '已重命名');
   }
 
   function requestRename(node) {
@@ -654,48 +1180,31 @@ function App() {
 
   function requestDelete(node) {
     setNodeMenu(null);
-    setConfirmDialog({
-      title: '移入回收站？',
-      detail: node.kind === 'folder'
-        ? `“${node.name}”中的全部文件和子文件夹都将移入回收站，包括非 Markdown 文件。`
-        : `“${node.name}”及其同名文件夹中的全部内容（包括子页面和其他文件）都将移入回收站。`,
-      action: '移入回收站',
-      node,
-    });
+    setNameDialog({ type: 'delete', node });
   }
 
-  async function confirmAction() {
-    const dialog = confirmDialog;
+  async function confirmDelete() {
+    const dialog = nameDialog;
     const currentVault = vaultRef.current;
     if (!dialog || !currentVault) return;
-    setConfirmDialog(null);
-    if (dialog.discardAndClose) {
-      saver.cancelTimer();
-      await desktop.completeClose();
-      return;
+    if (!(await flushPendingDocument())) throw new Error('保存失败，请先将文档另存为。');
+    const result = await desktop.deleteNode(currentVault.rootPath, dialog.node.relativePath);
+    const current = documentRef.current;
+    const nestedPath = dialog.node.kind === 'file' ? pageChildrenPath(dialog.node.relativePath) : dialog.node.relativePath;
+    const removed = (path) => path === dialog.node.relativePath || path.startsWith(nestedPath + '/');
+    setNavigation((history) => remapNavigation(history, (path) => removed(path) ? null : path));
+    setTabs((list) => list.filter((tab) => !removed(tab.path)));
+    for (const path of positions.current.keys()) if (removed(path)) positions.current.delete(path);
+    if (selectedFolder === nestedPath || selectedFolder.startsWith(nestedPath + '/')) setSelectedFolder('');
+    if (current && (current.relativePath === dialog.node.relativePath || current.relativePath.startsWith(nestedPath + '/'))) {
+      documentRef.current = null;
+      setActiveDocument(null);
+      setFocusMode(false);
+      setSelectedFolder('');
     }
-    if (dialog.reload) {
-      await openDocument(documentRef.current.relativePath, currentVault, { skipSave: true });
-      return;
-    }
-    if (!(await saveCurrentDocument())) return;
-    try {
-      const result = await desktop.deleteNode(currentVault.rootPath, dialog.node.relativePath);
-      if (currentVault.rootPath !== vaultRef.current?.rootPath) return;
-      const current = documentRef.current;
-      const nestedPath = dialog.node.kind === 'file' ? pageChildrenPath(dialog.node.relativePath) : dialog.node.relativePath;
-      const removed = (path) => path === dialog.node.relativePath ||
-        (!result?.subpagesKept && (path === nestedPath || path?.startsWith(nestedPath + '/')));
-      if (current && removed(current.relativePath)) {
-        showDocument(null);
-        setTitleDraft('');
-      }
-      setSelectedFolder((folder) => removed(folder) ? parentPath(dialog.node.relativePath) : folder);
-      await refreshVault();
-      setToast(result?.subpagesKept ? '页面已移入回收站，同名文件夹移动失败，已保留在原处。' : '已移入回收站');
-    } catch (error) {
-      setToast(error.message || '无法移入回收站。');
-    }
+    await refreshVault();
+    setNameDialog(null);
+    setToast(result.historyIssue || '已移至回收站');
   }
 
   async function exportActiveDocument(format = 'md') {
@@ -703,19 +1212,64 @@ function App() {
     if (!current || !desktop?.exportDocument) return;
     try {
       const label = { md: 'Markdown', html: 'HTML', pdf: 'PDF' }[format] || 'document';
-      const html = format === 'md' ? '' : (await import('./markdown')).renderMarkdown(current.content);
+      let html = '';
+      const folder = vaultRef.current;
+      if (format !== 'md') {
+        const container = document.createElement('article');
+        container.innerHTML = (await import('./markdown')).renderMarkdown(String(current.content));
+        if (!folder.singleFile) await fillImages(container, folder.rootPath, current.relativePath);
+        await fillDiagrams(container);
+        html = container.innerHTML;
+      }
       const destination = await desktop.exportDocument({
         format,
         name: current.relativePath.split('/').pop(),
         title: fileStem(current.relativePath),
-        markdown: serializeDocument(current),
+        markdown: writeDocumentView(current.content, current.viewOverrides, current),
         html,
       });
       if (destination) setToast(`已导出 ${label}`);
     } catch (error) {
-      setToast(error.message || 'Could not export this file.');
+      setToast(error.message || '无法导出此文档。');
     } finally {
       setExportMenuOpen(false);
+    }
+  }
+
+  async function showHistory() {
+    if (diskRef.current?.conflict) return setRevisionView('conflict');
+    if (await flushPendingDocument()) setRevisionView('history');
+  }
+
+  async function backupNow() {
+    const session = documentRef.current?.session;
+    if (!(await flushPendingDocument()) || session !== documentRef.current?.session || !session) {
+      throw new Error('请先处理保存冲突，再备份文档。');
+    }
+    return desktop.createBackup(vaultRef.current.rootPath, documentRef.current.relativePath, diskRef.current.revision);
+  }
+
+  async function saveRevisionCopy(contents) {
+    const current = documentRef.current;
+    const folder = vaultRef.current;
+    if (!diskRef.current.conflict && !(await flushPendingDocument())) return;
+    const copy = await desktop.saveDocumentAs(folder.rootPath, current.relativePath, contents, true);
+    if (!copy) return;
+    if (diskRef.current.conflict && current === documentRef.current) {
+      const opened = await openDocument(copy.relativePath, copy.vault, { savedCopy: current });
+      if (!opened) throw new Error('副本已写入，未能打开。');
+    } else {
+      setRevisionView(null);
+      await refreshVault();
+    }
+    setToast('已另存副本 · ' + copy.relativePath);
+    return true;
+  }
+
+  async function reloadFromDisk() {
+    const current = documentRef.current;
+    if (!(await openDocument(current.relativePath, vaultRef.current, { savedCopy: current }))) {
+      throw new Error('读取失败，已保留当前草稿。');
     }
   }
 
@@ -723,23 +1277,36 @@ function App() {
     if (saveAsActiveRef.current || !desktop?.saveDocumentAs) return;
     saveAsActiveRef.current = true;
 
-    saver.cancelTimer();
     try {
-      await saver.wait();
-      const current = documentRef.current;
-      if (!current) return;
-      const request = await desktop.saveDocumentAs(current.rootPath, current.relativePath, serializeDocument(current));
-      if (!request) return;
-      if (current !== documentRef.current) {
-        setToast('副本已保存。后续修改仍在当前文档中。');
+      // A copy is also a way to recover edits when normal saving has failed.
+      if (!diskRef.current?.conflict) await flushPendingDocument();
+      if (diskRef.current?.conflict) {
+        setRevisionView('conflict');
         return;
       }
-      if (await activateOpenedDocument(request, { skipSave: true })) setToast('已另存为新文件');
+      const current = documentRef.current;
+      const currentVault = vaultRef.current;
+      if (!current || !currentVault) return;
+      setSaveState('saving');
+      const request = await desktop.saveDocumentAs(
+        currentVault.rootPath,
+        current.relativePath,
+        writeDocumentView(current.content, current.viewOverrides, current),
+      );
+      if (!request) {
+        setSaveState(current.dirty ? 'error' : 'saved');
+        return;
+      }
+      if (documentRef.current === current) {
+        const opened = await openDocument(request.relativePath, request.vault, { savedCopy: current });
+        if (opened) setToast('已另存为新文件');
+        else setSaveState(current.dirty ? 'error' : 'saved');
+      }
     } catch (error) {
+      setSaveState(documentRef.current?.dirty ? 'error' : 'saved');
       setToast(error.message || '无法另存为该文件。');
     } finally {
       saveAsActiveRef.current = false;
-      saver.schedule();
     }
   }
 
@@ -767,18 +1334,13 @@ function App() {
   async function finishCloseRequest() {
     if (closingRef.current) return;
     closingRef.current = true;
-    const saved = await saveCurrentDocument();
+    const saved = await flushPendingDocument();
     if (saved) {
       await desktop?.completeClose?.();
       return;
     }
     closingRef.current = false;
-    setConfirmDialog({
-      title: '当前修改尚未保存',
-      detail: '取消关闭可继续编辑或另存副本。强制关闭将丢失未保存的修改。',
-      action: '放弃修改并关闭',
-      discardAndClose: true,
-    });
+    setToast('保存失败，窗口未关闭。请修正后再试。');
   }
 
   async function revealNode(node) {
@@ -786,14 +1348,14 @@ function App() {
     try {
       await desktop.reveal(vaultRef.current.rootPath, node.relativePath);
     } catch (error) {
-      setToast(error.message || 'Could not reveal this item.');
+      setToast(error.message || '无法显示此项目。');
     }
     setNodeMenu(null);
   }
 
   function updatePreferences(changes) {
     setPreferences((previous) => ({ ...previous, ...changes }));
-    desktop?.savePreferences(changes).catch((error) => setToast(error.message || 'Could not save settings.'));
+    desktop?.savePreferences(changes).catch((error) => setToast(error.message || '无法保存设置。'));
   }
 
   function updateDocumentView(changes) {
@@ -805,12 +1367,52 @@ function App() {
       if (preferences[key] === value) delete overrides[key];
       else overrides[key] = value;
     }
-    showDocument({ ...current, viewOverrides: normalizeViewOverrides(overrides), dirty: true });
-    saver.schedule();
+    const viewOverrides = normalizeViewOverrides(overrides);
+    if (JSON.stringify(current.viewOverrides || {}) === JSON.stringify(viewOverrides)) return;
+    const next = { ...current, viewOverrides, dirty: true };
+    documentRef.current = next;
+    setActiveDocument(next);
+    setSaveState('pending');
+    queueSave(currentVault.rootPath, next.relativePath, next.content, next.viewOverrides);
+  }
+
+  function openDiagram(slash = false) {
+    if (!editor || editor.isDestroyed || mode !== 'live') return;
+    if (editor.isActive('table')) return setToast('请在表格外插入图表。');
+    setSlashOpen(false);
+    const { $from, from, to } = editor.state.selection;
+    const block = currentCodeBlock(editor);
+    if (block) {
+      const pos = $from.parent === block ? $from.before() : from;
+      const end = pos + block.nodeSize;
+      if (languageName(block.attrs.language) === 'mermaid') {
+        setDiagramDraft({ from: pos, to: end, text: block.textContent });
+      } else setDiagramDraft({ from: end, to: end });
+    } else setDiagramDraft({ from: slash ? from - slashQuery.length - 1 : from, to });
+  }
+
+  function applyDiagram(text) {
+    const { from, to } = diagramDraft;
+    setDiagramDraft(null);
+    const attrs = diagramDraft.text != null ? editor.state.doc.nodeAt(from)?.attrs : { language: 'mermaid' };
+    editor.chain().focus().insertContentAt({ from, to }, {
+      type: 'codeBlock', attrs, content: [{ type: 'text', text }],
+    }).run();
   }
 
   function runSlashCommand(command) {
+    if (command.id === 'mermaid') return openDiagram(true);
     if (!editor) return;
+    if (command.id === 'table') {
+      setSlashOpen(false);
+      setTableDialog('slash');
+      return;
+    }
+    if (command.id === 'math') {
+      setSlashOpen(false);
+      setFormulaDialog({ type: 'blockMath', slash: true });
+      return;
+    }
     const selection = editor.state.selection;
     const before = selection.$from.parent.textContent.slice(0, selection.$from.parentOffset);
     const slash = /\/[a-zA-Z]*$/.exec(before);
@@ -826,9 +1428,7 @@ function App() {
     if (command.id === 'quote') chain.toggleBlockquote().run();
     if (command.id === 'code') chain.toggleCodeBlock().run();
     if (command.id === 'inline-code') chain.toggleCode().run();
-    if (command.id === 'math') chain.insertContent({ type: 'blockMath', attrs: { formula: 'x^2' } }).run();
     if (command.id === 'rule') chain.setHorizontalRule().run();
-    if (command.id === 'table') chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
     setSlashOpen(false);
   }
 
@@ -857,28 +1457,105 @@ function App() {
     }
   }
 
+  function applyTable(rows, cols) {
+    const chain = editor.chain().focus();
+    if (tableDialog === 'delete') chain.deleteTable().run();
+    else {
+      if (tableDialog === 'slash') {
+        const { from } = editor.state.selection;
+        chain.deleteRange({ from: from - slashQuery.length - 1, to: from });
+      }
+      chain.insertTable({ rows, cols, withHeaderRow: true }).run();
+    }
+    setTableDialog(null);
+  }
+
+  function applyFormula(formula, type) {
+    const { pos, slash } = formulaDialog;
+    const chain = editor.chain().focus().setMeta('formulaEdit', true);
+    if (slash) {
+      const { from } = editor.state.selection;
+      chain.deleteRange({ from: from - slashQuery.length - 1, to: from });
+    }
+    if (pos == null) chain.insertContent({ type, attrs: { formula } }).run();
+    else chain.setNodeSelection(pos).updateAttributes(type, { formula }).run();
+    setFormulaDialog(null);
+  }
+
+  function resizeImage(width) {
+    const { pos, node } = imageSizing;
+    setImageSizing(null);
+    if (!editor || editor.isDestroyed || editor.state.doc.nodeAt(pos) !== node) return;
+    const { state, view } = editor;
+    const location = state.doc.resolve(pos);
+    let inTable = false;
+    for (let i = location.depth; i > 0; i--) if (location.node(i).type.name === 'table') inTable = true;
+    let raw;
+    try { raw = sizedReference(node.attrs.raw, width, inTable); }
+    catch (error) { setToast(error.message); return; }
+    view.dispatch(state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, width, raw }));
+    view.focus();
+  }
+
+  function receiveImage(event) {
+    const transfer = event.clipboardData ?? event.dataTransfer;
+    const image = [...(transfer?.files ?? [])].find((file) => file.type.startsWith('image/'));
+    if (!editor || !image) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.type === 'drop' ? editor.view.posAtCoords({ left: event.clientX, top: event.clientY }) : null;
+    void insertImage(image, target?.pos);
+  }
+
+  async function insertImage(file, position) {
+    const current = documentRef.current;
+    const folder = vaultRef.current;
+    if (!current || !folder || !editor || editor.isDestroyed) return;
+    if (folder.singleFile) {
+      setToast('请通过「打开文件夹」管理图片附件。');
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      setToast('图片不能超过 6 MB。');
+      return;
+    }
+    const before = editor.state.doc;
+    const { from, to } = editor.state.selection;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const href = await desktop.storeImage(folder.rootPath, current.relativePath, bytes);
+      if (current.session !== documentRef.current?.session || editor.isDestroyed || editor.state.doc !== before) {
+        setToast('文档已变化，图片已存放在 ' + href);
+        return;
+      }
+      const alt = file.name.replace(/\.\w+$/, '').replace(/[\[\]\\\r\n]/g, '').slice(0, 100) || '图片';
+      const raw = '![' + alt + '](' + href + ')';
+      editor.chain().focus().insertContentAt(position ?? { from, to }, {
+        type: 'imageReference', attrs: { raw, alt, href },
+      }).run();
+    } catch (error) {
+      setToast(error.message || '无法插入图片。');
+    }
+  }
+
   function openLinkDialog() {
     if (!editor) return;
+    if (editor.state.selection.empty && editor.isActive('link')) editor.commands.extendMarkRange('link');
     const { from, to } = editor.state.selection;
     const selectedText = editor.state.doc.textBetween(from, to, ' ');
     const previousCharacter = from > 0 ? editor.state.doc.textBetween(from - 1, from, '') : '';
     linkSelectionRef.current = {
       from,
       to,
-      selectedText,
       needsLeadingSpace: from === to && Boolean(previousCharacter) && !/\s/.test(previousCharacter),
     };
     setLinkDraft({ url: editor.getAttributes('link').href || '', text: selectedText });
-    setLinkDialogOpen(true);
   }
 
-  function insertLink() {
+  function insertLink(href, label) {
     if (!editor) return;
-    const rawUrl = linkDraft.url.trim();
-    if (!rawUrl) return;
-    const href = /^(https?:\/\/|mailto:)/i.test(rawUrl) ? rawUrl : 'https://' + rawUrl;
     const selection = linkSelectionRef.current;
-    const text = linkDraft.text.trim() || selection?.selectedText || href;
+    const text = label || href;
     const linkNode = { type: 'text', text, marks: [{ type: 'link', attrs: { href } }] };
     const chain = editor.chain().focus();
     if (selection && selection.from !== selection.to) {
@@ -887,7 +1564,7 @@ function App() {
       const content = selection?.needsLeadingSpace ? [{ type: 'text', text: ' ' }, linkNode] : linkNode;
       chain.insertContent(content).run();
     }
-    setLinkDialogOpen(false);
+    setLinkDraft(null);
     linkSelectionRef.current = null;
   }
 
@@ -897,217 +1574,368 @@ function App() {
     const chain = editor.chain().focus();
     if (selection) chain.setTextSelection({ from: selection.from, to: selection.to });
     chain.unsetLink().run();
-    setLinkDialogOpen(false);
+    setLinkDraft(null);
     linkSelectionRef.current = null;
   }
 
-  function focusHeading(heading, index) {
-    if (sourceMode) {
-      sourceRef.current?.focus();
-      sourceRef.current?.setSelectionRange(heading.start, heading.end);
+  function resolveHeading() {
+    const request = pendingHeading.current;
+    if (outdated || !request) return;
+    pendingHeading.current = null;
+    if (request.session !== activeDocument?.session || request.mode !== mode) return;
+    const index = headings[request.index]?.text === request.text ? request.index :
+      headings.findIndex((item) => item.text === request.text);
+    if (index >= 0) focusHeading(index);
+  }
+  useLayoutEffect(resolveHeading, [headings, outdated, activeDocument?.session, mode]);
+
+  function focusHeading(index) {
+    pendingPosition.current = null;
+    if ((outdated && sourceMode) || contentRef.current?.querySelector('.markdown-preview[aria-busy="true"]')) {
+      pendingHeading.current = { index, text: headings[index].text, session: activeDocument.session, mode };
       return;
     }
-    if (mode === 'preview') {
-      const titles = previewRef.current?.querySelectorAll('h1,h2,h3,h4,h5,h6');
-      titles?.[index]?.scrollIntoView({ block: 'center' });
-      return;
-    }
-    if (!editor) return;
-    let position = null;
-    let ordinal = 0;
-    editor.state.doc.descendants((node, pos) => {
-      if (node.type.name === 'heading' && ordinal++ === index) position = pos + 1;
-      return position === null;
-    });
-    if (position !== null) editor.chain().focus().setTextSelection(position).scrollIntoView().run();
+    const root = contentRef.current;
+    if (!root) return;
+    // An explicit jump has exact positions in both panes. Ignore the proportional scroll handler for this frame.
+    jumpingToHeading.current = true;
+    requestAnimationFrame(() => { jumpingToHeading.current = false; });
+    const container = root.querySelector(previewEnabled ? '.markdown-preview' : '.editor-content');
+    const pages = pageController(container);
+    const target = pages ? pages.heading(index, true) : container?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];
+    if (target) target.scrollIntoView({ block: 'start' });
+    if (sourceMode) source?.select(headings[index].offset);
+    setCurrentHeading(index);
   }
 
-  // Typing and moving the caret should not re-render every row in a large vault.
-  const treeView = useMemo(() => visibleTree && (
-    <VaultTree
-      node={visibleTree}
-      depth={0}
-      expandedFolders={expandedFolders}
-      forceExpanded={Boolean(searchQuery.trim())}
-      activePath={activeDocument?.relativePath}
-      selectedFolder={selectedFolder}
-      nodeMenu={nodeMenu}
-      onToggleFolder={toggleFolder}
-      onOpenFile={openDocument}
-      onOpenMenu={(node) => setNodeMenu((current) => current?.relativePath === node.relativePath ? null : node)}
-      onCreateFile={(folderPath) => openNameDialog('new-file', folderPath)}
-      onCreateFolder={(folderPath) => openNameDialog('new-folder', folderPath)}
-      onCreateSubpage={(node) => openNameDialog('new-subpage', parentPath(node.relativePath), node)}
-      onRename={requestRename}
-      onDelete={requestDelete}
-      onReveal={revealNode}
-    />
-  ), [visibleTree, expandedFolders, searchQuery, activeDocument?.relativePath, selectedFolder, nodeMenu]);
+  const liveSelection = mode === 'live' && editor && !editor.isDestroyed && !editor.state.selection.empty
+    ? editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to, ' ') : '';
+  const selectionText = sourceMode ? sourceSelection : liveSelection;
+  const selectedWords = useMemo(() => countWords(selectionText), [selectionText]);
+  const newNote = () => openNameDialog('new-file', selectedFolder || parentPath(activeDocument?.relativePath));
+  const toggleSidebar = () => updatePreferences({ sidebarOpen: !preferences.sidebarOpen });
+  const sidebarLabel = preferences.sidebarOpen ? '收起侧栏' : '展开侧栏';
+  const saveLabel = { conflict: '保存暂停', pending: '已修改', saving: '保存中', error: '保存失败', saved: '已保存' }[saveState];
 
-  const commandItems = [
-    { label: '打开文件', detail: '选择本地 Markdown 文档', keywords: 'Open file', icon: FileText, action: openFile },
-    { label: '打开文件夹', detail: '选择笔记文件夹', keywords: 'Open folder', icon: FolderOpen, action: openVault },
-    { label: '新建页面', detail: '创建 Markdown 文件', keywords: 'New note', icon: FilePlus2, action: () => openNameDialog('new-file', selectedFolder || parentPath(activeDocument?.relativePath)) },
-    { label: '新建文件夹', detail: '在工作区创建文件夹', keywords: 'New folder', icon: FolderPlus, action: () => openNameDialog('new-folder', selectedFolder || parentPath(activeDocument?.relativePath)) },
-    { label: '保存', detail: '将更改写回原文件', keywords: 'Save note', icon: Save, action: saveCurrentDocument },
-    { label: '另存为', detail: '保存到其他位置', keywords: 'Save note as', icon: Save, action: saveDocumentAs },
-    { label: '在资源管理器中显示', detail: '定位当前文档', keywords: 'Show in Explorer', icon: Folder, action: revealActiveDocument },
-    { label: '导出 Markdown', detail: '保存 Markdown 副本', keywords: 'Export Markdown', icon: Download, action: () => exportActiveDocument('md') },
-    { label: '导出 HTML', detail: '保存 HTML 网页', keywords: 'Export HTML', icon: Download, action: () => exportActiveDocument('html') },
-    { label: '导出 PDF', detail: '保存 PDF 文档', keywords: 'Export PDF', icon: Download, action: () => exportActiveDocument('pdf') },
-    { label: '设置', detail: '主题、字体和页面宽度', keywords: 'Settings', icon: Settings2, action: () => setSettingsOpen(true) },
-  ];
+  const commandItems = commandOpen ? [
+    { label: '打开文件', detail: '选择本地 Markdown 文档', icon: FileText, action: openFile },
+    { label: '打开文件夹', detail: '选择本地工作区', icon: FolderOpen, action: openVault },
+    ...(backPath ? [{ label: '后退', detail: backPath, icon: ChevronLeft, action: () => navigateHistory('back') }] : []),
+    ...(forwardPath ? [{ label: '前进', detail: forwardPath, icon: ChevronRight, action: () => navigateHistory('forward') }] : []),
+    { label: '搜索文件', requiresFolder: true, detail: '按文件名或路径查找', icon: Search, action: () => setSearchOpen(true) },
+    { label: '新建文档', detail: '创建 Markdown 文件', icon: FilePlus2, action: newNote },
+    { label: '新建文件夹', requiresFolder: true, detail: '在工作区创建文件夹', icon: FolderPlus, action: () => openNameDialog('new-folder', selectedFolder || parentPath(activeDocument?.relativePath)) },
+    { label: '文内查找', requiresDocument: true, detail: '在当前文档中查找文字', icon: Search, action: () => openFind() },
+    { label: '查找和替换', requiresDocument: true, detail: '替换当前文档中的文字', icon: Search, action: () => openFind(true) },
+    { label: focusMode ? '退出专注' : '专注写作', requiresDocument: true, detail: '切换两侧面板与格式栏', icon: Scan, action: () => setFocusMode(!focusMode) },
+    ...(mode === 'live' ? [{ label: '插入图表', requiresDocument: true, detail: '编辑 Mermaid 图表', icon: Workflow, action: () => openDiagram() }] : []),
+    { label: '知识图谱', requiresFolder: true, detail: '查看工作区页面关系', icon: Network, action: () => setGraphOpen(true) },
+    ...(activeDocument && mode !== 'preview' ? [{ label: '插入双链', requiresFolder: true, detail: '选择工作区页面', icon: FileSymlink, action: () => setWikiPicker(true) }] : []),
+    { label: '自定义主题', detail: '编辑纸张、文字与强调色', icon: Palette, action: () => setSettingsOpen('theme') },
+    { label: '自动备份', detail: '管理备份位置与恢复副本', icon: Archive, action: () => setSettingsOpen('backup') },
+    { label: '历史版本', requiresDocument: true, detail: '对比或恢复本地历史版本', icon: FileClock, action: showHistory },
+    { label: '保存', requiresDocument: true, detail: '保存到本机', icon: Save, action: saveCurrentDocument },
+    { label: '另存为', requiresDocument: true, detail: '另存到其他位置', icon: Save, action: saveDocumentAs },
+    { label: '在资源管理器中显示', requiresDocument: true, detail: '定位当前文件', icon: Folder, action: revealActiveDocument },
+    { label: '导出 Markdown', requiresDocument: true, detail: '保存 Markdown 副本', icon: Download, action: () => exportActiveDocument('md') },
+    { label: '导出 HTML', requiresDocument: true, detail: '保存 HTML 文件', icon: Download, action: () => exportActiveDocument('html') },
+    { label: '导出 PDF', requiresDocument: true, detail: '保存 PDF 文件', icon: Download, action: () => exportActiveDocument('pdf') },
+    { label: '设置', detail: '主题、字体和行宽', icon: Settings2, action: () => setSettingsOpen(true) },
+  ].filter((item) => {
+    if (item.requiresFolder) return vault && !vault.singleFile;
+    return !item.requiresDocument || activeDocument;
+  }) : [];
+
+  const treeActions = useTreeActions({
+    onToggleFolder: toggleFolder,
+    onOpenFile: openDocument,
+    onOpenMenu: (node) => setNodeMenu((current) => current?.relativePath === node.relativePath ? null : node),
+    onCreateFile: (path) => openNameDialog('new-file', path),
+    onCreateFolder: (path) => openNameDialog('new-folder', path),
+    onCreateSubpage: (node) => openNameDialog('new-subpage', parentPath(node.relativePath), node),
+    onRename: requestRename,
+    onDelete: requestDelete,
+    onReveal: revealNode,
+  });
 
   if (!desktop?.isDesktop) return <DesktopRequired />;
+  const destination = nameDialog?.type === 'new-subpage'
+    ? pageChildrenPath(nameDialog.node.relativePath) : nameDialog?.folderPath;
 
   return (
-    <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, !preferences.sidebarOpen && 'sidebar-collapsed', inspectorOpen && 'inspector-visible')}>
-      <aside className='ribbon' aria-label='工作区控制'>
-        <button className='ribbon-mark' type='button' onClick={openFile} title='打开 Markdown 文件' aria-label='打开 Markdown 文件'>I</button>
-        <div className='ribbon-actions'>
-          <button className='ribbon-button active' type='button' onClick={openFile} title='打开 Markdown 文件' aria-label='打开 Markdown 文件'><FileText size={19} /></button>
-          <button className='ribbon-button' type='button' onClick={openVault} title='打开文件夹' aria-label='打开文件夹'><FolderOpen size={19} /></button>
-          <button className='ribbon-button' type='button' onClick={() => openNameDialog('new-file', selectedFolder || parentPath(activeDocument?.relativePath))} title='新建页面' aria-label='新建页面'><FilePlus2 size={19} /></button>
-          <button className='ribbon-button' type='button' onClick={() => setSearchOpen((open) => !open)} title='搜索文件 (Ctrl+Shift+F)' aria-label='搜索文件'><Search size={19} /></button>
-          <button className='ribbon-button' type='button' onClick={() => updatePreferences({ sidebarOpen: !preferences.sidebarOpen })} title={preferences.sidebarOpen ? '收起侧栏' : '展开侧栏'} aria-label={preferences.sidebarOpen ? '收起侧栏' : '展开侧栏'}>{preferences.sidebarOpen ? <PanelLeftClose size={19} /> : <PanelLeftOpen size={19} />}</button>
-        </div>
-        <div className='ribbon-spacer' />
-        <button className='ribbon-button' type='button' onClick={() => setSettingsOpen(true)} title='设置' aria-label='设置'><Settings2 size={19} /></button>
-      </aside>
-
-      <aside className='vault-panel'>
-        <div className='vault-heading'>
-          <button className='vault-name' type='button' onClick={openVault} title={vault?.rootPath || '打开文件夹'}>
-            <FolderOpen size={17} />
-            <span>{vault?.tree?.name || '未打开文件夹'}</span>
-            <ChevronDown size={15} />
-          </button>
-          <button className='tree-action' type='button' onClick={() => openNameDialog('new-file', selectedFolder || parentPath(activeDocument?.relativePath))} title='新建页面' aria-label='新建页面'><FilePlus2 size={16} /></button>
-          <button className='tree-action' type='button' onClick={() => openNameDialog('new-folder', selectedFolder || parentPath(activeDocument?.relativePath))} title='新建文件夹' aria-label='新建文件夹'><FolderPlus size={16} /></button>
-        </div>
-        <div className='vault-path' title={vault?.rootPath || ''}>{vault?.rootPath || '选择一个 Markdown 文件或文件夹开始'}</div>
-        <div className='file-search'>
-          <Search size={15} />
-          <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder='筛选页面' aria-label='筛选页面' />
-          {searchQuery && <button type='button' onClick={() => setSearchQuery('')} aria-label='清除筛选'><X size={14} /></button>}
-        </div>
-        <div className='tree-scroll'>
-          {visibleTree?.children.length ? treeView : (
-            <div className='empty-tree'><FolderSearch size={22} /><p>{vault ? '没有匹配的 Markdown 页面。' : '打开 Markdown 文件或文件夹后，这里会显示同目录页面。'}</p><button type='button' onClick={openFile}>打开 Markdown 文件</button></div>
-          )}
-        </div>
-        <div className='vault-footer'>
-          <button type='button' onClick={refreshVault} title='刷新文件夹'><RefreshCw size={14} /> 刷新</button>
-          {vault && <button type='button' onClick={() => desktop.reveal(vault.rootPath, '')} title='在资源管理器中显示'><Folder size={14} /> 显示</button>}
-        </div>
-      </aside>
-
-      <main className='editor-workspace'>
-        {activeDocument ? (
-          <>
-            <header className='document-topbar'>
-              <div className='document-crumb'><FileText size={16} /><span>{activeDocument.relativePath}</span></div>
-              <div className='document-status'>
-                <span className={classNames('save-indicator', saveState)}>{saveState === 'saving' || saveState === 'pending' ? <RefreshCw size={14} /> : saveState === 'error' ? <X size={14} /> : <Check size={14} />}{saveState === 'saving' ? '保存中' : saveState === 'pending' ? '已修改' : saveState === 'error' ? '保存失败' : '已保存'}</span>
-                <ModeSwitch mode={mode} onChange={(next) => { setMode(next); setSlashOpen(false); }} />
-                <DocumentAppearanceControls view={activeView} onChange={updateDocumentView} />
-                <button className='top-icon' type='button' onClick={saveCurrentDocument} title='立即保存' aria-label='立即保存'><Save size={17} /></button>
-                <button className='top-icon' type='button' onClick={saveDocumentAs} title='另存为' aria-label='另存为'><Copy size={17} /></button>
-                <button className='top-icon' type='button' onClick={revealActiveDocument} title='在资源管理器中显示' aria-label='在资源管理器中显示'><FolderOpen size={17} /></button>
-                <div className='export-control'><button className='top-icon' type='button' onClick={() => setExportMenuOpen((open) => !open)} title='导出文档' aria-label='导出文档'><Download size={17} /></button>{exportMenuOpen && <div className='export-menu'><button type='button' onClick={() => exportActiveDocument('md')}>Markdown (.md)</button><button type='button' onClick={() => exportActiveDocument('html')}>HTML (.html)</button><button type='button' onClick={() => exportActiveDocument('pdf')}>PDF (.pdf)</button></div>}</div>
-                <button className='top-icon' type='button' onClick={() => setInspectorOpen((open) => !open)} title={inspectorOpen ? '隐藏大纲' : '显示大纲'} aria-label={inspectorOpen ? '隐藏大纲' : '显示大纲'}>{inspectorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
-              </div>
-            </header>
-            {activeDocument.conflict && (
-              <div className='save-conflict' role='alert'>
-                <span>原文件已被外部修改或移走，自动保存已暂停。当前编辑内容仍在此处。</span>
-                <button type='button' className='dialog-button' onClick={() => setConfirmDialog({
-                  reload: true, title: '重新读取原文件？', detail: '重新读取将放弃本页尚未保存的修改。', action: '放弃修改并重读',
-                })}>重新读取</button>
-                <button type='button' className='dialog-button primary' onClick={saveDocumentAs}>另存副本</button>
+    <ShortcutContext.Provider value={shortcuts}>
+    {mountRich && <RichSession key={activeDocument.session} options={richOptions} onReady={setRichEditor} />}
+    <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, (!preferences.sidebarOpen || focusMode) && 'sidebar-collapsed', focusMode && 'focus-mode')}>
+      {!vault ? (
+        <WelcomeScreen preferences={preferences} onNew={newNote} onOpenFile={openFile}
+          onOpenVault={openVault} onOpenRecent={openVault} onOpenDefaultAppSettings={openDefaultAppSettings}
+          onPreferences={updatePreferences} onSettings={() => setSettingsOpen(true)} />
+      ) : (
+        <>
+          <aside className="vault-panel" aria-label="工作区">
+            <div className="vault-heading">
+              <button type="button" className="home-link" onClick={goHome} title="返回首页"><Brand /></button>
+              <IconButton icon={PanelLeftClose} label={sidebarLabel} onClick={toggleSidebar} />
+            </div>
+            <div className="vault-actions">
+              <button className="new-note" type="button" onClick={newNote}>
+                <SquarePen size={17} />新建文档<kbd aria-hidden="true">{shortcuts.新建文档}</kbd>
+              </button>
+              <button type="button" onClick={openFile} title={'打开文件 (' + shortcuts.打开文件 + ')'}><FileText size={17} />打开文件</button>
+              <button type="button" onClick={openVault} title={'打开文件夹 (' + shortcuts.打开文件夹 + ')'}><FolderOpen size={17} />打开文件夹</button>
+            </div>
+            {!vault.singleFile && (
+              <div className="file-search">
+                <Search size={15} />
+                <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="筛选页面" aria-label="筛选页面" />
+                {searchQuery && <button type="button" onClick={() => setSearchQuery('')} aria-label="清除筛选"><X size={14} /></button>}
               </div>
             )}
-            <section className='document-shell' key={activeDocument.id}>
-              <div className='document-content'>
-                <div className='document-heading'>
-                  <div className='title-icon'><File size={20} /></div>
-                  <input
-                    ref={titleInputRef}
-                    className='document-title'
-                    value={titleDraft}
-                    onChange={(event) => setTitleDraft(event.target.value)}
-                    onBlur={renameFromTitle}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') { event.preventDefault(); titleInputRef.current?.blur(); }
-                      if (event.key === 'Escape') setTitleDraft(fileStem(activeDocument.relativePath));
-                    }}
-                    aria-label='文件名'
-                  />
-                  <div className='document-meta'><span title='每个汉字计 1 字，其他文字按单词计数'>{words} 字</span><span>更新于 {formatDate(activeDocument.modifiedAt)}</span></div>
-                </div>
-                {!sourceMode && mode !== 'preview' && (
-                  <EditorToolbar editor={editor} tick={editorTick} onAddLink={openLinkDialog} onCopyCode={copyActiveCodeBlock} />
-                )}
-                <div className={classNames('document-body', 'mode-' + mode)}>
-                  {sourceMode && (
-                    <textarea ref={sourceRef} className='markdown-source' aria-label='Markdown 源码'
-                      spellCheck={false} value={activeMarkdown} onChange={(event) => updateContent(event.target.value)} />
-                  )}
-                  {!sourceMode && mode !== 'preview' && (
-                    <div className={classNames('editor-pane', mode === 'live' && 'live-editor-pane')}>
-                      {frontmatter && <button className='frontmatter-source' type='button' onClick={() => setMode('source')} title='在源码模式下编辑文档属性'>{frontmatter.trim()}</button>}
-                      <EditorContent editor={editor} />
-                      {slashOpen && <SlashMenu commands={filteredSlashCommands} onRun={runSlashCommand} />}
-                    </div>
-                  )}
-                  {previewEnabled && <div ref={previewRef} className={classNames('preview-pane', mode === 'split' && 'live-preview-pane')}>
-                    {mode === 'split' && <div className='live-preview-label'><Eye size={14} /><span>实时预览</span><span className='live-preview-dot' /></div>}
-                    <PreviewSurface markdown={previewMarkdown} />
-                  </div>}
-                </div>
-                <SubpageList pages={activePageNode?.children?.filter((item) => item.kind === 'file') || []} onOpen={openDocument} onCreate={activePageNode ? () => openNameDialog('new-subpage', parentPath(activeDocument.relativePath), activePageNode) : null} />
+            <div className="vault-label">
+              <span title={vault.rootPath}>{vault.singleFile ? '当前文档' : vault.tree.name}</span>
+              {!vault.singleFile && <>
+                <IconButton icon={Network} label="知识图谱" hint={'知识图谱 (' + shortcuts.知识图谱 + ')'} onClick={() => setGraphOpen(true)} />
+                <IconButton icon={Search} label="搜索文件" hint={'搜索文件 (' + shortcuts.搜索文件 + ')'} onClick={() => setSearchOpen(true)} />
+                <IconButton icon={FolderPlus} label="新建文件夹" onClick={() => openNameDialog('new-folder', selectedFolder)} />
+                <IconButton icon={RefreshCw} label="刷新文件夹" onClick={refreshVault} />
+              </>}
+            </div>
+            <div className="tree-scroll">
+              {visibleTree.children.length ? (
+                <MemoVaultTree
+                  node={visibleTree}
+                  depth={0}
+                  expandedFolders={expandedFolders}
+                  forceExpanded={Boolean(searchQuery)}
+                  activePath={activeDocument?.relativePath}
+                  selectedFolder={selectedFolder}
+                  nodeMenu={nodeMenu}
+                  {...treeActions}
+                  onOpenMenu={vault.singleFile ? null : treeActions.onOpenMenu}
+                />
+              ) : (
+                <div className="empty-tree"><FolderSearch size={20} />{searchQuery ? '没有匹配的页面' : '文件夹中还没有页面'}</div>
+              )}
+            </div>
+            <div className="vault-footer">
+              <button type="button" onClick={() => setSettingsOpen(true)}><Settings2 size={17} />设置</button>
+              <ThemeButton theme={preferences.theme} onChange={updatePreferences} />
+              <IconButton icon={Menu} label={'命令面板 (' + shortcuts.命令面板 + ')'} onClick={() => setCommandOpen(true)} />
+            </div>
+          </aside>
+          <main className="editor-workspace">
+            <header className="document-topbar">
+              {!focusMode && !preferences.sidebarOpen && <>
+                <IconButton icon={PanelLeftOpen} label={sidebarLabel} onClick={toggleSidebar} />
+                <ThemeButton theme={preferences.theme} onChange={updatePreferences} />
+              </>}
+              {!focusMode && !vault.singleFile && (
+                <nav className="document-navigation" aria-label="文档导航">
+                  <IconButton icon={ChevronLeft} label="后退" disabled={!backPath} onClick={() => navigateHistory('back')}
+                    hint={'后退 (' + shortcuts.后退 + ')' + (backPath ? ' · ' + backPath : '')} />
+                  <IconButton icon={ChevronRight} label="前进" disabled={!forwardPath} onClick={() => navigateHistory('forward')}
+                    hint={'前进 (' + shortcuts.前进 + ')' + (forwardPath ? ' · ' + forwardPath : '')} />
+                </nav>
+              )}
+              <div className="document-crumb">
+                <FolderOpen size={16} />
+                <span title={vault.rootPath}>{vault.tree.name}</span>
+                {activeDocument && <>
+                  <ChevronRight size={14} />
+                  <button type="button" title={vault.singleFile ? '在资源管理器中显示' : '重命名文档'}
+                    onClick={() => vault.singleFile || !activePageNode ? revealActiveDocument() : requestRename(activePageNode)}>
+                    {activeDocument.relativePath}
+                  </button>
+                  {!focusMode && tabs.length === 1 && <TabActions tab={tabs[0]} onClose={closeTab} onPin={pinTab} />}
+                </>}
               </div>
-              {inspectorOpen && <Inspector headings={headings} onFocusHeading={focusHeading} document={activeDocument} />}
-            </section>
-          </>
-        ) : (
-          <WelcomeScreen preferences={preferences} onOpenFile={openFile} onOpenVault={openVault} onOpenRecent={openVault} onOpenDefaultAppSettings={openDefaultAppSettings} />
-        )}
-      </main>
+              {activeDocument && (
+                <div className="document-status">
+                  {!focusMode && <ModeSwitch mode={mode} onChange={switchMode} />}
+                  <IconButton icon={Search} label="文内查找" hint={'文内查找 (' + shortcuts.文内查找 + ')'} onClick={() => findRequest ? setFindRequest(null) : openFind()} expanded={Boolean(findRequest)} />
+                  {focusMode ? (
+                    <button type="button" className="exit-focus" title={'退出专注 (' + shortcuts.专注写作 + ')'} onClick={() => setFocusMode(false)}>
+                      <Minimize2 size={16} />退出专注 <kbd>Esc</kbd>
+                    </button>
+                  ) : <>
+                    <div className="appearance-control">
+                      <IconButton icon={Type} label="页面样式" onClick={() => setAppearanceOpen(!appearanceOpen)} expanded={appearanceOpen} />
+                      {appearanceOpen && <DocumentAppearanceControls view={activeView} onChange={updateDocumentView}
+                        customized={Boolean(Object.keys(activeDocument.viewOverrides || {}).length)}
+                        onReset={() => updateDocumentView(effectiveDocumentView(null, preferences))} />}
+                    </div>
+                    <IconButton icon={Scan} label="专注写作" hint={'专注写作 (' + shortcuts.专注写作 + ')'} onClick={() => setFocusMode(true)} />
+                    <div className="export-control">
+                      <button type="button" className="export-button" onClick={() => setExportMenuOpen(!exportMenuOpen)} aria-expanded={exportMenuOpen} aria-label="导出文档">
+                        <Download size={16} /><span>导出</span><ChevronDown size={13} />
+                      </button>
+                      {exportMenuOpen && <ExportMenu onExport={exportActiveDocument} />}
+                    </div>
+                    <IconButton icon={inspectorOpen ? PanelRightClose : PanelRightOpen}
+                      label={inspectorOpen ? '隐藏大纲' : '显示大纲'} onClick={() => setInspectorOpen(!inspectorOpen)} />
+                  </>}
+                </div>
+              )}
+            </header>
+            {!focusMode && tabs.length > 1 && <DocumentTabs tabs={tabs} active={activeDocument}
+              onOpen={openDocument} onClose={closeTab} onPin={pinTab} />}
+            {activeDocument ? (
+              <>
+                <section className={classNames('document-shell', inspectorOpen && !focusMode && 'inspector-visible')} key={activeDocument.session}>
+                  <div className="writing-area">
+                    {conflict && <div className="conflict-strip" role="alert"><FileWarning size={16} />
+                      外部文件已修改，自动保存已暂停<button onClick={() => setRevisionView('conflict')}>查看差异</button>
+                    </div>}
+                    {mode === 'live' && !focusMode && <EditorToolbar editor={editor} onTable={() => setTableDialog('new')} tick={editorTick} onAddFormula={() => setFormulaDialog({ type: 'inlineMath' })} onAddLink={openLinkDialog}
+                      onImage={() => vault.singleFile ? setToast('请通过「打开文件夹」管理图片附件。') : imageInput.current.click()}
+                      onDiagram={() => openDiagram()} onCopyCode={copyActiveCodeBlock} />}
+                    <input type="file" hidden ref={imageInput} aria-label="选择图片" accept="image/png,image/jpeg,image/gif,image/webp"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) void insertImage(file);
+                      }} />
+                    {mode === 'live' && !focusMode && editor?.isActive('table') && <TableTools editor={editor} onDelete={() => setTableDialog('delete')} />}
+                    {findRequest && <FindBar request={findRequest} mode={mode} editor={editor}
+                      markdown={String(activeMarkdown)} source={source} contentRef={contentRef} onMessage={setToast}
+                      onClose={() => setFindRequest(null)} />}
+                    {(large || (mode === 'live' && Boolean(blockLayout(editor)?.blocks.length))) && !sourceMode && !focusMode && <ReadingBar key={activeDocument.session} mode={mode} editor={editor}
+                      contentRef={contentRef} current={currentHeading} headings={headings} jump={focusHeading} />}
+                    <div className={classNames('document-content', large && !sourceMode && 'long-scroll')} ref={contentRef} onScrollCapture={trackReadingPosition}>
+                      <div className={classNames('document-body', 'mode-' + mode, large && 'long-document')}>
+                        {sourceMode && <Suspense fallback={<div className="pane-title">正在加载源码…</div>}>
+                          <SourcePane large={large} onReady={setSource} markdown={activeMarkdown} onChange={changeContent}
+                          onCursor={(offset, selected) => {
+                            setSourceSelection(selected);
+                            setCurrentHeading(Math.max(0, headings.findLastIndex((entry) => entry.offset <= offset)));
+                          }} />
+                        </Suspense>}
+                        {(mode === 'live' || (large && mountRich)) && (
+                          <div className="editor-pane" hidden={mode !== 'live'} onPasteCapture={receiveImage} onDropCapture={receiveImage}
+                            onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}>
+                            <EditorContent editor={editor} onKeyDownCapture={(event) => {
+                              const page = event.target.closest('[data-wiki-page]')?.dataset.wikiPage;
+                              if (page && (event.key === 'Enter' || event.key === ' ')) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                openLinkedPage(page);
+                              }
+                            }} onClickCapture={(event) => {
+                              const page = event.target.closest('[data-wiki-page]')?.dataset.wikiPage;
+                              if (page) { event.preventDefault(); openLinkedPage(page); }
+                            }} />
+                            {slashOpen && <SlashMenu key={slashQuery} commands={filteredSlashCommands} onRun={runSlashCommand} editor={editor} />}
+                          </div>
+                        )}
+                        {previewEnabled && <div className="preview-pane">
+                          {mode === 'split' && <div className="pane-title"><Eye size={16} />实时预览
+                            <button type="button" className="sync-scroll" aria-pressed={syncScroll} aria-label="同步滚动"
+                              title={syncScroll ? '关闭同步滚动' : '开启同步滚动'} onClick={() => setSyncScroll(!syncScroll)}>
+                              {syncScroll ? <Link2 size={16} /> : <Link2Off size={16} />}同步滚动
+                            </button>
+                          </div>}
+                          <Suspense fallback={<div className="markdown-preview" aria-busy="true">正在加载预览…</div>}>
+                            <MarkdownPreview key={activeDocument.session} onReady={resolveHeading} large={large} markdown={String(previewMarkdown)} onPage={openLinkedPage}
+                              root={vault.singleFile ? null : vault.rootPath} note={activeDocument.relativePath} />
+                          </Suspense>
+                        </div>}
+                      </div>
+                      {!focusMode && !vault.singleFile && <SubpageList pages={activePageNode?.children?.filter((item) => item.kind === 'file') || []} onOpen={openDocument}
+                        onCreate={activePageNode ? () => openNameDialog('new-subpage', parentPath(activeDocument.relativePath), activePageNode) : null} />}
+                    </div>
+                  </div>
+                  {inspectorOpen && !focusMode && <Inspector key={activeDocument.session} headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument}>
+                    {!vault.singleFile && <LinkPanel network={network} path={activeDocument.relativePath} onOpen={navigatePage}
+                      onGraph={() => setGraphOpen(true)} onMissing={handleUnresolved}
+                      onInsert={mode !== 'preview' && (() => setWikiPicker(true))} />}
+                  </Inspector>}
+                </section>
+                <footer className="status-bar">
+                  <button type="button" className={classNames('save-indicator', saveState)} onClick={saveCurrentDocument} title={'立即保存 (' + shortcuts.保存 + ')' +
+                    (saveState === 'saved' && activeDocument.savedBytes != null
+                      ? ' · 上次增量保存写入 ' + activeDocument.savedBytes.toLocaleString('zh-CN') + ' 字节' : '')}
+                    data-incremental-bytes={saveState === 'saved' ? activeDocument.savedBytes : undefined} aria-live="polite">
+                    {saveState === 'saved' ? <CircleCheck size={14} /> : saveState === 'conflict' ? <FileWarning size={14} /> : saveState === 'error' ? <X size={14} /> : <RefreshCw size={13} />}{saveLabel}
+                  </button>
+                  {large && <span className="large-indicator" title="大文档优先使用源码模式。大纲和字数在后台更新，分栏预览在输入暂停后刷新。">大文档</span>}
+                  <span>{words == null ? (metricsFailed ? '统计不可用' : '统计中…') : words + ' 字'}</span>
+                  {selectedWords > 0 && <span className="selection-count">选中 {selectedWords} 字</span>}
+                  {words != null && <span className="reading-time"><Clock3 size={13} />约 {Math.ceil(words / 400)} 分钟</span>}
+                  <span className="encoding">UTF-8</span>
+                  <button type="button" aria-label="自动备份" className="backup-button" title={preferences.backupEnabled ? '自动备份已开启' : '设置自动备份'} onClick={() => setSettingsOpen('backup')}><Archive size={14} /><span>备份</span></button>
+                  <button type="button" onClick={showHistory} title={'查看本地历史版本 (' + shortcuts.历史版本 + ')'}><FileClock size={14} />版本</button>
+                  <button type="button" onClick={saveDocumentAs} title={'另存为 (' + shortcuts.另存为 + ')'}><Copy size={13} />另存为</button>
+                  <button type="button" onClick={revealActiveDocument} title="在资源管理器中显示"><FolderOpen size={14} />文件位置</button>
+                </footer>
+              </>
+            ) : (
+              <div className="empty-workspace">
+                <div className="empty-illustration"><FileText size={63} /><FolderOpen size={86} /></div>
+                <h2>{vault.tree.name}</h2>
+                <p>{findFirstFile(vault.tree) ? '在侧栏选择页面，或新建一篇文档。' : '这里还没有 Markdown 文档。新建一篇，开始记录吧。'}</p>
+                <button className="new-note" type="button" onClick={newNote}><Plus size={16} />新建文档</button>
+              </div>
+            )}
+          </main>
+        </>
+      )}
 
-      {searchOpen && <SearchOverlay vault={vault} tree={vault?.tree} onOpenFile={openDocument} onClose={() => setSearchOpen(false)} />}
-      {commandOpen && <CommandPalette query={commandQuery} onQueryChange={setCommandQuery} commands={commandItems} onClose={() => setCommandOpen(false)} />}
-      {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences} onClose={() => setSettingsOpen(false)} />}
-      {nameDialog && <NameDialog dialog={nameDialog} onSubmit={submitNameDialog} onClose={() => setNameDialog(null)} />}
-      {confirmDialog && <ConfirmDialog dialog={confirmDialog} onConfirm={confirmAction} onClose={() => setConfirmDialog(null)} />}
-      {linkDialogOpen && <LinkDialog draft={linkDraft} onChange={setLinkDraft} onSubmit={insertLink} onRemove={removeLink} onClose={() => { setLinkDialogOpen(false); linkSelectionRef.current = null; }} />}
+      {graphOpen && vault && <KnowledgeGraph network={network} active={activeDocument?.relativePath || network.nodes.keys().next().value}
+        onOpen={navigatePage} onRefresh={refreshVault} onClose={() => setGraphOpen(false)} />}
+      {wikiPicker && activeDocument && <Picker files heading="插入双链" items={flattenFiles(vault.tree)
+        .filter((item) => item.relativePath !== activeDocument.relativePath && !/[\[\]|#]/.test(item.relativePath))
+        .map((item) => ({ label: fileStem(item.name), detail: item.relativePath, icon: FileText }))}
+        onOpenFile={insertWiki} onClose={() => setWikiPicker(false)} />}
+      {pageChoices && <Picker files heading="选择同名页面" items={pageChoices.map((item) => ({
+        label: fileStem(item.name), detail: item.relativePath, icon: FileText,
+      }))} onOpenFile={openDocument} onClose={() => setPageChoices(null)} />}
+      {searchOpen && <SearchOverlay recent={navigation.recent} tree={vault?.tree} rootPath={vault?.rootPath} active={activeDocument}
+        onOpenFile={(path, searchTerm) => openDocument(path, vaultRef.current, { searchTerm })} onClose={() => setSearchOpen(false)} />}
+      {commandOpen && <Picker items={commandItems} onClose={() => setCommandOpen(false)} />}
+      {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences} initial={settingsOpen}
+        document={activeDocument && { root: vault.rootPath, note: activeDocument.relativePath }}
+        onBackup={backupNow} onRestore={saveRevisionCopy}
+        onDefaults={openDefaultAppSettings} onClose={() => setSettingsOpen(false)} />}
+      {nameDialog && vault && <FileDialog dialog={nameDialog} location={[vault.tree.name, destination].filter(Boolean).join(' / ')}
+        onSubmit={nameDialog.type === 'delete' ? confirmDelete : submitNameDialog} onClose={() => setNameDialog(null)} />}
+      {diagramDraft && <DiagramDialog draft={diagramDraft} onApply={applyDiagram} onClose={() => setDiagramDraft(null)} />}
+      {imageSizing && <ImageSizeDialog image={imageSizing} onApply={resizeImage} onClose={() => setImageSizing(null)} />}
+      {tableDialog && <TableDialog deleting={tableDialog === 'delete'} onApply={applyTable} onClose={() => setTableDialog(null)} />}
+      {formulaDialog && <FormulaDialog initial={formulaDialog} onSubmit={applyFormula} onClose={() => setFormulaDialog(null)} />}
+      {linkDraft && <LinkDialog draft={linkDraft} onSubmit={insertLink} onRemove={removeLink}
+        onClose={() => { setLinkDraft(null); linkSelectionRef.current = null; }} />}
+      {revisionView && activeDocument && <RevisionDialog conflict={conflict}
+        path={activeDocument.relativePath} draft={writeDocumentView(activeMarkdown, activeDocument.viewOverrides, activeDocument)}
+        root={vault.rootPath} enabled={preferences.historyEnabled !== false}
+        onClose={() => setRevisionView(null)} onCopy={saveRevisionCopy} onReload={reloadFromDisk} />}
       {toast && <div className='toast' role='status'>{toast}</div>}
     </div>
+    </ShortcutContext.Provider>
   );
 }
 
 function DesktopRequired() {
   return (
-    <main className='desktop-required'>
-      <div className='desktop-required-mark'>I</div>
-      <h1>请通过 Inkspace 桌面应用打开本地文件夹。</h1>
-      <p>开发环境可运行 <code>npm run desktop</code>。</p>
+    <main className="welcome-screen desktop-required">
+      <section className="welcome-content">
+        <h1><Brand /></h1>
+        <p>请使用桌面应用打开本地文档。</p>
+        <span>从源码启动 <code>npm run desktop</code></span>
+      </section>
     </main>
   );
 }
 
-function WelcomeScreen({ preferences, onOpenFile, onOpenVault, onOpenRecent, onOpenDefaultAppSettings }) {
+function IconButton({ icon: Icon, label, onClick, expanded, hint, disabled }) {
   return (
-    <section className='welcome-screen'>
-      <div className='welcome-symbol'>I</div>
-      <h1>本地 Markdown，直接编辑并保存。</h1>
-      <p>打开单个 Markdown 文件或文件夹后，Inkspace 会直接读写磁盘上的原文件，不会上传或同步内容。</p>
-      <div className='welcome-actions'><button className='primary-command' type='button' onClick={onOpenFile}><FileText size={18} /> 打开 Markdown 文件</button><button className='secondary-command' type='button' onClick={onOpenVault}><FolderOpen size={18} /> 打开文件夹</button></div>
-      <button className='default-app-link' type='button' onClick={onOpenDefaultAppSettings}>将 Inkspace 设为 Markdown 默认应用</button>
-      {preferences.recentVaults?.length > 0 && <div className='recent-vaults'><h2>最近打开的文件夹</h2>{preferences.recentVaults.map((rootPath) => <button key={rootPath} type='button' onClick={() => onOpenRecent(rootPath)}><Folder size={16} /><span>{rootPath}</span></button>)}</div>}
-    </section>
+    <button className="top-icon" type="button" disabled={disabled}
+      title={hint || label} aria-label={label} aria-expanded={expanded} onClick={onClick}>
+      <Icon size={17} />
+    </button>
   );
 }
+
+const MemoVaultTree = React.memo(VaultTree);
 
 function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, selectedFolder, nodeMenu, onToggleFolder, onOpenFile, onOpenMenu, onCreateFile, onCreateFolder, onCreateSubpage, onRename, onDelete, onReveal }) {
   if (node.kind === 'file') {
@@ -1119,12 +1947,12 @@ function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, se
   return (
     <div className={classNames('tree-folder', isRoot && 'tree-root')}>
       {!isRoot && <div className={classNames('tree-row', selectedFolder === node.relativePath && 'selected')} style={{ '--depth': depth }}>
-        <button className='tree-main folder-main' type='button' onClick={() => onToggleFolder(node.relativePath)}>
+        <button className='tree-main folder-main' type='button' title={node.name} aria-expanded={expanded} onClick={() => onToggleFolder(node.relativePath)}>
           {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
           {expanded ? <FolderOpen size={15} /> : <Folder size={15} />}
           <span>{node.name}</span>
         </button>
-        <button className='tree-more' type='button' onClick={(event) => { event.stopPropagation(); onOpenMenu(node); }} title='文件夹操作' aria-label={node.name + ' 文件夹操作'}><MoreHorizontal size={15} /></button>
+        <button className='tree-more' type='button' onClick={(event) => { event.stopPropagation(); onOpenMenu(node); }} title='文件夹操作' aria-label='文件夹操作'><MoreHorizontal size={15} /></button>
         {nodeMenu?.relativePath === node.relativePath && <NodeMenu node={node} onNewFile={() => onCreateFile(node.relativePath)} onNewFolder={() => onCreateFolder(node.relativePath)} onNewSubpage={() => onCreateSubpage(node)} onRename={() => onRename(node)} onDelete={() => onDelete(node)} onReveal={() => onReveal(node)} />}
       </div>}
       {expanded && <div className='tree-children'>{(node.children || []).map((child) => <VaultTree key={child.relativePath} node={child} depth={isRoot ? depth : depth + 1} expandedFolders={expandedFolders} forceExpanded={forceExpanded} activePath={activePath} selectedFolder={selectedFolder} nodeMenu={nodeMenu} onToggleFolder={onToggleFolder} onOpenFile={onOpenFile} onOpenMenu={onOpenMenu} onCreateFile={onCreateFile} onCreateFolder={onCreateFolder} onCreateSubpage={onCreateSubpage} onRename={onRename} onDelete={onDelete} onReveal={onReveal} />)}</div>}
@@ -1135,16 +1963,36 @@ function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, se
 function FileRow({ node, depth, activePath, nodeMenu, onOpenFile, onOpenMenu, onCreateSubpage, onRename, onDelete, onReveal }) {
   return (
     <div className={classNames('tree-row', 'file-row', activePath === node.relativePath && 'active')} style={{ '--depth': depth }}>
-      <button className='tree-main file-main' type='button' onClick={() => onOpenFile(node.relativePath)}><FileText size={15} /><span>{fileStem(node.name)}</span></button>
-      <button className='tree-more' type='button' onClick={(event) => { event.stopPropagation(); onOpenMenu(node); }} title='页面操作' aria-label={node.name + ' 页面操作'}><MoreHorizontal size={15} /></button>
+      <button className='tree-main file-main' aria-current={activePath === node.relativePath ? 'page' : undefined} type='button' title={node.relativePath} onClick={() => onOpenFile(node.relativePath)}><FileText size={15} /><span>{fileStem(node.name)}</span></button>
+      {onOpenMenu && <button className="tree-more" type="button" onClick={() => onOpenMenu(node)} title="文件操作" aria-label="文件操作"><MoreHorizontal size={15} /></button>}
       {nodeMenu?.relativePath === node.relativePath && <NodeMenu node={node} onNewSubpage={() => onCreateSubpage(node)} onRename={() => onRename(node)} onDelete={() => onDelete(node)} onReveal={() => onReveal(node)} />}
     </div>
   );
 }
 
 function NodeMenu({ node, onNewFile, onNewFolder, onNewSubpage, onRename, onDelete, onReveal }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    const anchor = menu.previousElementSibling;
+    const tree = anchor.closest('.tree-scroll');
+    const position = () => {
+      const bounds = tree.getBoundingClientRect();
+      const { right, top, bottom } = anchor.getBoundingClientRect();
+      menu.hidden = top >= bounds.bottom || bottom <= bounds.top;
+      menu.style.left = Math.max(8, right - menu.offsetWidth + 8) + 'px';
+      menu.style.top = (bottom + menu.offsetHeight + 12 < innerHeight ? bottom + 4 : top - menu.offsetHeight - 4) + 'px';
+    };
+    position();
+    tree.addEventListener('scroll', position);
+    window.addEventListener('resize', position);
+    return () => {
+      tree.removeEventListener('scroll', position);
+      window.removeEventListener('resize', position);
+    };
+  }, []);
   return (
-    <div className='node-menu'>
+    <div ref={ref} className='node-menu'>
       {node.kind === 'folder' && <><button type='button' onClick={onNewFile}><FilePlus2 size={15} /> 新建页面</button><button type='button' onClick={onNewFolder}><FolderPlus size={15} /> 新建文件夹</button></>}
       {node.kind === 'file' && <button type='button' onClick={onNewSubpage}><FilePlus2 size={15} /> 新建子页面</button>}
       <button type='button' onClick={onRename}><Pencil size={15} /> 重命名</button>
@@ -1155,21 +2003,57 @@ function NodeMenu({ node, onNewFile, onNewFolder, onNewSubpage, onRename, onDele
 }
 
 function ModeSwitch({ mode, onChange }) {
-  const items = [{ id: 'source', label: '源码', title: 'Markdown 源码', icon: Code2 }, { id: 'live', label: '实时编辑', title: '单栏实时编辑', icon: Pencil }, { id: 'split', label: '分栏', title: '左右实时预览', icon: Columns2 }, { id: 'preview', label: '预览', icon: Eye }];
-  return <div className='mode-switch' aria-label='编辑模式'>{items.map((item) => { const Icon = item.icon; return <button key={item.id} className={mode === item.id ? 'active' : ''} type='button' onClick={() => onChange(item.id)} title={item.title || item.label}><Icon size={15} /><span>{item.label}</span></button>; })}</div>;
-}
-
-function DocumentAppearanceControls({ view, onChange }) {
+  const items = [['live', '编辑'], ['edit', '源码'], ['split', '分栏'], ['preview', '预览']];
   return (
-    <div className='document-appearance' aria-label='当前页面样式'>
-      <label className='appearance-select' title='当前页面字体'><AlignLeft size={14} /><select value={view.font} onChange={(event) => onChange({ font: event.target.value })} aria-label='当前页面字体'><option value='sans'>规范</option><option value='display'>艺术</option><option value='serif'>衬线</option></select></label>
-      <label className='appearance-select' title='当前页面字号'><SlidersHorizontal size={14} /><select value={view.textSize} onChange={(event) => onChange({ textSize: event.target.value })} aria-label='当前页面字号'><option value='compact'>紧凑</option><option value='normal'>标准</option><option value='large'>大号</option></select></label>
-      <label className='appearance-select' title='当前页面宽度'><Columns2 size={14} /><select value={view.lineWidth} onChange={(event) => onChange({ lineWidth: event.target.value })} aria-label='当前页面宽度'><option value='narrow'>窄</option><option value='standard'>标准</option><option value='wide'>宽</option></select></label>
+    <div className="mode-switch" role="group" aria-label="编辑模式">
+      {items.map(([id, label]) => (
+        <button type="button" key={id} className={mode === id ? 'active' : ''} aria-pressed={mode === id}
+          onClick={() => onChange(id)} title={label} aria-label={label}>
+          {label}
+        </button>
+      ))}
     </div>
   );
 }
 
-function EditorToolbar({ editor, tick, onAddLink, onCopyCode }) {
+const syntaxLabels = {
+  ready: ['高亮已开', '暂停当前编辑器中所有长代码块的语法高亮'],
+  loading: ['着色中', '正在后台分析完整代码，点击暂停'],
+  paused: ['已暂停', '恢复长代码块的语法高亮'],
+  plain: ['纯文本', '请先选择支持的代码语言'],
+  limit: ['纯文本', '代码超过 419 万个 UTF-16 单元，已跳过着色'],
+  error: ['重试高亮', '后台分析失败或超时，点击重试'],
+};
+
+function SyntaxControl({ editor }) {
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (editor.isDestroyed) return;
+    const dom = editor.view.dom;
+    const change = () => refresh(n => n + 1);
+    dom.addEventListener('syntax-state', change);
+    return () => dom.removeEventListener('syntax-state', change);
+  }, [editor]);
+  if (editor.isDestroyed) return null;
+  const node = currentCodeBlock(editor);
+  const info = node && blockIndex(node);
+  if (!info || languageName(node.attrs.language) === 'mermaid') return null;
+  const state = syntaxStatus(editor.view, node);
+  const [label, title] = syntaxLabels[state];
+  const line = partAt(info.lines, editor.state.selection.$from.parentOffset) + 1;
+  const enabled = state === 'ready' || state === 'loading';
+  return <>
+    <span className="code-line">第 {line.toLocaleString('zh-CN')} 行</span>
+    <button type="button" className="syntax-toggle" title={title} aria-label="后台语法高亮"
+      disabled={state === 'plain' || state === 'limit'} aria-pressed={enabled} data-state={state}
+      onMouseDown={e => e.preventDefault()} onClick={() => toggleSyntax(editor.view, node)}>
+      {state === 'ready' ? <CircleCheck size={13} /> : <RefreshCw size={13} />}{label}
+    </button>
+  </>;
+}
+
+function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onImage, onDiagram, onCopyCode }) {
+  const shortcuts = useShortcuts();
   if (!editor) return <div className='editor-toolbar' />;
   void tick;
   const codeBlockActive = editor.isActive('codeBlock');
@@ -1177,35 +2061,76 @@ function EditorToolbar({ editor, tick, onAddLink, onCopyCode }) {
   const codeLanguageOptions = CODE_BLOCK_LANGUAGES.some(([value]) => value === activeCodeLanguage)
     ? CODE_BLOCK_LANGUAGES
     : [[activeCodeLanguage, activeCodeLanguage], ...CODE_BLOCK_LANGUAGES];
-  const tools = [
-    { label: '加粗', icon: Bold, active: editor.isActive('bold'), action: () => editor.chain().focus().toggleBold().run() },
-    { label: '斜体', icon: Italic, active: editor.isActive('italic'), action: () => editor.chain().focus().toggleItalic().run() },
-    { label: '删除线', icon: Strikethrough, active: editor.isActive('strike'), action: () => editor.chain().focus().toggleStrike().run() },
-    { label: '下划线', icon: Underline, active: editor.isActive('underline'), action: () => editor.chain().focus().toggleUnderline().run() },
-    { label: '高亮', icon: Highlighter, active: editor.isActive('highlight'), action: () => editor.chain().focus().toggleHighlight().run() },
-    { label: '行内代码', icon: Code2, active: editor.isActive('code'), action: () => editor.chain().focus().toggleCode().run() },
-    { label: '插入公式', icon: Sigma, active: editor.isActive('inlineMath') || editor.isActive('blockMath'), action: () => editor.chain().focus().insertContent({ type: 'inlineMath', attrs: { formula: 'x^2' } }).run() },
-    { label: '插入链接', icon: Link2, active: editor.isActive('link'), action: onAddLink },
-    { label: '一级标题', icon: Heading1, active: editor.isActive('heading', { level: 1 }), action: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
-    { label: '二级标题', icon: Heading2, active: editor.isActive('heading', { level: 2 }), action: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-    { label: '三级标题', icon: Heading3, active: editor.isActive('heading', { level: 3 }), action: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
-    { label: '无序列表', icon: List, active: editor.isActive('bulletList'), action: () => editor.chain().focus().toggleBulletList().run() },
-    { label: '有序列表', icon: ListOrdered, active: editor.isActive('orderedList'), action: () => editor.chain().focus().toggleOrderedList().run() },
-    { label: '待办清单', icon: ListChecks, active: editor.isActive('taskList'), action: () => editor.chain().focus().toggleTaskList().run() },
-    { label: '引用', icon: Quote, active: editor.isActive('blockquote'), action: () => editor.chain().focus().toggleBlockquote().run() },
-    { label: '代码块', icon: Code2, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() },
-    { label: '分隔线', icon: Minus, active: false, action: () => editor.chain().focus().setHorizontalRule().run() },
-    { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+  const bold = { label: '加粗', icon: Bold, active: editor.isActive('bold'), action: () => editor.chain().focus().toggleBold().run() };
+  const italic = { label: '斜体', icon: Italic, active: editor.isActive('italic'), action: () => editor.chain().focus().toggleItalic().run() };
+  const strike = { label: '删除线', icon: Strikethrough, active: editor.isActive('strike'), action: () => editor.chain().focus().toggleStrike().run() };
+  const underline = { label: '下划线', icon: Underline, active: editor.isActive('underline'), action: () => editor.chain().focus().toggleUnderline().run() };
+  const highlight = { label: '高亮', icon: Highlighter, active: editor.isActive('highlight'), action: () => editor.chain().focus().toggleHighlight().run() };
+  const inlineCode = { label: '行内代码', icon: Code2, active: editor.isActive('code'), action: () => editor.chain().focus().toggleCode().run() };
+  const formula = { label: '插入公式', icon: Sigma, active: editor.isActive('inlineMath') || editor.isActive('blockMath'), action: onAddFormula };
+  const link = { label: '插入链接', icon: Link2, active: editor.isActive('link'), action: onAddLink };
+  const bullets = { label: '无序列表', icon: List, active: editor.isActive('bulletList'), action: () => editor.chain().focus().toggleBulletList().run() };
+  const numbered = { label: '有序列表', icon: ListOrdered, active: editor.isActive('orderedList'), action: () => editor.chain().focus().toggleOrderedList().run() };
+  const tasks = { label: '待办清单', icon: ListChecks, active: editor.isActive('taskList'), action: () => editor.chain().focus().toggleTaskList().run() };
+  const quote = { label: '引用', icon: Quote, active: editor.isActive('blockquote'), action: () => editor.chain().focus().toggleBlockquote().run() };
+  const code = { label: '代码块', icon: SquareCode, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() };
+  const rule = { label: '分隔线', icon: Minus, active: false, action: () => editor.chain().focus().setHorizontalRule().run() };
+  const diagram = { label: '插入图表', icon: Workflow, action: onDiagram, active: languageName(activeCodeLanguage) === 'mermaid', disabled: editor.isActive('table') };
+  const image = { label: '插入图片', icon: ImagePlus, action: onImage };
+  const table = { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: onTable, disabled: editor.isActive('table') };
+  const groups = [
+    [bold, italic, underline, highlight],
+    [link, inlineCode, quote],
+    [bullets, numbered, tasks],
+    [table, image],
   ];
+  const extras = [strike, code, formula, diagram, rule];
+  const level = editor.getAttributes('heading').level || 0;
+  const hint = (label) => shortcuts[label] ? label + ' (' + shortcuts[label] + ')' : label;
   return (
-    <div className='editor-toolbar' aria-label='格式工具'>
-      {tools.map((tool) => { const Icon = tool.icon; return <button key={tool.label} className={classNames('tool-button', tool.active && 'active')} type='button' onClick={tool.action} title={tool.label} aria-label={tool.label}><Icon size={16} /></button>; })}
-      <div className={classNames('code-block-controls', codeBlockActive && 'active')} aria-label='代码块工具'>
-        <label title={codeBlockActive ? '代码块语言' : '将光标置于代码块后可选择语言'}>
+    <div className="editor-toolbar" role="group" aria-label="格式工具">
+      <label className="block-select">
+        <select aria-label="段落样式" value={level} onChange={(event) => {
+          const next = Number(event.target.value);
+          const chain = editor.chain().focus();
+          if (next) chain.setHeading({ level: next }).run();
+          else chain.setParagraph().run();
+        }}>
+          <option value="0">正文</option>
+          {['一', '二', '三', '四', '五', '六'].map((digit, i) =>
+            <option key={digit} value={i + 1}>{digit}级标题</option>)}
+        </select>
+        <ChevronDown size={14} />
+      </label>
+      {groups.map(group => (
+        <React.Fragment key={group[0].label}>
+          <span className="tool-divider" />
+          {group.map(({ label, active, action, disabled, icon: Icon }) => (
+            <button key={label} className={classNames('tool-button', active && 'active')} type="button"
+              onMouseDown={(e) => e.preventDefault()} onClick={action} disabled={disabled}
+              data-tip={hint(label)} aria-pressed={active} aria-label={label}><Icon size={17} /></button>
+          ))}
+        </React.Fragment>
+      ))}
+      <button type="button" popoverTarget="format-extras" data-tip="更多格式" aria-label="更多格式"
+        className={classNames('tool-button', extras.some(item => item.active) && 'active')}
+        onMouseDown={e => e.preventDefault()}><MoreHorizontal size={18} /></button>
+      <div id="format-extras" className="format-extras" popover="auto">
+        {extras.map(({ label, active, action, disabled, icon: Icon }) => (
+          <button key={label} type="button" onMouseDown={e => e.preventDefault()} disabled={disabled}
+            aria-pressed={active} title={hint(label)} onClick={(e) => {
+              e.currentTarget.parentElement.hidePopover();
+              action();
+            }}><Icon size={16} />{label}</button>
+        ))}
+      </div>
+      {!codeBlockActive && !editor.isActive('markdownBlock') && !editor.state.selection.empty &&
+        <SelectionTools editor={editor} tick={tick} tools={[bold, italic, strike, highlight, inlineCode, link]} />}
+      {codeBlockActive && <div className='code-block-controls' aria-label='代码块工具'>
+        <label title='代码块语言'>
           <Code2 size={14} />
           <select
             value={activeCodeLanguage}
-            disabled={!codeBlockActive}
             onChange={(event) => {
               editor.chain().focus().updateAttributes('codeBlock', { language: event.target.value || null }).run();
             }}
@@ -1214,21 +2139,53 @@ function EditorToolbar({ editor, tick, onAddLink, onCopyCode }) {
             {codeLanguageOptions.map(([value, label]) => <option key={value || 'plain'} value={value}>{label}</option>)}
           </select>
         </label>
-        <button type='button' disabled={!codeBlockActive} onMouseDown={(event) => event.preventDefault()} onClick={onCopyCode} title={codeBlockActive ? '复制代码' : '将光标置于代码块后复制'} aria-label='复制代码'><Copy size={14} /></button>
-      </div>
+        <SyntaxControl editor={editor} />
+        <button type='button' onMouseDown={(event) => event.preventDefault()} onClick={onCopyCode} title='复制代码' aria-label='复制代码'><Copy size={14} /></button>
+      </div>}
     </div>
   );
 }
 
-function SlashMenu({ commands, onRun }) {
-  return <div className='slash-menu' role='menu'>{commands.map((command) => { const Icon = command.icon; return <button key={command.id} type='button' onMouseDown={(event) => event.preventDefault()} onClick={() => onRun(command)}><Icon size={16} /><span><strong>{command.label}</strong><small>{command.detail}</small></span></button>; })}{!commands.length && <p>没有匹配的内容块</p>}</div>;
-}
+function SlashMenu({ commands, onRun, editor }) {
+  const menu = useRef(null);
+  const [index, setIndex] = useState(0);
+  useLayoutEffect(() => {
+    if (editor.isDestroyed) return;
+    const cursor = editor.view.coordsAtPos(editor.state.selection.from);
+    const pane = menu.current.parentElement.getBoundingClientRect();
+    const above = cursor.bottom + 310 > window.innerHeight;
+    menu.current.style.top = (above ? cursor.top - 6 : cursor.bottom + 6) - pane.top + 'px';
+    menu.current.style.transform = above ? 'translateY(-100%)' : '';
+  }, [editor, commands]);
+  useLayoutEffect(() => {
+    menu.current.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  }, [index]);
 
-function PreviewSurface({ markdown }) {
+  useEffect(() => {
+    function handleKey(event) {
+      if (!commands.length || event.isComposing || !editor.isFocused || document.querySelector('dialog[open]')) return;
+      if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Enter') onRun(commands[index]);
+      else setIndex((index + (event.key === 'ArrowDown' ? 1 : -1) + commands.length) % commands.length);
+    }
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [commands, index, editor, onRun]);
+
   return (
-    <Suspense fallback={<article className='markdown-preview preview-loading' aria-busy='true'>正在加载预览...</article>}>
-      <LazyMarkdownPreview markdown={markdown} />
-    </Suspense>
+    <div className="slash-menu" ref={menu} role="menu" aria-label="插入内容块">
+      {commands.map((command, i) => {
+        const Icon = command.icon;
+        return <button key={command.id} role="menuitem" type="button" className={index === i ? 'selected' : ''}
+          onMouseMove={() => setIndex(i)} onMouseDown={(event) => event.preventDefault()} onClick={() => onRun(command)}>
+          <Icon size={17} /><span><strong>{command.label}</strong><small>{command.detail}</small></span>
+          <kbd>/{command.id}</kbd>
+        </button>;
+      })}
+      {!commands.length && <p>没有匹配的内容块</p>}
+    </div>
   );
 }
 
@@ -1242,118 +2199,20 @@ function SubpageList({ pages, onOpen, onCreate }) {
   );
 }
 
-function Inspector({ headings, onFocusHeading, document }) {
-  return (
-    <aside className='inspector'>
-      <section><div className='inspector-title'><h2>大纲</h2><span>{headings.length}</span></div>{headings.length ? <nav className='outline-list'>{headings.map((heading, index) => <button key={`${heading.text}-${index}`} type='button' style={{ '--outline-level': heading.level }} onClick={() => onFocusHeading(heading, index)}>{heading.text}</button>)}</nav> : <p className='quiet-copy'>文档中的标题会显示在这里。</p>}</section>
-      <section><div className='inspector-title'><h2>文件</h2></div><dl className='file-facts'><div><dt>路径</dt><dd title={document.relativePath}>{document.relativePath}</dd></div><div><dt>修改时间</dt><dd>{formatDate(document.modifiedAt)}</dd></div><div><dt>大小</dt><dd>{document.size ? `${Math.max(1, Math.round(document.size / 1024))} KB` : '0 KB'}</dd></div></dl></section>
-    </aside>
-  );
-}
-
-function SearchOverlay({ vault, tree, onOpenFile, onClose }) {
-  const [query, setQuery] = useState('');
-  const files = useMemo(() => flattenFiles(tree), [tree]);
-  const needle = query.trim().toLowerCase();
-  const results = [];
-  for (const file of files) {
-    if (file.relativePath.toLowerCase().includes(needle)) results.push(file);
-    if (results.length === 20) break;
-  }
-  return (
-    <Picker label='搜索文件' placeholder={`搜索 ${vault?.tree?.name || '文件'}`} query={query} onChange={setQuery} onClose={onClose}
-      items={results.map((file) => ({
-        icon: FileText, label: fileStem(file.name), detail: file.relativePath, action: () => onOpenFile(file.relativePath),
-      }))} />
-  );
-}
-
-function flattenFiles(node, items = []) {
-  if (!node) return items;
-  if (node.kind === 'file') items.push(node);
-  for (const child of node.children || []) flattenFiles(child, items);
-  return items;
-}
-
-function CommandPalette({ query, onQueryChange, commands, onClose }) {
-  const needle = query.trim().toLowerCase();
-  const matches = commands.filter((item) => (item.label + item.detail + item.keywords).toLowerCase().includes(needle));
-  return <Picker label='命令面板' placeholder='搜索命令' query={query} onChange={onQueryChange} items={matches} onClose={onClose} icon={Menu} />;
-}
-
-function Picker({ label, placeholder, query, onChange, items, onClose, icon: Icon = Search }) {
-  const [cursor, setCursor] = useState(0);
-  const list = useRef(null);
-  const selected = Math.min(cursor, items.length - 1);
-  useEffect(() => {
-    list.current?.children[selected]?.scrollIntoView({ block: 'nearest' });
-  }, [selected]);
-
-  function choose(item) {
-    item.action();
-    onClose();
-  }
-
-  function navigate(event) {
-    if (event.nativeEvent.isComposing || !items.length) return;
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      choose(items[selected]);
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      setCursor((selected + step + items.length) % items.length);
+// Load preferences before the first paint so reopening a dark workspace
+// doesn't briefly render the light welcome screen.
+async function start() {
+  let initialPreferences = DEFAULT_PREFERENCES;
+  let startupError = '';
+  if (desktop?.isDesktop) {
+    try {
+      initialPreferences = { ...DEFAULT_PREFERENCES, ...await desktop.getPreferences() };
+    } catch (error) {
+      startupError = error.message;
     }
   }
-
-  return (
-    <div className='overlay' onMouseDown={onClose}>
-      <section className='command-dialog' role='dialog' aria-modal='true' aria-label={label} onMouseDown={(event) => event.stopPropagation()}>
-        <div className='dialog-search'>
-          <Icon size={17} />
-          <input autoFocus value={query} onKeyDown={navigate} onChange={(event) => { setCursor(0); onChange(event.target.value); }}
-            placeholder={placeholder} aria-label={label} />
-          <kbd>Esc</kbd>
-          <button type='button' onClick={onClose} aria-label='关闭'><X size={16} /></button>
-        </div>
-        <div className='command-list' ref={list}>
-          {items.map((item, index) => (
-            <button key={item.detail} type='button' className={selected === index ? 'selected' : ''} onClick={() => choose(item)}>
-              <item.icon size={17} /><span><strong>{item.label}</strong><small>{item.detail}</small></span>
-            </button>
-          ))}
-          {!items.length && <p className='quiet-copy'>没有匹配的结果。</p>}
-        </div>
-      </section>
-    </div>
+  createRoot(document.getElementById('root')).render(
+    <App initialPreferences={initialPreferences} startupError={startupError} />,
   );
 }
-
-function SettingsDialog({ preferences, onChange, onClose }) {
-  return <div className='overlay' onMouseDown={onClose}><section className='settings-dialog' role='dialog' aria-modal='true' aria-label='设置' onMouseDown={(event) => event.stopPropagation()}><header><h2>设置</h2><button className='top-icon' type='button' onClick={onClose} aria-label='关闭设置'><X size={17} /></button></header><section><h3>外观</h3><SettingChoice label='主题' value={preferences.theme} options={[['light', '浅色', Sun], ['dark', '深色', Moon], ['system', '跟随系统', SlidersHorizontal]]} onChange={(theme) => onChange({ theme })} /><SettingChoice label='页面字体' value={preferences.font} options={[['sans', '规范正文', AlignLeft], ['display', '艺术标题', Highlighter], ['serif', '阅读衬线', FileText]]} onChange={(font) => onChange({ font })} /><SettingChoice label='文字大小' value={preferences.textSize} options={[['compact', '紧凑', ChevronDown], ['normal', '标准', AlignLeft], ['large', '大号', ChevronRight]]} onChange={(textSize) => onChange({ textSize })} /><SettingChoice label='页面宽度' value={preferences.lineWidth} options={[['narrow', '窄', ChevronLeftIcon], ['standard', '标准', AlignLeft], ['wide', '宽', ChevronRight]]} onChange={(lineWidth) => onChange({ lineWidth })} /></section><section><h3>本地存储</h3><p className='quiet-copy'>页面正文直接保存在所打开文件夹。子页面保存在父页面同名文件夹中，例如 <code>hello.md</code> 的子页面为 <code>hello\hello_next.md</code>。</p></section></section></div>;
-}
-
-function ChevronLeftIcon(props) {
-  return <ChevronRight {...props} className='mirrored-icon' />;
-}
-
-function SettingChoice({ label, value, options, onChange }) {
-  return <div className='setting-choice'><span>{label}</span><div className='choice-buttons'>{options.map(([id, text, Icon]) => <button key={id} className={value === id ? 'active' : ''} type='button' onClick={() => onChange(id)} title={text}><Icon size={14} /><span>{text}</span></button>)}</div></div>;
-}
-
-function NameDialog({ dialog, onSubmit, onClose }) {
-  const [value, setValue] = useState(dialog.value || '');
-  const labels = { 'new-file': ['新建页面', '页面名称'], 'new-subpage': ['新建子页面', '子页面名称'], 'new-folder': ['新建文件夹', '文件夹名称'], rename: ['重命名', '名称'] };
-  const [title, placeholder] = labels[dialog.type];
-  return <div className='overlay' onMouseDown={onClose}><section className='name-dialog' role='dialog' aria-modal='true' aria-label={title} onMouseDown={(event) => event.stopPropagation()}><header><h2>{title}</h2><button className='top-icon' type='button' onClick={onClose} aria-label='关闭对话框'><X size={17} /></button></header><form onSubmit={(event) => { event.preventDefault(); onSubmit(value); }}><label>{placeholder}<input autoFocus value={value} onChange={(event) => setValue(event.target.value)} placeholder={placeholder} /></label><footer><button className='dialog-button subtle' type='button' onClick={onClose}>取消</button><button className='dialog-button primary' type='submit'>{dialog.type === 'rename' ? '重命名' : '创建'}</button></footer></form></section></div>;
-}
-
-function ConfirmDialog({ dialog, onConfirm, onClose }) {
-  return <div className='overlay' onMouseDown={onClose}><section className='confirm-dialog' role='dialog' aria-modal='true' aria-label={dialog.title} onMouseDown={(event) => event.stopPropagation()}><header><h2>{dialog.title}</h2><button className='top-icon' type='button' onClick={onClose} aria-label='关闭对话框'><X size={17} /></button></header><p>{dialog.detail}</p><footer><button className='dialog-button subtle' type='button' onClick={onClose}>取消</button><button className='dialog-button danger' type='button' onClick={onConfirm}>{dialog.action}</button></footer></section></div>;
-}
-
-function LinkDialog({ draft, onChange, onSubmit, onRemove, onClose }) {
-  return <div className='overlay' onMouseDown={onClose}><section className='link-dialog' role='dialog' aria-modal='true' aria-label='插入链接' onMouseDown={(event) => event.stopPropagation()}><header><h2>插入链接</h2><button className='top-icon' type='button' onClick={onClose} aria-label='关闭链接对话框'><X size={17} /></button></header><form onSubmit={(event) => { event.preventDefault(); onSubmit(); }}><label>地址<input autoFocus value={draft.url} onChange={(event) => onChange((current) => ({ ...current, url: event.target.value }))} placeholder='https://example.com' /></label><label>文字<input value={draft.text} onChange={(event) => onChange((current) => ({ ...current, text: event.target.value }))} placeholder='显示的链接文字' /></label><footer><button className='dialog-button subtle' type='button' onClick={onRemove}>移除链接</button><button className='dialog-button primary' type='submit'>插入链接</button></footer></form></section></div>;
-}
-
-createRoot(document.getElementById('root')).render(<App />);
+start();
