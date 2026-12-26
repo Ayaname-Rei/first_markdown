@@ -13,7 +13,7 @@ const runs = Number(process.env.INKSPACE_BENCH_RUNS || 7);
 const idleMs = 1000;
 const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
 const title = '溪谷观察笔记';
-const note = '# ' + title + '\n\n' + Array.from({ length: 48 }, (_, i) =>
+const note = '# ' + title + '\n\n' + Array.from({ length: 360 }, (_, i) =>
   '## 第 ' + (i + 1) + ' 天 · 样本记录\n\n' +
   '沿溪向北，记录两岸植被与水位变化。**样本 ' + (i + 1) + '** 的坐标和温度已归档，返程时沿原路检查标记点。\n\n' +
   '- [x] 整理当天的照片\n- [ ] 核对相机时间和路线图\n\n').join('');
