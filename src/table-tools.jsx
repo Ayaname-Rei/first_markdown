@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, Columns3, Rows3, Table2, Trash2 } from 'lucide-react';
+import { blockIndex } from './block-index';
 import { Modal, ModalHeading } from './modal';
 
 export function TableDialog({ deleting, onApply, onClose }) {
@@ -46,6 +47,8 @@ export function TableTools({ editor, onDelete }) {
   const column = $from.index(depth + 1);
   const selected = table.child(row).maybeChild(column);
   if (!selected) return null;
+  const windowed = blockIndex(table);
+  const label = table.firstChild.maybeChild(column)?.textContent.trim() || '第 ' + (column + 1) + ' 列';
 
   function alignColumn(align) {
     const start = $from.start(depth);
@@ -61,7 +64,9 @@ export function TableTools({ editor, onDelete }) {
 
   return (
     <div className="table-tools" role="group" aria-label="表格工具" onMouseDown={(event) => event.preventDefault()}>
-      <span>{table.childCount} 行 × {table.firstChild.childCount} 列</span>
+      {windowed ? <span className="table-location" title={'第 ' + (row + 1) + ' 行 · ' + label}>
+        第 {(row + 1).toLocaleString('zh-CN')} 行 · {label}
+      </span> : <span>{table.childCount} 行 × {table.firstChild.childCount} 列</span>}
       <button type="button" title="在下方添加一行" onClick={() => editor.chain().focus().addRowAfter().run()}><Rows3 size={15} />加行</button>
       <button type="button" title="在右侧添加一列" onClick={() => editor.chain().focus().addColumnAfter().run()}><Columns3 size={15} />加列</button>
       <span className="tool-divider" />

@@ -198,3 +198,41 @@
   .reading-bar .paragraph-trigger { padding: 0 4px; }
   .paragraph-popover { right: -76px; }
 }
+
+/* These nodes only exist in the editable view, never in exported HTML. */
+.editor-content .block-folded, .editor-content tr.folded-row { display: none; }
+.editor-content .block-gap { pointer-events: none; user-select: none; overflow-anchor: none; }
+.editor-content .text-gap { display: block; }
+.editor-content .window-text { contain: layout style; overflow-wrap: anywhere; }
+.editor-content pre.wrap-code code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.editor-content .window-table table { table-layout: fixed; min-width: calc(120px * var(--columns)) !important; }
+.editor-content .window-table tr.row-gap { display: table-row; }
+.editor-content .window-table :is(th, td) { overflow-wrap: anywhere; }
+.editor-content .window-table p { margin: 0; }
+
+::highlight(code-key) { color: var(--syntax-key); }
+::highlight(code-name) { color: var(--syntax-name); }
+::highlight(code-string) { color: var(--syntax-string); }
+::highlight(code-number) { color: var(--syntax-number); }
+::highlight(code-comment) { color: var(--syntax-comment); }
+
+.block-jump + .paragraph-jump { margin-left: 0; }
+.block-jump .paragraph-trigger { color: var(--accent); background: var(--accent-soft); font-weight: 550; }
+.block-jump .paragraph-trigger:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.block-popover { width: 272px; right: -36px; }
+.block-popover select {
+  margin-top: 10px; padding: 6px 9px; border-radius: 6px; width: 100%; font-size: 13px;
+  background: var(--paper); border: 1px solid var(--line-strong); color: var(--ink);
+}
+.block-popover small { color: var(--subtle); }
+.block-popover:has([aria-invalid="true"]) small { color: var(--danger); }
+@media (max-width: 1110px) {
+  .block-popover { right: -105px; }
+}
+
+.table-location { max-width: 13em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-content .active-row > td { background: color-mix(in srgb, var(--accent-soft) 44%, transparent); }
+.editor-content .window-table .active-cell { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+@media (max-width: 1110px) {
+  .table-location { max-width: 9em; }
+}

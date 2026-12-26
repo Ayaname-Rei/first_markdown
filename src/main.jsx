@@ -94,6 +94,7 @@ import { languageName } from './highlight';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
 import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
+import { BlockLayout, blockLayout, syncBlocks, watchBlocks } from './block-layout';
 import { ReadingBar } from './reading-bar';
 import { readPosition, restorePosition } from './reading-position';
 import { ImageSizeDialog } from './image-size.jsx';
@@ -461,6 +462,7 @@ function App() {
   const editor = useEditor({
     extensions: [
       ImageParagraph,
+      BlockLayout,
       ...(paged ? [LongDocument, LayoutPage] : []),
       StarterKit.configure({
         document: paged ? false : {},
@@ -543,6 +545,10 @@ function App() {
     if (mode === 'live' && paged) return connectPages(editor, contentRef.current);
   }, [editor, mode, paged]);
 
+  useLayoutEffect(() => {
+    if (mode === 'live') return watchBlocks(editor, contentRef.current);
+  }, [editor, mode]);
+
   captureRef.current = () => {
     if (!contentRef.current || !activeDocument) return;
     const anchor = pendingPosition.current || readPosition(contentRef.current, headings, source);
@@ -604,6 +610,7 @@ function App() {
 
   function trackReadingPosition(event) {
     const viewport = event.target;
+    if (mode === 'live' && viewport === contentRef.current) syncBlocks(editor, viewport);
     const pages = paged && mode === 'live' && viewport === contentRef.current && pageController(editor?.view.dom);
     if (pages) {
       pages.sync();
@@ -1764,7 +1771,7 @@ function App() {
                     {findRequest && <FindBar request={findRequest} mode={mode} editor={editor}
                       markdown={String(activeMarkdown)} source={source} contentRef={contentRef} onMessage={setToast}
                       onClose={() => setFindRequest(null)} />}
-                    {large && !sourceMode && !focusMode && <ReadingBar key={activeDocument.session} mode={mode} editor={editor}
+                    {(large || (mode === 'live' && Boolean(blockLayout(editor)?.blocks.length))) && !sourceMode && !focusMode && <ReadingBar key={activeDocument.session} mode={mode} editor={editor}
                       contentRef={contentRef} current={currentHeading} headings={headings} jump={focusHeading} />}
                     <div className={classNames('document-content', large && !sourceMode && 'long-scroll')} ref={contentRef} onScrollCapture={trackReadingPosition}>
                       <div className={classNames('document-body', 'mode-' + mode, large && 'long-document')}>

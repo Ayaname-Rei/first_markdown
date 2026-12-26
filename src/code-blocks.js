@@ -3,6 +3,7 @@ import { ReplaceStep } from '@tiptap/pm/transform';
 import { nearViewport } from './near-viewport';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { blockIndex } from './block-index';
 import { colorRanges, languageName } from './highlight';
 import { displayDiagram } from './diagrams';
 
@@ -42,6 +43,10 @@ function decorations(doc, edit, lazyMedia) {
         clearTimeout(dom.timer);
       }, stopEvent: () => true }));
     } else {
+      if (blockIndex(node)) {
+        const parent = doc.resolve(pos).parent;
+        if (parent === doc || parent.type.name === 'layoutPage') return false;
+      }
       if (!ranges.has(node)) ranges.set(node, colorRanges(node.textContent, language));
       for (const { from, to, name } of ranges.get(node)) {
         items.push(Decoration.inline(pos + 1 + from, pos + 1 + to, { class: name }));

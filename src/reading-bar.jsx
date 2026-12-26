@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronUp, BookOpen, LocateFixed, Undo2, X } from 'lucide-react';
+import { BlockJump } from './block-jump';
 import { pageController } from './virtual-pages';
 
 export function ReadingBar({ contentRef, headings, current, jump, mode, editor }) {
@@ -48,7 +49,7 @@ export function ReadingBar({ contentRef, headings, current, jump, mode, editor }
       <button type="button" aria-label="下一标题" title="下一标题" disabled={current >= headings.length - 1 || busy}
         onClick={() => jump(current + 1)}><ChevronDown size={16} /></button>
     </>}
-    {mode === 'live' && <ParagraphJump editor={editor} />}
+    {mode === 'live' && <><BlockJump editor={editor} /><ParagraphJump editor={editor} /></>}
     <div className="reading-seek">
       <button type="button" title="回到开头" aria-label="回到开头" disabled={busy}
         onClick={() => seek(0)}><ArrowUpToLine size={15} /></button>

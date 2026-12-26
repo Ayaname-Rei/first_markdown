@@ -6,6 +6,7 @@ import { paragraphStart } from './block-scan.js';
 import Paragraph from '@tiptap/extension-paragraph';
 import { wikiToken } from './wiki.js';
 import { imageSize } from './image-size.js';
+import { editTableSource } from './table-source.js';
 import { flatBlocks } from './page-model.js';
 import { nearViewport } from './near-viewport.js';
 import { showImage } from './images.js';
@@ -223,7 +224,10 @@ export function serializeEdits(doc, manager, baseline) {
     const node = blocks.child(index);
     if (original.child(index).eq(node)) continue;
     if (node.type.name !== original.child(index).type.name || !node.content.size) return manager.serialize({ type: 'doc', content: blocks.toJSON() || [] });
-    const next = manager.serialize({ type: 'doc', content: [node.toJSON()] });
+    const edited = node.type.name === 'table'
+      ? editTableSource(mapping.normalized.slice(slice.from, slice.to), original.child(index), node, manager)
+      : undefined;
+    const next = edited ?? manager.serialize({ type: 'doc', content: [node.toJSON()] });
     result += mapping.normalized.slice(offset, slice.from) + next;
     offset = slice.to;
   }
