@@ -6,6 +6,7 @@ import { paragraphStart } from './block-scan.js';
 import Paragraph from '@tiptap/extension-paragraph';
 import { wikiToken } from './wiki.js';
 import { imageSize } from './image-size.js';
+import { flatBlocks } from './page-model.js';
 import { nearViewport } from './near-viewport.js';
 import { showImage } from './images.js';
 
@@ -89,8 +90,12 @@ export function indexedMarkdownBlock(text) {
       },
     },
     onCreate() {
-      if (captured) this.storage.mapping = sourceSlices(this.editor.markdown, text, this.editor.state.doc, captured) ?? undefined;
+      if (captured) this.storage.mapping = sourceSlices(this.editor.markdown, text, flatBlocks(this.editor.state.doc), captured) ?? undefined;
       captured = false;
+      text = '';
+      // Marked's configured tokenizer references its most recent lexer.
+      // Release that token tree once the source ranges have been validated.
+      this.editor.markdown.instance.lexer('');
     },
   });
 }
@@ -187,6 +192,7 @@ const types = {
 function sourceSlices(manager, text, doc, captured) {
   const normalized = text.replace(/\r\n?/g, '\n');
   const tokens = captured || manager.instance.lexer(normalized);
+  if (!captured) manager.instance.lexer('');
   if (tokens.map((t) => t.raw).join('') !== normalized) return null;
   const slices = [];
   let offset = 0;
@@ -204,18 +210,19 @@ function sourceSlices(manager, text, doc, captured) {
 }
 
 export function serializeEdits(doc, manager, baseline) {
-  const original = baseline.doc;
+  const original = baseline.blocks ??= flatBlocks(baseline.doc);
+  const blocks = flatBlocks(doc);
   if (baseline.mapping === undefined) baseline.mapping = sourceSlices(manager, baseline.text, original);
   const mapping = baseline.mapping;
-  const trailing = doc.childCount === original.childCount + 1 && doc.lastChild.type.name === 'paragraph'
-    && doc.lastChild.content.size === 0 && original.lastChild?.type.name !== 'paragraph';
-  if (!mapping || (original.childCount !== doc.childCount && !trailing)) return manager.serialize(doc.toJSON());
+  const trailing = blocks.childCount === original.childCount + 1 && blocks.lastChild.type.name === 'paragraph'
+    && blocks.lastChild.content.size === 0 && original.lastChild?.type.name !== 'paragraph';
+  if (!mapping || (original.childCount !== blocks.childCount && !trailing)) return manager.serialize({ type: 'doc', content: blocks.toJSON() || [] });
   let result = '';
   let offset = 0;
   for (const [index, slice] of mapping.slices.entries()) {
-    const node = doc.child(index);
+    const node = blocks.child(index);
     if (original.child(index).eq(node)) continue;
-    if (node.type.name !== original.child(index).type.name || !node.content.size) return manager.serialize(doc.toJSON());
+    if (node.type.name !== original.child(index).type.name || !node.content.size) return manager.serialize({ type: 'doc', content: blocks.toJSON() || [] });
     const next = manager.serialize({ type: 'doc', content: [node.toJSON()] });
     result += mapping.normalized.slice(offset, slice.from) + next;
     offset = slice.to;

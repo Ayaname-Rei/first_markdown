@@ -66,12 +66,29 @@ async function run() {
       const first = Date.now() - start;
       await page.waitForFunction(({ selector, blocks }) => {
         const article = document.querySelector(selector);
+        if (article?.editor) return article.editor.state.doc.lastChild?.textContent.endsWith('样本全部完成复核。');
         return article && article.getAttribute('aria-busy') !== 'true' &&
           article.querySelectorAll('p').length >= blocks + 1;
       }, { selector, blocks });
       const all = Date.now() - start;
-      assert.equal(await page.locator(selector + ' strong').count(), blocks);
-      assert.equal(await page.locator(selector + ' h2').last().textContent(), '考察结论');
+      const bold = await page.locator(selector).evaluate((article) => {
+        if (!article.editor) return article.querySelectorAll('strong').length;
+        let count = 0;
+        article.editor.state.doc.descendants((node) => {
+          if (node.isText && node.marks.some((mark) => mark.type.name === 'bold')) count++;
+        });
+        return count;
+      });
+      assert.equal(bold, blocks);
+      const lastHeading = await page.locator(selector).evaluate((article) => {
+        if (!article.editor) return Array.from(article.querySelectorAll('h2')).at(-1)?.textContent;
+        let title;
+        article.editor.state.doc.descendants((node) => {
+          if (node.type.name === 'heading' && node.attrs.level === 2) title = node.textContent;
+        });
+        return title;
+      });
+      assert.equal(lastHeading, '考察结论');
       console.log(mode, { first, all });
       return { first, all };
     }

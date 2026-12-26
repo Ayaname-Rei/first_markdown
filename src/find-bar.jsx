@@ -1,6 +1,7 @@
 import { useShortcuts } from './shortcuts';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, CaseSensitive, ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import { pageController } from './virtual-pages';
 import { closeHistory } from '@tiptap/pm/history';
 import { findInDocument, findInPreview, findInText, replaceInDocument } from './find';
 
@@ -22,10 +23,13 @@ function showRanges(matches, index, editor, viewport) {
   const other = new Highlight();
   const current = new Highlight();
   let selected;
+  const pages = matches[index] && !('range' in matches[index]) && pageController(editor?.view.dom);
+  if (pages) pages.reveal(matches[index].from);
   const start = Math.max(0, index - highlightRadius);
   const end = Math.min(matches.length, index + highlightRadius + 1);
   for (let i = start; i < end; i++) {
     const match = matches[i];
+    if (pages && !pages.mounted(match.from)) continue;
     const range = match.range || richRange(editor, match);
     if (i === index) {
       current.add(range);

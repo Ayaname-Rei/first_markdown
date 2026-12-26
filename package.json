@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "dist:win": "npm run build && electron-builder --win nsis portable",
     "test": "node --test",
-    "test:ui": "npm run build && node scripts/editor-smoke.cjs && node scripts/document-safety.cjs && node scripts/features-smoke.cjs && node scripts/studio-smoke.cjs && node scripts/large-file.cjs && node scripts/rendering-smoke.cjs"
+    "test:ui": "npm run build && node scripts/editor-smoke.cjs && node scripts/document-safety.cjs && node scripts/features-smoke.cjs && node scripts/studio-smoke.cjs && node scripts/large-file.cjs && node scripts/rendering-smoke.cjs && node scripts/virtual-scroll.cjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

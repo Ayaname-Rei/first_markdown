@@ -11,7 +11,10 @@ export function useDocumentMetrics(session, text, large) {
   const [result, setResult] = useState(pending);
   const version = useRef(0);
   useEffect(() => {
-    if (!large) return;
+    if (!large) {
+      setResult(pending);
+      return;
+    }
     const task = new Worker(new URL('./metrics-worker.js', import.meta.url), { type: 'module' });
     worker.current = task;
     task.onmessage = ({ data }) => {
@@ -20,6 +23,7 @@ export function useDocumentMetrics(session, text, large) {
     task.onerror = () => setResult({ session, ...pending, failed: true });
     return () => {
       task.terminate();
+      input.current = null;
       worker.current = null;
     };
   }, [large, session]);

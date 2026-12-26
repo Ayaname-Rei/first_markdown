@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -93,6 +93,7 @@ import { fillDiagrams } from './diagrams';
 import { languageName } from './highlight';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
+import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
 import { ReadingBar } from './reading-bar';
 import { readPosition, restorePosition } from './reading-position';
 import { ImageSizeDialog } from './image-size.jsx';
@@ -336,6 +337,36 @@ function currentCodeBlock(editor) {
   return selectedNode?.type.name === 'codeBlock' ? selectedNode : null;
 }
 
+// Long-lived callbacks must not capture an App render, which also contains
+// the outgoing editor and its entire document during a file switch.
+const richEditorProps = {
+  attributes: { class: 'editor-content', spellcheck: 'true' },
+  handleDOMEvents: {
+    click: (_view, event) => blockLinkInteraction(event),
+    auxclick: (_view, event) => blockLinkInteraction(event),
+    contextmenu: (_view, event) => blockLinkInteraction(event),
+  },
+};
+
+function imageContext(vault, note) {
+  return () => vault.current?.singleFile ? null : {
+    root: vault.current?.rootPath, note: note.current?.relativePath,
+  };
+}
+
+function useSystemTheme(theme) {
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    function apply() {
+      document.documentElement.dataset.theme = theme === 'system'
+        ? (media.matches ? 'dark' : 'light') : theme;
+    }
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [theme]);
+}
+
 function App() {
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const shortcuts = useMemo(() => bindingsFor(preferences.shortcuts), [preferences.shortcuts]);
@@ -426,16 +457,19 @@ function App() {
     [slashQuery],
   );
 
+  const paged = large && mountRich;
   const editor = useEditor({
     extensions: [
       ImageParagraph,
+      ...(paged ? [LongDocument, LayoutPage] : []),
       StarterKit.configure({
+        document: paged ? false : {},
         paragraph: false,
         heading: { levels: [1, 2, 3, 4, 5, 6] },
         codeBlock: false,
         link: { openOnClick: false, autolink: true, defaultProtocol: 'https' },
         // Keep a writable paragraph after atom nodes such as display math.
-        trailingNode: { node: 'paragraph' },
+        trailingNode: paged ? false : { node: 'paragraph' },
       }),
       Placeholder.configure({ placeholder: '开始写作，或输入 / 插入内容…' }),
       Highlight,
@@ -450,24 +484,15 @@ function App() {
       ImageReference.configure({
         lazyMedia: large,
         onResize: setImageSizing,
-        context: () => vaultRef.current?.singleFile ? null : {
-          root: vaultRef.current?.rootPath, note: documentRef.current?.relativePath,
-        },
+        context: imageContext(vaultRef, documentRef),
       }),
       InlineMath.configure({ onEdit: setFormulaDialog }),
       BlockMath.configure({ onEdit: setFormulaDialog }),
-      Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
+      (paged ? PagedMarkdown : Markdown).configure({ markedOptions: { gfm: true, breaks: false } }),
     ],
     content: initialRichText,
     contentType: 'markdown',
-    editorProps: {
-      attributes: { class: 'editor-content', spellcheck: 'true' },
-      handleDOMEvents: {
-        click: (_view, event) => blockLinkInteraction(event),
-        auxclick: (_view, event) => blockLinkInteraction(event),
-        contextmenu: (_view, event) => blockLinkInteraction(event),
-      },
-    },
+    editorProps: richEditorProps,
     onUpdate: ({ editor: updatedEditor, transaction }) => {
       const current = documentRef.current;
       if (!current || current.session !== activeDocument?.session || mode !== 'live') return;
@@ -513,6 +538,10 @@ function App() {
   useEffect(() => {
     if (!mountRich) richBaseline.current = null;
   }, [mountRich]);
+
+  useLayoutEffect(() => {
+    if (mode === 'live' && paged) return connectPages(editor, contentRef.current);
+  }, [editor, mode, paged]);
 
   captureRef.current = () => {
     if (!contentRef.current || !activeDocument) return;
@@ -574,8 +603,14 @@ function App() {
   }, [activeDocument?.session]);
 
   function trackReadingPosition(event) {
-    if (jumpingToHeading.current) return;
     const viewport = event.target;
+    const pages = paged && mode === 'live' && viewport === contentRef.current && pageController(editor?.view.dom);
+    if (pages) {
+      pages.sync();
+      if (!jumpingToHeading.current) setCurrentHeading(pages.currentHeading());
+      return;
+    }
+    if (jumpingToHeading.current) return;
     const fromSource = viewport.matches('.cm-scroller');
     const fromPreview = viewport.matches('.mode-split .markdown-preview');
     if (mode === 'split' && syncScroll && (fromSource || fromPreview)) {
@@ -649,16 +684,7 @@ function App() {
     };
   }, [preferences.paletteId, preferences.palettes]);
 
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    function apply() {
-      document.documentElement.dataset.theme = preferences.theme === 'system'
-        ? (media.matches ? 'dark' : 'light') : preferences.theme;
-    }
-    apply();
-    media.addEventListener('change', apply);
-    return () => media.removeEventListener('change', apply);
-  }, [preferences.theme]);
+  useSystemTheme(preferences.theme);
 
   useEffect(() => {
     document.title = activeDocument ? fileStem(activeDocument.relativePath) + ' - Inkspace' : 'Inkspace';
@@ -674,24 +700,22 @@ function App() {
     window.clearTimeout(saveTimerRef.current);
   }, []);
 
-  useEffect(() => {
-    if (!desktop?.onCommand) return undefined;
-    return desktop.onCommand((command, payload) => {
-      if (document.querySelector('dialog[open]')) return;
-      if (command === 'open-file') openFile();
-      if (command === 'open-folder') openVault();
-      if (command === 'new-note') openNameDialog('new-file', selectedFolder || parentPath(documentRef.current?.relativePath));
-      if (command === 'new-folder') openNameDialog('new-folder', selectedFolder || parentPath(documentRef.current?.relativePath));
-      if (command === 'save') saveCurrentDocument();
-      if (command === 'save-as') saveDocumentAs();
-      if (command === 'reveal-active-document') revealActiveDocument();
-      if (command === 'export-markdown') exportActiveDocument('md');
-      if (command === 'export-html') exportActiveDocument('html');
-      if (command === 'export-pdf') exportActiveDocument('pdf');
-      if (command === 'open-default-app-settings') openDefaultAppSettings();
-      if (command === 'open-document-error') setToast(payload || '无法打开此 Markdown 文件。');
-    });
-  }, [vault, selectedFolder]);
+  const handleCommand = useEffectEvent((command, payload) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (command === 'open-file') openFile();
+    if (command === 'open-folder') openVault();
+    if (command === 'new-note') openNameDialog('new-file', selectedFolder || parentPath(documentRef.current?.relativePath));
+    if (command === 'new-folder') openNameDialog('new-folder', selectedFolder || parentPath(documentRef.current?.relativePath));
+    if (command === 'save') saveCurrentDocument();
+    if (command === 'save-as') saveDocumentAs();
+    if (command === 'reveal-active-document') revealActiveDocument();
+    if (command === 'export-markdown') exportActiveDocument('md');
+    if (command === 'export-html') exportActiveDocument('html');
+    if (command === 'export-pdf') exportActiveDocument('pdf');
+    if (command === 'open-default-app-settings') openDefaultAppSettings();
+    if (command === 'open-document-error') setToast(payload || '无法打开此 Markdown 文件。');
+  });
+  useEffect(() => desktop?.onCommand?.(handleCommand), []);
 
   useEffect(() => {
     if (!desktop?.onOpenDocument) return undefined;
@@ -1560,7 +1584,8 @@ function App() {
     jumpingToHeading.current = true;
     requestAnimationFrame(() => { jumpingToHeading.current = false; });
     const container = root.querySelector(previewEnabled ? '.markdown-preview' : '.editor-content');
-    const target = container?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];
+    const pages = pageController(container);
+    const target = pages ? pages.heading(index, true) : container?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];
     if (target) target.scrollIntoView({ block: 'start' });
     if (sourceMode) source?.select(headings[index].offset);
     setCurrentHeading(index);
@@ -1739,7 +1764,7 @@ function App() {
                     {findRequest && <FindBar request={findRequest} mode={mode} editor={editor}
                       markdown={String(activeMarkdown)} source={source} contentRef={contentRef} onMessage={setToast}
                       onClose={() => setFindRequest(null)} />}
-                    {large && !sourceMode && !focusMode && <ReadingBar key={activeDocument.session} mode={mode}
+                    {large && !sourceMode && !focusMode && <ReadingBar key={activeDocument.session} mode={mode} editor={editor}
                       contentRef={contentRef} current={currentHeading} headings={headings} jump={focusHeading} />}
                     <div className={classNames('document-content', large && !sourceMode && 'long-scroll')} ref={contentRef} onScrollCapture={trackReadingPosition}>
                       <div className={classNames('document-body', 'mode-' + mode, large && 'long-document')}>

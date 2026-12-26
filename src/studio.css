@@ -167,3 +167,34 @@
   .reading-index { display: none; }
   .reading-bar { gap: 1px; }
 }
+
+/* Independent block formatting contexts give each mounted page a measurable
+   height, including its first and last margins. */
+.page-panel { display: flow-root; contain: layout style; }
+.editor-content > .page-panel:first-child > :first-child { margin-top: 0; }
+.page-spacer { overflow-anchor: none; user-select: none; pointer-events: none; }
+
+.paragraph-jump { display: flex; flex: none; align-items: center; gap: 4px; position: relative; margin-left: auto; }
+.paragraph-jump + .reading-seek { margin-left: 0; border-left: 1px solid var(--line); padding-left: 6px; }
+.reading-bar .paragraph-trigger { display: flex; align-items: center; gap: 5px; width: auto; padding: 0 7px; }
+.paragraph-trigger[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
+.paragraph-popover {
+  position: absolute; top: 32px; right: -40px; z-index: 15; padding: 12px 16px 15px; width: 252px;
+  background: var(--paper-raised); border-radius: 12px; border: 1px solid var(--line); box-shadow: var(--shadow);
+}
+.paragraph-popover :is(header,label) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.paragraph-popover header { color: var(--ink); font-size: 14px; }
+.paragraph-popover label { margin: 12px 0 9px; font-size: 13px; }
+.paragraph-popover input {
+  border: 1px solid var(--line-strong); border-radius: 6px; background: var(--paper); min-width: 0;
+  height: 32px; flex: 1; padding: 0 9px; color: var(--ink); font-variant-numeric: tabular-nums;
+}
+.paragraph-popover small { font-size: 12px; }
+.paragraph-popover input[aria-invalid="true"] { border-color: var(--warning); }
+.reading-bar .paragraph-popover button[type="submit"] { width: 60px; height: 32px; color: white; background: var(--button); }
+.reading-bar .paragraph-popover button[type="submit"]:enabled:hover { filter: brightness(1.12); }
+@media (max-width: 1110px) {
+  .paragraph-trigger span { display: none; }
+  .reading-bar .paragraph-trigger { padding: 0 4px; }
+  .paragraph-popover { right: -76px; }
+}
