@@ -5,7 +5,9 @@ import { Decoration, EditorView, ViewPlugin, highlightActiveLine, highlightActiv
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { sourceSnapshot } from './source-text';
-import { colorRanges } from './highlight';
+import { languageName } from './highlight';
+import { syntaxClasses, syntaxTokens, visitTokens } from './syntax-tokens';
+import { maxSyntaxSize, syntaxService } from './syntax-service';
 import { HighlightStyle, syntaxTree, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import './source-pane.css';
@@ -21,38 +23,75 @@ const markdownStyle = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.meta], color: 'var(--source-marker)', fontWeight: '600' },
 ]);
 
-// Use CodeMirror's own Markdown grammar so inline code and fenced examples
-// stay distinct. Only tokenize blocks visible in the source viewport.
-function codeMarks(view) {
-  const { state, viewport } = view;
-  const marks = [];
-  syntaxTree(state).iterate({
-    from: viewport.from, to: viewport.to,
-    enter(ref) {
-      if (ref.name !== 'FencedCode') return;
-      const info = ref.node.getChild('CodeInfo');
-      if (!info) return false;
-      const language = state.sliceDoc(info.from, info.to);
-      for (const block of ref.node.getChildren('CodeText')) {
-        if (block.to - block.from > 100000) continue;
-        for (const { from, to, name } of colorRanges(state.sliceDoc(block.from, block.to), language)) {
-          marks.push(Decoration.mark({ class: name }).range(block.from + from, block.from + to));
-        }
-      }
-      return false;
-    },
-  });
-  return Decoration.set(marks, true);
-}
-
+// Lezer supplies fenced-code boundaries. Cache by range within an immutable
+// document and create decorations only for tokens in the current viewport.
+const refreshCode = StateEffect.define();
+const styles = syntaxClasses.map(name => Decoration.mark({ class: name }));
 const codeColors = ViewPlugin.fromClass(class {
-  constructor(view) { this.decorations = codeMarks(view); }
+  constructor(view) {
+    this.short = new Map();
+    this.cache = syntaxService(() => {
+      this.refresh = setTimeout(() => view.dispatch({ effects: refreshCode.of(null) }), 0);
+    });
+    this.paint(view);
+  }
+  paint(view, delay = 0) {
+    const { state, viewport } = view;
+    const marks = [];
+    const visible = new Set();
+    let next;
+    syntaxTree(state).iterate({
+      from: viewport.from, to: viewport.to,
+      enter: ref => {
+        if (ref.name !== 'FencedCode') return;
+        const info = ref.node.getChild('CodeInfo');
+        if (!info) return false;
+        const language = languageName(state.sliceDoc(info.from, info.to));
+        if (!language || language === 'mermaid') return false;
+        for (const { from, to } of ref.node.getChildren('CodeText')) {
+          if (from >= viewport.to || to <= viewport.from || to - from > maxSyntaxSize) continue;
+          const key = from + '/' + to + '/' + language;
+          visible.add(key);
+          let tokens;
+          if (to - from < 8192) {
+            if (!this.short.has(key)) {
+              try { this.short.set(key, syntaxTokens(state.sliceDoc(from, to), language)); }
+              catch { this.short.set(key, null); }
+            }
+            tokens = this.short.get(key);
+          } else {
+            const data = this.cache.get(key);
+            tokens = data?.tokens;
+            if (!data) next ??= () => this.cache.request(key, language, () => state.sliceDoc(from, to));
+          }
+          if (tokens) visitTokens(tokens, Math.max(0, viewport.from - from), viewport.to - from,
+            (a, b, group) => marks.push(styles[group].range(from + a, from + b)));
+        }
+        return false;
+      },
+    });
+    for (const key of this.short.keys()) if (!visible.has(key)) this.short.delete(key);
+    this.cache.trim(visible);
+    clearTimeout(this.timer);
+    if (next) this.timer = setTimeout(next, delay);
+    this.decorations = Decoration.set(marks, true);
+  }
   update(update) {
-    if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-      this.decorations = codeMarks(update.view);
+    if (update.docChanged) {
+      this.short.clear();
+      this.cache.retain(new Set());
+    }
+    if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)
+      || update.transactions.some(tr => tr.effects.some(effect => effect.is(refreshCode)))) {
+      this.paint(update.view, update.docChanged ? 150 : 32);
     }
   }
-}, { decorations: (plugin) => plugin.decorations });
+  destroy() {
+    clearTimeout(this.timer);
+    clearTimeout(this.refresh);
+    this.cache.reset();
+  }
+}, { decorations: plugin => plugin.decorations });
 
 const markMatches = StateEffect.define();
 const matchField = StateField.define({

@@ -1,6 +1,7 @@
 // Offsets are relative to the block's content, in ProseMirror units.
 const indexes = new WeakMap();
-const pageBlocks = new WeakMap();
+const nestedBlocks = new WeakMap();
+const itemMetrics = new WeakMap();
 const stride = 22;
 const chunk = 1536;
 const linesPerChunk = 48;
@@ -27,15 +28,51 @@ function textParts(text, from, to, starts) {
   }
 }
 
+// Reuse the size estimate for unchanged list items, including their
+// descendants. Keep lists containing headings intact for outline navigation.
+function itemMetric(node) {
+  if (itemMetrics.has(node)) return itemMetrics.get(node);
+  let height = 0;
+  let heading = false;
+  node.descendants(child => {
+    if (child.type.name === 'heading') heading = true;
+    if (child.isTextblock) {
+      height += 1.04 + Math.max(1, Math.ceil(child.content.size / 38)) * 1.85;
+      return false;
+    }
+    if (child.type.name.endsWith('List')) height += .72;
+  });
+  const value = { height: Math.max(2.2, height), heading };
+  itemMetrics.set(node, value);
+  return value;
+}
+
 function build(node) {
   const type = node.type.name;
   const starts = [0];
   const lengths = [];
+  if (type === 'blockquote' || ['orderedList', 'bulletList', 'taskList'].includes(type)) {
+    if (node.childCount < 128) return;
+    const heights = [0];
+    let supported = true;
+    node.forEach((item, offset, i) => {
+      if (i) starts.push(offset);
+      if (type === 'blockquote') {
+        if (item.type.name !== 'paragraph') supported = false;
+        heights.push(heights[i] + Math.max(1, Math.ceil(item.content.size / 38)) * 1.85 + 1.04);
+      } else {
+        const metric = itemMetric(item);
+        if (metric.heading) supported = false;
+        heights.push(heights[i] + metric.height);
+      }
+    });
+    if (supported) return { type, starts, heights, count: node.childCount, step: 20 };
+    return;
+  }
   if (type === 'table') {
     if (node.childCount < 160 && node.childCount * node.firstChild.childCount < 1800) return;
     node.forEach((_, offset, i) => { if (i) starts.push(offset); });
-    const step = stride;
-    return { type, starts, count: starts.length, step };
+    return { type, starts, count: starts.length, step: stride };
   }
   if (type !== 'paragraph' && type !== 'codeBlock') return;
   const size = node.content.size;
@@ -87,17 +124,19 @@ export function partAt(starts, offset) {
   return low;
 }
 
+// Relative positions allow a cached subtree to move without rebuilding
+// its index. Small cells and short items cannot contain a windowed block.
 export function findBlocks(doc) {
+  if (nestedBlocks.has(doc)) return nestedBlocks.get(doc);
   const blocks = [];
   doc.forEach((node, pos) => {
-    if (node.type.name === 'layoutPage') {
-      if (!pageBlocks.has(node)) pageBlocks.set(node, findBlocks(node));
-      for (const child of pageBlocks.get(node)) blocks.push({ ...child, pos: pos + 1 + child.pos });
-      return;
-    }
+    if (node.nodeSize < 128) return;
     const info = blockIndex(node);
     if (info) blocks.push({ node, pos, info });
+    if (node.isTextblock || node.isLeaf) return;
+    for (const child of findBlocks(node)) blocks.push({ ...child, pos: pos + 1 + child.pos });
   });
+  if (doc.type.name !== 'doc') nestedBlocks.set(doc, blocks);
   return blocks;
 }
 
@@ -105,7 +144,7 @@ export function findBlocks(doc) {
 export function hiddenParts(block, selection, center) {
   const { starts, step, type } = block.info;
   const size = starts.length;
-  const edge = type === 'table' ? 3 : 1;
+  const edge = type === 'table' || block.info.heights ? 3 : 1;
   const windows = [[0, edge], [size - edge, size], [center - step * 2, center + step * 2 + 1]];
   for (const pos of [selection.anchor, selection.head]) {
     const offset = pos - block.pos - 1;
@@ -126,6 +165,7 @@ export function hiddenParts(block, selection, center) {
 export function positionFor(block, number, column = 0) {
   const { node, pos, info } = block;
   const index = Math.max(0, Math.min(info.count - 1, number - 1));
+  if (info.heights) return pos + info.starts[index] + (info.type === 'blockquote' ? 2 : 3);
   if (info.type === 'table') {
     const row = node.child(index);
     let start = pos + 1 + info.starts[index] + 3;

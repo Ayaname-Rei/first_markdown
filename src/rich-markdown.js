@@ -210,6 +210,42 @@ function sourceSlices(manager, text, doc, captured) {
   return { normalized, slices };
 }
 
+// For simple, line-oriented notes verify the original spelling of every
+// paragraph before reusing its prefix. Any formatting, structure change,
+// wrapped source line or ambiguous match falls back to Markdown serialization.
+const plainLine = /^[\p{L}\p{M}\p{N}，。！？、；： ]+$/u;
+const lineContainers = new Set(['blockquote', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem']);
+export function editPlainLines(source, before, after) {
+  if (source.length < 16384) return;
+  const lines = source.split('\n');
+  let line = 0;
+  function visit(old, next) {
+    if (!old.sameMarkup(next) || old.childCount !== next.childCount) return false;
+    if (old.type.name === 'paragraph') {
+      const first = old.firstChild;
+      const last = next.firstChild;
+      if (old.childCount !== 1 || !first.isText || !last.isText || first.marks.length || last.marks.length) return false;
+      while (line < lines.length && /^[> \t]*$/.test(lines[line])) line++;
+      const raw = lines[line];
+      if (!raw?.endsWith(first.text)) return false;
+      const prefix = raw.slice(0, -first.text.length);
+      if (!/^[> \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?$/.test(prefix)) return false;
+      if (first.text !== last.text) {
+        if (!plainLine.test(first.text) || !plainLine.test(last.text) || last.text !== last.text.trim()) return false;
+        lines[line] = prefix + last.text;
+      }
+      line++;
+      return true;
+    }
+    if (!lineContainers.has(old.type.name)) return false;
+    for (let i = 0; i < old.childCount; i++) {
+      if (!visit(old.child(i), next.child(i))) return false;
+    }
+    return true;
+  }
+  if (visit(before, after) && line === lines.length) return lines.join('\n');
+}
+
 export function serializeEdits(doc, manager, baseline) {
   const original = baseline.blocks ??= flatBlocks(baseline.doc);
   const blocks = flatBlocks(doc);
@@ -224,9 +260,10 @@ export function serializeEdits(doc, manager, baseline) {
     const node = blocks.child(index);
     if (original.child(index).eq(node)) continue;
     if (node.type.name !== original.child(index).type.name || !node.content.size) return manager.serialize({ type: 'doc', content: blocks.toJSON() || [] });
+    const source = mapping.normalized.slice(slice.from, slice.to);
     const edited = node.type.name === 'table'
-      ? editTableSource(mapping.normalized.slice(slice.from, slice.to), original.child(index), node, manager)
-      : undefined;
+      ? editTableSource(source, original.child(index), node, manager)
+      : editPlainLines(source, original.child(index), node);
     const next = edited ?? manager.serialize({ type: 'doc', content: [node.toJSON()] });
     result += mapping.normalized.slice(offset, slice.from) + next;
     offset = slice.to;

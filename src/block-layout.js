@@ -1,32 +1,33 @@
 import { Extension } from '@tiptap/core';
+import TaskItem from '@tiptap/extension-task-item';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { blockIndex, findBlocks, hiddenParts, partAt, positionFor } from './block-index.js';
-import { colorRanges, languageName } from './highlight.js';
+import { codePainter, scrollSyntax } from './code-paint.js';
 import { pageController } from './virtual-pages.js';
 
 const key = new PluginKey('blockLayout');
-const colors = new WeakMap();
 
 export function blockLayout(editor) {
   return editor && !editor.isDestroyed ? key.getState(editor.state) : undefined;
 }
 
-// No table schema changes. Non-visible rows have a tr but no contentDOM,
-// so ProseMirror need not build their thousands of individual cell views.
+// Keep the schema and document intact. A folded row, list item or quoted
+// paragraph has a placeholder element without any descendant views.
 function collapsed(inner) {
   let hidden = false;
   inner.forEachSet((set) => {
-    if (set.find(0, 1, (spec) => spec.hiddenRow).length) hidden = true;
+    if (set.find(0, 1, (spec) => spec.folded).length) hidden = true;
   });
   return hidden;
 }
 
-function rowView(node, _view, _pos, _outer, inner) {
-  const dom = document.createElement('tr');
+function childView(node, _view, _pos, _outer, inner) {
+  const tag = node.type.name === 'tableRow' ? 'tr' : node.type.name === 'paragraph' ? 'p' : 'li';
+  const dom = document.createElement(tag);
   const hidden = collapsed(inner);
   if (hidden) {
-    dom.className = 'folded-row';
+    dom.className = tag === 'tr' ? 'folded-row' : 'folded-item';
     dom.setAttribute('aria-hidden', 'true');
   }
   return {
@@ -36,6 +37,34 @@ function rowView(node, _view, _pos, _outer, inner) {
   };
 }
 
+export const WindowTaskItem = TaskItem.extend({
+  addNodeView() {
+    const render = this.parent();
+    return (props) => {
+      if (collapsed(props.innerDecorations)) return childView(props.node, null, null, null, props.innerDecorations);
+      const task = render(props);
+      const update = task.update;
+      task.update = (node, outer, inner) => !collapsed(inner) && update(node, outer, inner);
+      return task;
+    };
+  },
+});
+
+function containerView(items, { pos, node, info, gaps }) {
+  for (const [i, j] of gaps) {
+    const from = pos + 1 + info.starts[i];
+    const to = pos + 1 + info.starts[j];
+    items.push(Decoration.inline(from, to, {}, { folded: true }));
+    items.push(Decoration.node(from, from + node.child(i).nodeSize, {
+      class: 'block-gap item-gap', 'data-start': i, 'data-end': j, 'data-block': pos,
+      style: 'height:' + (info.heights[j] - info.heights[i]) + 'em',
+    }));
+    if (info.type === 'orderedList') {
+      items.push(Decoration.node(to, to + node.child(j).nodeSize, { value: String((node.attrs.start ?? 1) + j) }));
+    }
+  }
+}
+
 function tableView(items, { pos, node, info, gaps }) {
   items.push(Decoration.node(pos, pos + node.nodeSize, {
     class: 'window-table', style: '--columns:' + node.firstChild.childCount,
@@ -43,80 +72,12 @@ function tableView(items, { pos, node, info, gaps }) {
   for (const [i, j] of gaps) {
     const from = pos + 1 + info.starts[i];
     const to = pos + 1 + info.starts[j];
-    items.push(Decoration.inline(from, to, {}, { hiddenRow: true }));
+    items.push(Decoration.inline(from, to, {}, { folded: true }));
     items.push(Decoration.node(from, from + node.child(i).nodeSize, {
       class: 'block-gap row-gap', 'data-start': i, 'data-end': j, 'data-block': pos,
       style: 'height:calc(' + (j - i) + ' * (1lh + 15px))',
     }));
   }
-}
-
-const tokenGroups = [
-  ['key', /hljs-(keyword|selector-tag|meta|doctag|section)\b/],
-  ['name', /hljs-(title|name|built_in|attr|attribute|type|selector-class)\b/],
-  ['string', /hljs-(string|regexp|addition|symbol|template-tag)\b/],
-  ['number', /hljs-(number|literal|deletion|variable|bullet)\b/],
-  ['comment', /hljs-(comment|quote)\b/],
-];
-
-// Native highlights leave each visible run as a single text node. A few
-// hundred inline decorations would fragment that node on every keystroke.
-function paintCode(view, groups) {
-  for (const { node, pos, info, gaps } of key.getState(view.state).blocks) {
-    if (info.type !== 'codeBlock') continue;
-    const language = languageName(node.attrs.language);
-    if (!language || language === 'mermaid' || !view.nodeDOM(pos)?.isConnected) continue;
-    let cache = colors.get(node);
-    if (!cache) colors.set(node, cache = new Map());
-    for (let i = 0; i < info.starts.length; i++) {
-      if (gaps.some(([start, end]) => start <= i && i < end)) continue;
-      const start = info.starts[i];
-      const point = view.domAtPos(pos + start + 1, 1);
-      if (point.node.nodeType !== Node.TEXT_NODE) continue;
-      if (!cache.has(start)) {
-        const text = node.textContent.slice(start, info.starts[i + 1]);
-        cache.set(start, colorRanges(text, language));
-        if (cache.size > 12) cache.delete(cache.keys().next().value);
-      }
-      for (const { from, to, name } of cache.get(start)) {
-        const group = tokenGroups.find(([, pattern]) => pattern.test(name));
-        if (!group || point.offset + to > point.node.length) continue;
-        groups.get(group[0]).add(new StaticRange({
-          startContainer: point.node, startOffset: point.offset + from,
-          endContainer: point.node, endOffset: point.offset + to,
-        }));
-      }
-    }
-  }
-}
-
-function colorView(view) {
-  let timer;
-  const active = new Map();
-  function clear() {
-    clearTimeout(timer);
-    for (const [name, colors] of active) {
-      if (CSS.highlights.get('code-' + name) === colors) CSS.highlights.delete('code-' + name);
-    }
-    active.clear();
-  }
-  function update(view, previous) {
-    if (previous && key.getState(previous) === key.getState(view.state) &&
-      previous.doc === view.state.doc && view.state.doc.firstChild?.type.name !== 'layoutPage') return;
-    clear();
-    if (!key.getState(view.state).blocks.some(b => b.info.type === 'codeBlock')) return;
-    timer = setTimeout(() => {
-      if (view.isDestroyed || !view.dom.isConnected) return;
-      for (const [name] of tokenGroups) active.set(name, new Highlight());
-      paintCode(view, active);
-      for (const [name, group] of active) {
-        group.priority = -1;
-        if (group.size) CSS.highlights.set('code-' + name, group);
-      }
-    }, previous && previous.doc !== view.state.doc ? 140 : 24);
-  }
-  update(view);
-  return { update, destroy: clear };
 }
 
 function textView(items, block, columns) {
@@ -160,7 +121,8 @@ function layout(doc, selection, blocks, columns = 44, previous) {
   if (!changed) return previous;
   const items = [];
   for (const block of next) {
-    if (block.info.type === 'table') tableView(items, block);
+    if (block.info.heights) containerView(items, block);
+    else if (block.info.type === 'table') tableView(items, block);
     else textView(items, block, columns);
   }
   return { columns, blocks: next, decorations: DecorationSet.create(doc, items) };
@@ -240,31 +202,34 @@ export const BlockLayout = Extension.create({
           return layout(tr.doc, tr.selection, blocks, action?.columns ?? previous.columns, previous);
         },
       },
-      view: colorView,
+      view: (view) => codePainter(view, (state) => key.getState(state)),
       props: {
         handleDOMEvents: { beforeinput: directInput },
-        nodeViews: { tableRow: rowView },
+        nodeViews: { tableRow: childView, listItem: childView, paragraph: childView },
         decorations,
       },
     })];
   },
 });
 
-function containing(editor, pos) {
-  return blockLayout(editor)?.blocks.find((b) => b.pos < pos && pos < b.pos + b.node.nodeSize);
+function hiddenAt(block, pos) {
+  if (pos <= block.pos || pos >= block.pos + block.node.nodeSize) return -1;
+  const index = partAt(block.info.starts, pos - block.pos - 1);
+  return block.gaps.some(([a,b]) => a <= index && index < b) ? index : -1;
 }
 
 export function blockMounted(editor, pos) {
-  const block = containing(editor, pos);
-  if (!block) return true;
-  const i = partAt(block.info.starts, pos - block.pos - 1);
-  return !block.gaps.some(([a,b]) => a <= i && i < b);
+  return !blockLayout(editor)?.blocks.some(b => hiddenAt(b, pos) >= 0);
 }
 
 export function revealBlock(editor, pos) {
-  const block = containing(editor, pos);
-  if (!block || blockMounted(editor, pos)) return;
-  move(editor.view, new Map([[block.pos, partAt(block.info.starts, pos - block.pos - 1)]]));
+  // A match may need both the enclosing list and its inner table to mount.
+  const shifts = new Map();
+  for (const block of blockLayout(editor)?.blocks || []) {
+    const index = hiddenAt(block, pos);
+    if (index >= 0) shifts.set(block.pos, index);
+  }
+  if (shifts.size) move(editor.view, shifts);
 }
 
 export function jumpInBlock(editor, block, number, column) {
@@ -290,6 +255,7 @@ export function syncBlocks(editor, pane) {
   const state = blockLayout(editor);
   if (!state?.blocks.length || editor.view.composing) return;
   const view = editor.view;
+  scrollSyntax(view);
   const bounds = pane.getBoundingClientRect();
   const shifts = new Map();
   for (const gap of view.dom.querySelectorAll('.block-gap')) {
@@ -297,13 +263,15 @@ export function syncBlocks(editor, pane) {
     if (!rect.height || rect.bottom < bounds.top - 440 || rect.top > bounds.bottom + 440) continue;
     const { start, end, block } = gap.dataset;
     const fraction = Math.max(0, Math.min(.999, (bounds.top + bounds.height / 2 - rect.top) / rect.height));
-    shifts.set(+block, +start + Math.floor((end - start) * fraction));
+    const heights = state.blocks.find(b => b.pos === +block)?.info.heights;
+    shifts.set(+block, heights ? partAt(heights, heights[start] + (heights[end] - heights[start]) * fraction)
+      : +start + Math.floor((end - start) * fraction));
   }
   if (!shifts.size) return;
   // Wrapped cells can be taller than a collapsed row. Keep the visible row
   // in place as the set of rows above it changes.
   const row = document.elementFromPoint(bounds.left + bounds.width / 2,
-    bounds.top + bounds.height / 2)?.closest('.window-table tr:not(.folded-row)');
+    bounds.top + bounds.height / 2)?.closest('.window-table tr:not(.folded-row),li:not(.folded-item),blockquote > p:not(.folded-item)');
   const top = row?.getBoundingClientRect().top;
   move(view, shifts);
   if (row?.isConnected && !row.classList.contains('folded-row')) {

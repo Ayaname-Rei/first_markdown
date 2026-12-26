@@ -96,6 +96,15 @@
 .palette-preview > div:first-child { padding: 12px; align-content: center; background: var(--panel); border-right: 1px solid var(--line); }
 .palette-preview > div:first-child span { display: flex; gap: 7px; align-items: center; padding: 6px 8px; font-size: 12px; }
 .palette-preview > div:first-child span:first-child { background: var(--accent-soft); border-radius: 6px; color: var(--accent); }
+.palette-code {
+  margin-top: 4px; padding: 6px 9px; background: var(--code); color: var(--ink);
+  font: 12px/1.5 var(--font-mono); border-radius: 5px; overflow-wrap: anywhere;
+}
+.palette-code .sample-key { color: var(--syntax-key); font-weight: 600; }
+.palette-code .sample-name { color: var(--syntax-name); }
+.palette-code .sample-string { color: var(--syntax-string); }
+.palette-code .sample-number { color: var(--syntax-number); }
+.palette-code .sample-comment { color: var(--syntax-comment); }
 .palette-preview b { font-size: 17px; }
 .palette-preview em { font-style: normal; font-size: 12px; color: var(--accent); }
 .starter-list { color: var(--muted); gap: 9px; }
@@ -236,3 +245,21 @@
 @media (max-width: 1110px) {
   .table-location { max-width: 9em; }
 }
+
+.editor-content :is(li,p).folded-item,
+.editor-content ul[data-type="taskList"] > li.folded-item { display: none; }
+.editor-content :is(li,p).folded-item.item-gap,
+.editor-content ul[data-type="taskList"] > li.folded-item.item-gap {
+  display: block; margin: 0; padding: 0; list-style: none;
+}
+
+.code-block-controls { font-size: 12px; gap: 6px; }
+.code-block-controls .code-line { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.code-block-controls .syntax-toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  width: 83px; border-radius: 6px; color: var(--muted); background: var(--panel);
+}
+.code-block-controls .syntax-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.code-block-controls .syntax-toggle[data-state="error"] { color: var(--danger); }
+.code-block-controls .syntax-toggle:enabled:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.code-block-controls .syntax-toggle:disabled svg { display: none; }

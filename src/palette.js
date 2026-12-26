@@ -30,6 +30,10 @@ function legible(value, base, target, minimum = 4.5) {
 export function paletteStyle({ paper, ink, accent }) {
   const dark = lightness(paper) < .18;
   const extreme = dark ? '#ffffff' : '#000000';
+  const code = mix(paper, dark ? '#000000' : accent, dark ? .17 : .055);
+  // Match the stock code palette, then enforce contrast on both the
+  // source surface (paper) and the shaded rich-text code background.
+  const syntax = (light, night) => legible(legible(dark ? night : light, paper, extreme), code, extreme);
   const panel = mix(paper, accent, .07);
   const foreground = legible(ink, panel, extreme);
   const accentSoft = mix(paper, accent, dark ? .19 : .13);
@@ -43,7 +47,12 @@ export function paletteStyle({ paper, ink, accent }) {
       '--subtle': legible(mix(paper, foreground, .62), panel, extreme),
       '--accent': tone, '--accent-soft': accentSoft, '--button': legible(accent, '#ffffff', '#000000'),
       '--green': tone, '--line': mix(panel, foreground, .13), '--line-strong': mix(panel, foreground, .25),
-      '--code': mix(paper, dark ? '#000000' : accent, dark ? .17 : .055),
+      '--code': code,
+      '--syntax-key': syntax('#7745a0', '#d8afff'),
+      '--syntax-name': syntax('#20599b', '#8ac7ff'),
+      '--syntax-string': syntax('#156950', '#92deb2'),
+      '--syntax-number': syntax('#a34519', '#ffba8c'),
+      '--syntax-comment': syntax('#627369', '#9cafac'),
     },
   };
 }

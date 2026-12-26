@@ -6,7 +6,6 @@ import { Markdown } from '@tiptap/markdown';
 import Placeholder from '@tiptap/extension-placeholder';
 import Highlight from '@tiptap/extension-highlight';
 import { Brand, ThemeButton, WelcomeScreen } from './welcome';
-import TaskItem from '@tiptap/extension-task-item';
 import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import {
   AlignLeft,
@@ -94,7 +93,10 @@ import { languageName } from './highlight';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
 import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
-import { BlockLayout, blockLayout, syncBlocks, watchBlocks } from './block-layout';
+import { blockIndex, partAt } from './block-index';
+import { syntaxStatus, toggleSyntax } from './code-paint';
+import { BlockLayout, WindowTaskItem, blockLayout, syncBlocks, watchBlocks } from './block-layout';
+import { savePayload } from './save-patch';
 import { ReadingBar } from './reading-bar';
 import { readPosition, restorePosition } from './reading-position';
 import { ImageSizeDialog } from './image-size.jsx';
@@ -477,7 +479,7 @@ function App() {
       Highlight,
       CodeFeatures.configure({ lazyMedia: large, enableTabIndentation: true, tabSize: 2, onEdit: setDiagramDraft }),
       NoteTasks,
-      TaskItem.configure({ nested: true }),
+      WindowTaskItem.configure({ nested: true }),
       NoteTable.configure({ resizable: false, renderWrapper: true }),
       TableRow,
       TableHeader,
@@ -842,7 +844,8 @@ function App() {
       try {
         setSaveState('saving');
         const nextText = writeDocumentView(content, viewOverrides);
-        const result = await desktop.writeDocument(rootPath, relativePath, nextText, disk.revision);
+        const payload = savePayload(disk.content, nextText);
+        const result = await desktop.writeDocument(rootPath, relativePath, payload, disk.revision);
         if (result.conflict) {
           disk.conflict = true;
           window.clearTimeout(saveTimerRef.current);
@@ -858,7 +861,8 @@ function App() {
         disk.revision = result.revision;
         const current = documentRef.current;
         if (vaultRef.current?.rootPath === rootPath && current?.relativePath === relativePath && current.content === content && JSON.stringify(current.viewOverrides || {}) === JSON.stringify(normalizeViewOverrides(viewOverrides))) {
-          const saved = { ...current, dirty: false, modifiedAt: result.modifiedAt, size: result.size };
+          const saved = { ...current, dirty: false, modifiedAt: result.modifiedAt, size: result.size,
+            savedBytes: result.incremental ? result.written : undefined };
           documentRef.current = saved;
           setActiveDocument(saved);
           setSaveState('saved');
@@ -1821,7 +1825,10 @@ function App() {
                   </Inspector>}
                 </section>
                 <footer className="status-bar">
-                  <button type="button" className={classNames('save-indicator', saveState)} onClick={saveCurrentDocument} title={'立即保存 (' + shortcuts.保存 + ')'} aria-live="polite">
+                  <button type="button" className={classNames('save-indicator', saveState)} onClick={saveCurrentDocument} title={'立即保存 (' + shortcuts.保存 + ')' +
+                    (saveState === 'saved' && activeDocument.savedBytes != null
+                      ? ' · 上次增量保存写入 ' + activeDocument.savedBytes.toLocaleString('zh-CN') + ' 字节' : '')}
+                    data-incremental-bytes={saveState === 'saved' ? activeDocument.savedBytes : undefined} aria-live="polite">
                     {saveState === 'saved' ? <CircleCheck size={14} /> : saveState === 'conflict' ? <FileWarning size={14} /> : saveState === 'error' ? <X size={14} /> : <RefreshCw size={13} />}{saveLabel}
                   </button>
                   {large && <span className="large-indicator" title="大文档优先使用源码模式。大纲和字数在后台更新，分栏预览在输入暂停后刷新。">大文档</span>}
@@ -1986,6 +1993,42 @@ function ModeSwitch({ mode, onChange }) {
   );
 }
 
+const syntaxLabels = {
+  ready: ['高亮已开', '暂停当前编辑器中所有长代码块的语法高亮'],
+  loading: ['着色中', '正在后台分析完整代码，点击暂停'],
+  paused: ['已暂停', '恢复长代码块的语法高亮'],
+  plain: ['纯文本', '请先选择支持的代码语言'],
+  limit: ['纯文本', '代码超过 419 万个 UTF-16 单元，已跳过着色'],
+  error: ['重试高亮', '后台分析失败或超时，点击重试'],
+};
+
+function SyntaxControl({ editor }) {
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (editor.isDestroyed) return;
+    const dom = editor.view.dom;
+    const change = () => refresh(n => n + 1);
+    dom.addEventListener('syntax-state', change);
+    return () => dom.removeEventListener('syntax-state', change);
+  }, [editor]);
+  if (editor.isDestroyed) return null;
+  const node = currentCodeBlock(editor);
+  const info = node && blockIndex(node);
+  if (!info || languageName(node.attrs.language) === 'mermaid') return null;
+  const state = syntaxStatus(editor.view, node);
+  const [label, title] = syntaxLabels[state];
+  const line = partAt(info.lines, editor.state.selection.$from.parentOffset) + 1;
+  const enabled = state === 'ready' || state === 'loading';
+  return <>
+    <span className="code-line">第 {line.toLocaleString('zh-CN')} 行</span>
+    <button type="button" className="syntax-toggle" title={title} aria-label="后台语法高亮"
+      disabled={state === 'plain' || state === 'limit'} aria-pressed={enabled} data-state={state}
+      onMouseDown={e => e.preventDefault()} onClick={() => toggleSyntax(editor.view, node)}>
+      {state === 'ready' ? <CircleCheck size={13} /> : <RefreshCw size={13} />}{label}
+    </button>
+  </>;
+}
+
 function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onImage, onDiagram, onCopyCode }) {
   const shortcuts = useShortcuts();
   if (!editor) return <div className='editor-toolbar' />;
@@ -2042,6 +2085,7 @@ function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onImage
             {codeLanguageOptions.map(([value, label]) => <option key={value || 'plain'} value={value}>{label}</option>)}
           </select>
         </label>
+        <SyntaxControl editor={editor} />
         <button type='button' onMouseDown={(event) => event.preventDefault()} onClick={onCopyCode} title='复制代码' aria-label='复制代码'><Copy size={14} /></button>
       </div>}
     </div>

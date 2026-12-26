@@ -17,11 +17,14 @@ import latex from 'highlight.js/lib/languages/latex';
 import go from 'highlight.js/lib/languages/go';
 import rust from 'highlight.js/lib/languages/rust';
 
-for (const [name, module] of Object.entries({ javascript, typescript, xml, json, css, markdown, bash, python, java, c, cpp, csharp, sql, yaml, latex, go, rust })) {
-  hljs.registerLanguage(name, module);
+export function registerLanguages(core) {
+  for (const [name, module] of Object.entries({ javascript, typescript, xml, json, css, markdown, bash, python, java, c, cpp, csharp, sql, yaml, latex, go, rust })) {
+    core.registerLanguage(name, module);
+  }
+  core.registerAliases('tsx', { languageName: 'typescript' });
+  core.registerAliases('jsx', { languageName: 'javascript' });
 }
-hljs.registerAliases('tsx', { languageName: 'typescript' });
-hljs.registerAliases('jsx', { languageName: 'javascript' });
+registerLanguages(hljs);
 
 export function languageName(value) {
   const name = value?.trim().split(/\s+/)[0].toLowerCase();

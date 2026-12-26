@@ -560,13 +560,9 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   ipcMain.handle('vault:write-document', async (_event, root, note, content, revision) => {
     await preferenceWrites;
     const settings = await getPreferences();
-    const result = await writeDocument(root, note, content, revision,
-      settings.historyEnabled === false ? null : (file, bytes) => getHistory().save(file, bytes));
-    if (settings.backupEnabled && !result.conflict && result.revision !== revision) {
-      try { await backups(settings).save(authorizedPath(root, note, { document: true }), content); }
-      catch { result.backupIssue = '文档已保存，自动备份失败。请在设置中检查备份目录和可用空间。'; }
-    }
-    return result;
+    return writeDocument(root, note, content, revision,
+      settings.historyEnabled === false ? null : (file, bytes) => getHistory().save(file, bytes),
+      settings.backupEnabled ? (file, bytes) => backups(settings).save(file, bytes) : null);
   });
   ipcMain.handle('document:save-as', (_event, rootPath, relativePath, content, copyOnly) => saveDocumentAs(rootPath, relativePath, content, copyOnly));
   ipcMain.handle('vault:create-document', (_event, rootPath, folderPath, name, parentRelativePath, template) => createDocument(rootPath, folderPath, name, parentRelativePath, template));

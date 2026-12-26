@@ -63,6 +63,20 @@ test('theme editor enforces readable body text and derives contrasting accents a
   }
 });
 
+test('custom code colors stay readable against source and code backgrounds', () => {
+  for (const paper of ['#d0d0d0', '#fff7e8', '#626262', '#181f33']) {
+    const dark = ['#626262', '#181f33'].includes(paper);
+    const item = { name: '校样', paper, ink: dark ? '#ffffff' : '#000000', accent: dark ? '#ffffff' : '#15152a' };
+    assert.equal(paletteIssue(item), '');
+    const { vars } = paletteStyle(item);
+    for (const key of ['key', 'name', 'string', 'number', 'comment']) {
+      const color = vars['--syntax-' + key];
+      assert.ok(contrast(color, paper) >= 4.5);
+      assert.ok(contrast(color, vars['--code']) >= 4.5);
+    }
+  }
+});
+
 async function fixture(t) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-backup-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

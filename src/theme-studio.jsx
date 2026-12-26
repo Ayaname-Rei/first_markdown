@@ -41,7 +41,9 @@ export function ThemeStudio({ preferences, onChange }) {
     </div>
     <div className="palette-preview" style={style.vars}>
       <div><span><Bookmark size={14} />灵感手记</span><span><List size={14} />阅读清单</span></div>
-      <div><b>山居小记</b><span>落日照进书房，风吹动了窗前的竹叶。</span><em>继续阅读 →</em></div>
+      <div><b>山居小记</b><span>落日照进书房，风吹动了窗前的竹叶。</span><em>继续阅读 →</em>
+        <code className="palette-code"><span className="sample-key">const</span> <span className="sample-name">note</span> = <span className="sample-string">"山居"</span> + <span className="sample-number">7</span> <span className="sample-comment">// 标题</span></code>
+      </div>
     </div>
     <div className="starter-list"><Paintbrush size={15} />预设
       {starters.map((item) => <button type="button" key={item.name} onClick={() => edit(item)}>

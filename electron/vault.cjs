@@ -1,3 +1,4 @@
+const { materialize, applyChange } = require('./save-range.cjs');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 
@@ -106,8 +107,7 @@ async function readDocument(root, relativePath) {
   }
 }
 
-async function writeDocument(root, relativePath, content, expectedRevision, saveHistory) {
-  if (typeof content !== 'string') throw new Error('文档内容必须为文本。');
+async function writeDocument(root, relativePath, content, expectedRevision, saveHistory, saveBackup) {
   const file = await resolveInVault(root, relativePath, { document: true });
   // r+ never recreates a note removed while an autosave was pending.
   const handle = await fs.open(file, 'r+');
@@ -122,22 +122,25 @@ async function writeDocument(root, relativePath, content, expectedRevision, save
         || current.mtimeMs !== stats.mtimeMs || revision(disk) !== expectedRevision) {
       return { conflict: true };
     }
-    const bytes = Buffer.from(content);
-    // readFile moved the descriptor offset. Always write at explicit offsets.
-    for (let at = 0; at < bytes.length;) {
-      const { bytesWritten } = await handle.write(bytes, at, bytes.length - at, at);
-      if (!bytesWritten) throw new Error('写入中断，请另存副本。');
-      at += bytesWritten;
+    const change = materialize(disk, content);
+    const { bytes, start, end } = change;
+    if (disk.equals(bytes)) {
+      return { revision: expectedRevision, modifiedAt: stats.mtimeMs, size: disk.length, written: 0 };
     }
-    await handle.truncate(bytes.length);
+    await applyChange(handle, disk, change);
     const saved = await handle.stat();
-    const result = { revision: revision(bytes), modifiedAt: saved.mtimeMs, size: saved.size };
-    if (saveHistory && !disk.equals(bytes)) {
+    const result = { revision: revision(bytes), modifiedAt: saved.mtimeMs, size: saved.size,
+      incremental: typeof content !== 'string', written: end - start };
+    if (saveHistory) {
       try {
         if (!saveHistory(file, disk)) result.historyIssue = '原文超过 4 MB，未记录此版本。';
       } catch {
         result.historyIssue = '文档已保存，历史版本写入失败。';
       }
+    }
+    if (saveBackup) {
+      try { await saveBackup(file, bytes); }
+      catch { result.backupIssue = '文档已保存，自动备份失败。请在设置中检查备份目录和可用空间。'; }
     }
     return result;
   } finally {
