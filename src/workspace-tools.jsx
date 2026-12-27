@@ -142,7 +142,17 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
       if (entries.some(entry => entry.isIntersecting)) setExpanded(true);
     }, { rootMargin: '140px 0px' });
     observer.observe(tail.current);
-    return () => observer.disconnect();
+    // Also expose off-screen entries to assistive technology and direct
+    // navigation without requiring a scroll or a keyboard focus change.
+    let idle;
+    const frame = requestAnimationFrame(() => {
+      idle = requestIdleCallback(() => setExpanded(true), { timeout: 500 });
+    });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      if (idle != null) cancelIdleCallback(idle);
+    };
   }, [deferred]);
   function page(offset) {
     setManualPage({ first: first + offset, current, term });
