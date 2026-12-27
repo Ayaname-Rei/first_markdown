@@ -488,7 +488,10 @@ function App({ initialPreferences, startupError }) {
       // and loaded FontFace. Do not interrupt a picker or a document open.
       if (cancelled || vaultRef.current || openingRef.current) return;
       cancelIdle = warmOnVisibleHome(() => {
-        if (!vaultRef.current && !openingRef.current) desktop.releasePageCache();
+        if (vaultRef.current || openingRef.current) return;
+        try { editorRuntime?.prepareMarkdown(); }
+        catch { /* A real open always constructs its own parser. */ }
+        desktop.releasePageCache();
       });
     });
     return () => { cancelled = true; cancelIdle(); };

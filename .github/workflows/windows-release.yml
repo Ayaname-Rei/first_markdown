@@ -165,6 +165,7 @@ jobs:
           INKSPACE_WORKSPACE_LARGE=1 node scripts/workspace-benchmark.cjs previous . | tee large-workspace.jsonl
           node scripts/search-benchmark.cjs previous . | tee search.jsonl
           node scripts/table-scroll.cjs previous . | tee table.jsonl
+          INKSPACE_TABLE_RICH=1 node scripts/table-scroll.cjs previous . | tee rich-table.jsonl
           node scripts/dense-graph.cjs previous . | tee dense.jsonl
           INKSPACE_WORKSPACE_SEARCH=1 node scripts/workspace-benchmark.cjs previous . | tee stress.jsonl
           {
@@ -192,5 +193,6 @@ jobs:
             search.jsonl
             dense.jsonl
             table.jsonl
+            rich-table.jsonl
             stress.jsonl
           retention-days: 14

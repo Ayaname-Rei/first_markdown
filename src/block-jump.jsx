@@ -13,6 +13,14 @@ const kinds = {
   codeBlock: ['代码块', '行', CodeXml],
 };
 
+function cellExcerpt(cell) {
+  if (!cell) return '';
+  const size = Math.min(cell.content.size, 120);
+  const text = cell.textBetween(0, size, ' · ', part =>
+    part.type.name === 'hardBreak' ? ' · ' : part.attrs.raw || part.attrs.latex || '…');
+  return text.trim() ? text + (size < cell.content.size ? '…' : '') : '空单元格';
+}
+
 export function BlockJump({ editor }) {
   const [index, setIndex] = useState(0);
   const [draft, setDraft] = useState(null);
@@ -42,6 +50,7 @@ export function BlockJump({ editor }) {
   const total = info.count.toLocaleString('zh-CN');
   const target = info.heights ? name + '序号' : info.type === 'table' ? '表格行号' : info.lines ? '代码行号' : '段内字符位置';
   const table = info.type === 'table';
+  const excerpt = table && valid && open ? cellExcerpt(node.maybeChild(+draft - 1)?.maybeChild(column)) : '';
   function go(number) {
     setDraft(null);
     jumpInBlock(editor, block, number, column);
@@ -52,6 +61,28 @@ export function BlockJump({ editor }) {
   }
   function toggle() {
     if (open) return close();
+    // When reading away from the caret, start at the row under the
+    // viewport center instead of jumping back to an off-screen selection.
+    const { view } = editor;
+    const pane = view.dom.closest('.document-content');
+    if (pane && blocks.some(b => b.info.type === 'table')) {
+      const box = pane.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const row = hit?.closest('.window-table tr');
+      if (row && !row.classList.contains('folded-row')) {
+        const visible = blocks.findIndex(b => b.info.type === 'table' && view.nodeDOM(b.pos)?.contains(row));
+        if (visible >= 0) {
+          const selected = current === visible && head.depth >= 3 && view.domAtPos(head.pos).node;
+          const rect = selected && (selected.nodeType === 1 ? selected : selected.parentElement).getBoundingClientRect();
+          if (!rect || rect.bottom < box.top || rect.top > box.bottom) {
+            setIndex(visible);
+            setColumn(hit.closest('td,th')?.cellIndex ?? 0);
+            setDraft(String(row.rowIndex + 1));
+            return;
+          }
+        }
+      }
+    }
     const offset = current < 0 ? 0 : head.pos - block.pos - 1;
     const position = table || info.heights ? partAt(info.starts, offset) : info.lines ? partAt(info.lines, offset) : offset;
     setIndex(active);
@@ -81,6 +112,10 @@ export function BlockJump({ editor }) {
       <label>第<input ref={input} inputMode="numeric" aria-label={target}
         value={draft} aria-invalid={!valid} onChange={e => setDraft(e.target.value.replace(/[^0-9]/g, ''))} />
         {unit}<button type="submit" disabled={!valid}>前往</button></label>
+      {table && <div className="cell-excerpt">
+        <span>内容预览</span>
+        <output aria-label="单元格内容预览" title={excerpt}>{excerpt || '输入有效行号查看内容'}</output>
+      </div>}
       {table && <div className="table-shortcuts" role="group" aria-label="按所选列快速定位">
         <button type="button" onClick={() => go(1)}>表头</button>
         <button type="button" onClick={() => go(Math.ceil(info.count / 2))}>中间行</button>

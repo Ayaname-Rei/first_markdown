@@ -113,6 +113,8 @@ export function Inspector({ headings, current, onFocusHeading, document, childre
 const Outline = React.memo(function Outline({ headings, current, jump }) {
   const list = useRef(null);
   const positioned = useRef(false);
+  const tail = useRef(null);
+  const [expanded, setExpanded] = useState(false);
   const [manualPage, setManualPage] = useState(null);
   const [filter, setFilter] = useState('');
   const [folded, setFolded] = useState(new Set());
@@ -129,6 +131,19 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
   const first = manualPage && manualPage.current === current && manualPage.term === term
     ? Math.min(manualPage.first, Math.floor(Math.max(0, shown.length - 1) / 100) * 100)
     : Math.floor(Math.max(0, active) / 100) * 100;
+  // The outline can otherwise create a hundred buttons during the first
+  // editor layout. Keep the whole page available to search, Tab and jumps.
+  const last = Math.min(first + 100, shown.length);
+  const limit = !expanded && !first && !term && active < 16 ? Math.min(last, 16) : last;
+  const deferred = limit < last;
+  useLayoutEffect(() => {
+    if (!deferred) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setExpanded(true);
+    }, { rootMargin: '140px 0px' });
+    observer.observe(tail.current);
+    return () => observer.disconnect();
+  }, [deferred]);
   function page(offset) {
     setManualPage({ first: first + offset, current, term });
     list.current.scrollTop = 0;
@@ -163,8 +178,8 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
               }} />
             {filter && <button aria-label="清空标题筛选" onClick={() => setFilter('')}><X size={14} /></button>}
           </div>
-          <nav ref={list} className="outline-list" aria-label="文档大纲">
-            {shown.slice(first, first + 100).map(({ index, branch, text, level }) => (
+          <nav ref={list} className="outline-list" aria-label="文档大纲" onFocusCapture={() => setExpanded(true)}>
+            {shown.slice(first, limit).map(({ index, branch, text, level }) => (
               <div key={index} className="outline-entry" style={{ '--outline-level': level }}>
                 <button type="button" title={text} aria-current={index === current ? 'location' : undefined}
                   onClick={() => jump.current(index)}>{text || '未命名标题'}</button>
@@ -178,6 +193,7 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
                   })}>{folded.has(index) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</button>}
               </div>
             ))}
+            {deferred && <div ref={tail} aria-hidden="true" style={{ height: (last - limit) * 32 }} />}
             {!shown.length && <p className="quiet-copy">没有匹配的标题</p>}
           </nav>
           {shown.length > 100 && <div className="outline-pages">

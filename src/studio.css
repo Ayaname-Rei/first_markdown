@@ -249,13 +249,23 @@
   margin-top: 10px; padding: 6px 9px; border-radius: 6px; width: 100%; font-size: 13px;
   background: var(--paper); border: 1px solid var(--line-strong); color: var(--ink);
 }
+.cell-excerpt {
+  display: grid; gap: 3px; min-width: 0; padding: 8px 10px; margin: 0 0 10px;
+  background: var(--panel); border-radius: 7px; color: var(--muted); font-size: 11px;
+}
+.cell-excerpt output {
+  min-width: 0; color: var(--ink); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; line-height: 1.5; font-size: 13px;
+}
+.block-popover { max-height: min(390px, 54vh); overflow-y: auto; }
 .table-shortcuts { display: flex; gap: 6px; margin: 0 0 10px; }
 .reading-bar .table-shortcuts button {
   flex: 1; min-height: 28px; color: var(--accent); background: var(--accent-soft);
   border: 1px solid transparent; font-size: 12px;
 }
 .reading-bar .table-shortcuts button:hover { border-color: var(--accent); }
-.editor-content .scroll-row { cursor: text; user-select: none; }
+.editor-content .scroll-row { cursor: text; user-select: none; overflow-anchor: none; }
+.editor-content .scroll-row a { text-decoration: underline; pointer-events: none; }
 .block-popover small { color: var(--subtle); }
 .block-popover:has([aria-invalid="true"]) small { color: var(--danger); }
 @media (max-width: 1110px) {

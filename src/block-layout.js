@@ -5,6 +5,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { blockIndex, findBlocks, hiddenParts, partAt, positionFor } from './block-index.js';
 import { codePainter, scrollSyntax } from './code-paint.js';
 import { pageController } from './virtual-pages.js';
+import { lineHeightForGap, rowAtHeight, rowPadding, tableLines } from './table-metrics.js';
 import { tableScroll } from './table-scroll.js';
 
 const key = new PluginKey('blockLayout');
@@ -86,7 +87,7 @@ function containerView(items, { pos, node, info, gaps }) {
   }
 }
 
-function tableView(items, { pos, node, info, gaps }) {
+function tableView(items, { pos, node, info, gaps, lines }) {
   items.push(Decoration.node(pos, pos + node.nodeSize, {
     class: 'window-table', style: '--columns:' + node.firstChild.childCount,
   }));
@@ -96,7 +97,7 @@ function tableView(items, { pos, node, info, gaps }) {
     items.push(Decoration.inline(from, to, {}, { folded: true }));
     items.push(Decoration.node(from, from + node.child(i).nodeSize, {
       class: 'block-gap row-gap', 'data-start': i, 'data-end': j, 'data-block': pos,
-      style: 'height:calc(' + (j - i) + ' * (1lh + 15px))',
+      style: 'height:calc(' + (lines[j] - lines[i]) + 'lh + ' + (j - i) * rowPadding + 'px)',
     }));
   }
 }
@@ -137,6 +138,11 @@ function layout(doc, selection, blocks, columns = 44, previous) {
     const old = previous?.blocks[i];
     if (!old || old.node !== block.node || old.pos !== block.pos || old.center !== center
       || old.gaps.length !== gaps.length || gaps.some(([a,b], j) => old.gaps[j][0] !== a || old.gaps[j][1] !== b)) changed = true;
+    if (block.info.type === 'table') {
+      const lines = old?.node === block.node && previous.columns === columns
+        ? old.lines : tableLines(block.node, columns);
+      return { ...block, center, gaps, lines };
+    }
     return { ...block, center, gaps };
   });
   if (!changed) return previous;
@@ -271,7 +277,7 @@ export function jumpInBlock(editor, block, number, column) {
   pane.scrollTop += cursor.top - box.top - box.height * .32;
 }
 
-export function syncBlocks(editor, pane, scrolling = false) {
+export function syncBlocks(editor, pane, scrolling = false, pin) {
   const state = blockLayout(editor);
   if (!state?.blocks.length || editor.view.composing) return;
   const view = editor.view;
@@ -290,24 +296,31 @@ export function syncBlocks(editor, pane, scrolling = false) {
     const { start, end, block } = gap.dataset;
     const fraction = Math.max(0, Math.min(.999, (bounds.top + bounds.height / 2 - rect.top) / rect.height));
     const entry = state.blocks.find(b => b.pos === +block);
-    if (scrolling && entry?.info.type === 'table') {
-      if (rect.top >= bounds.bottom || rect.bottom <= bounds.top) continue;
-      target = { gap, node: entry.node };
+    if (entry?.lines) {
+      if (scrolling) {
+        if (rect.top >= bounds.bottom || rect.bottom <= bounds.top) continue;
+        target = { gap, entry };
+      }
+      const lh = lineHeightForGap(entry.lines, +start, +end, rect.height);
+      shifts.set(+block, rowAtHeight(entry.lines, +start, +end, lh, rect.height * fraction));
+      continue;
     }
     const heights = entry?.info.heights;
     shifts.set(+block, heights ? partAt(heights, heights[start] + (heights[end] - heights[start]) * fraction)
       : +start + Math.floor((end - start) * fraction));
   }
+  if (pin) shifts.set(pin.block, pin.index);
   if (!shifts.size) return;
-  if (target && shifts.size === 1 && preview?.startAt(target.gap, target.node, bounds)) return;
+  if (target && shifts.size === 1 && preview?.startAt(target.gap, target.entry, bounds)) return;
   // Wrapped cells can be taller than a collapsed row. Keep the visible row
   // in place as the set of rows above it changes.
   const row = document.elementFromPoint(bounds.left + bounds.width / 2,
     bounds.top + bounds.height / 2)?.closest('.window-table tr:not(.folded-row),li:not(.folded-item),blockquote > p:not(.folded-item)');
   const top = row?.getBoundingClientRect().top;
   move(view, shifts);
-  if (row?.isConnected && !row.classList.contains('folded-row')) {
-    const drift = row.getBoundingClientRect().top - top;
+  const mounted = pin ? pin.table.rows[pin.index] : row;
+  if (mounted?.isConnected && !mounted.classList.contains('folded-row')) {
+    const drift = mounted.getBoundingClientRect().top - (pin?.top ?? top);
     if (Math.abs(drift) > 0.5) pane.scrollTop += drift;
   }
 }
@@ -316,7 +329,7 @@ export function watchBlocks(editor, pane) {
   if (!editor || editor.isDestroyed || !pane) return;
   const view = editor.view;
   const surface = view.dom;
-  const preview = tableScroll(editor, pane, () => syncBlocks(editor, pane));
+  const preview = tableScroll(editor, pane, pin => syncBlocks(editor, pane, false, pin));
   tableWindows.set(view, preview);
   const resize = new ResizeObserver(() => {
     if (!blockLayout(editor)?.blocks.length || !surface.clientWidth) return;

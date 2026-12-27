@@ -6,10 +6,13 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
+const rich = process.env.INKSPACE_TABLE_RICH === '1';
 const count = Number(process.env.INKSPACE_TABLE_ROWS || 4200);
 const original = ['# 溪谷记录', '', '| 编号 | 样地 | 记录 | 状态 |', '| --- | --- | --- | --- |',
   ...Array.from({ length: count }, (_, i) =>
-    '| ' + (i + 1) + ' | 溪谷 ' + (i + 1) + ' | 水温正常 | 已核验 |'), '', '## 结束', ''].join('\r\n');
+    '| ' + (i + 1) + ' | 溪谷 ' + (i + 1) +
+      (rich ? ' | **水温** `18°C`<br>复测 *合格*' + (i % 3 ? '' : '<br>补充说明：连续降雨后需要重新核验水位变化') +
+        ' | [报告](https://example.org) ~~待办~~ |' : ' | 水温正常 | 已核验 |')), '', '## 结束', ''].join('\r\n');
 
 async function measure(el) {
   const pane = el.closest('.document-content');
@@ -17,7 +20,7 @@ async function measure(el) {
   const center = () => document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
   const frame = () => new Promise(requestAnimationFrame);
   const intervals = [];
-  let transactions = 0, missed = 0, previews = 0, edits = 0, settles = 0;
+  let transactions = 0, missed = 0, previews = 0, edits = 0, settles = 0, stable = 0;
   const record = ({ transaction }) => {
     transactions++;
     if (transaction.docChanged) edits++;
@@ -38,14 +41,16 @@ async function measure(el) {
       if (!hit || !hit.textContent || !el.contains(hit)) missed++;
       if (hit?.closest('.scroll-row')) previews++;
     }
-    await new Promise(resolve => setTimeout(resolve, 300));
+    const atRest = center()?.closest('tr')?.cells[0]?.textContent;
+    await new Promise(resolve => setTimeout(resolve, 350));
     await frame();
+    if (atRest && center()?.closest('tr')?.cells[0]?.textContent === atRest) stable++;
     if (center()?.closest('td')?.isContentEditable && !el.querySelector('.scroll-row')) settles++;
   }
   el.editor.off('transaction', record);
   intervals.sort((a, b) => a - b);
   return { medianMs: intervals[45], p95Ms: intervals[85], slow: intervals.filter(ms => ms > 50).length,
-    frames: intervals.length, transactions, previews, edits, missed, settles, cells: el.querySelectorAll('td').length };
+    frames: intervals.length, transactions, previews, edits, missed, settles, stable, cells: el.querySelectorAll('td').length };
 }
 
 async function editDuringScroll(page, editor, file) {
@@ -58,9 +63,11 @@ async function editDuringScroll(page, editor, file) {
     if (!row) return null;
     const target = row.cells[1];
     const rect = target.getBoundingClientRect();
-    return { x: rect.left + 18, y: rect.top + rect.height / 2, value: target.textContent };
+    return { x: rect.left + 18, y: rect.top + 16, value: target.textContent,
+      formatted: ['strong', 'code', 'em', 'br', 'a:not([href])', 's'].every(selector => row.querySelector(selector)) };
   });
   assert.ok(point, 'expected a temporary cell at the pointer');
+  if (rich) assert.ok(point.formatted, 'temporary rows retain safe formatting and explicit breaks');
   await page.mouse.click(point.x, point.y);
   const selected = await editor.evaluate(el => el.editor.state.selection.$head.parent.textContent);
   assert.equal(selected, point.value, 'click must select the same cell after mounting');
@@ -79,6 +86,20 @@ async function editDuringScroll(page, editor, file) {
   for (const [name, text] of [['末行', '溪谷 ' + count], ['表头', '样地'], ['中间行', '溪谷 ' + Math.floor(count / 2)]]) {
     await click('块内定位');
     await page.getByLabel('选择表格列').selectOption('1');
+    if (name === '末行') {
+      const field = page.getByLabel('表格行号');
+      const preview = page.getByLabel('单元格内容预览');
+      await field.fill('312');
+      assert.equal(await preview.innerText(), '溪谷 311');
+      if (rich) {
+        await page.getByLabel('选择表格列').selectOption('2');
+        assert.match(await preview.innerText(), /水温.*18°C.*·.*合格/);
+        if (process.env.INKSPACE_TEST_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(process.env.INKSPACE_TEST_SCREENSHOTS, 'rich-table-jump.png') });
+        }
+        await page.getByLabel('选择表格列').selectOption('1');
+      }
+    }
     await click(name);
     await page.waitForFunction(text => {
       const el = document.querySelector('.editor-content');
@@ -103,21 +124,27 @@ async function run(root) {
     const page = await app.firstWindow();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    page.setDefaultTimeout(45000);
+    page.setDefaultTimeout(rich ? 90000 : 45000);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320, 840));
     await page.locator('.cm-content').waitFor();
+    const start = Date.now();
     await page.getByRole('button', { name: '编辑', exact: true }).first().click();
     const editor = page.locator('.editor-content');
     await editor.locator('.window-table').first().waitFor();
+    const openMs = Date.now() - start;
     await page.waitForTimeout(450);
     const result = await editor.evaluate(measure);
-    console.log('Table measurements', JSON.stringify({ root, count, ...result }));
+    console.log(rich ? 'Rich table measurements' : 'Table measurements', JSON.stringify({ root, count, openMs, ...result }));
     if (path.resolve(root) === path.resolve(__dirname, '..')) {
       assert.ok(result.previews > 0);
       assert.ok(result.cells < 1000);
       assert.equal(result.missed, 0);
       assert.equal(result.edits, 0);
       assert.equal(result.settles, 3);
+      assert.equal(result.stable, 3, 'same row at viewport center after restoring editability');
+      if (rich && process.env.INKSPACE_TEST_SCREENSHOTS) {
+        await page.screenshot({ path: path.join(process.env.INKSPACE_TEST_SCREENSHOTS, 'rich-table.png') });
+      }
       await editDuringScroll(page, editor, file);
     }
     assert.deepEqual(errors, []);

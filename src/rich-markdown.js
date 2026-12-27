@@ -27,9 +27,37 @@ export const NoteTasks = TaskList.extend({
   },
 });
 
+// Parsing an isolated <br> as arbitrary HTML rebuilds a schema and a DOM
+// parser for every line break. Map it to Markdown's existing hard-break
+// token. Leave raw HTML groups, attributes, escapes and code spans alone.
+function tableBreaks(tokens) {
+  let result;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === 'html') {
+      if (!/^<br[ \t]*\/?>$/i.test(token.raw)) return tokens;
+      result ??= tokens.slice();
+      result[i] = { ...token, type: 'br' };
+    } else if (token.tokens && ['strong', 'em', 'del', 'link'].includes(token.type)) {
+      const children = tableBreaks(token.tokens);
+      if (children !== token.tokens) {
+        result ??= tokens.slice();
+        result[i] = { ...token, tokens: children };
+      }
+    }
+  }
+  return result ?? tokens;
+}
+
 // The table start check only inspects the header and delimiter rows.
 const table = Table.config.markdownTokenizer;
 export const NoteTable = Table.extend({
+  parseMarkdown(token, helpers) {
+    return this.parent(token, {
+      ...helpers,
+      parseInline: tokens => helpers.parseInline(tableBreaks(tokens)),
+    });
+  },
   markdownTokenizer: {
     ...table,
     start(src) {

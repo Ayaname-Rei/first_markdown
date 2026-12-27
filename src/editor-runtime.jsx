@@ -5,7 +5,8 @@ import { history } from '@tiptap/pm/history';
 import { ListItem } from '@tiptap/extension-list';
 import { createContentComponent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { Markdown } from '@tiptap/markdown';
+import { Markdown, MarkdownManager } from '@tiptap/markdown';
+import { analyzeMarkdown } from './markdown-meta.js';
 import Placeholder from '@tiptap/extension-placeholder';
 import Highlight from '@tiptap/extension-highlight';
 import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
@@ -25,6 +26,15 @@ export { syntaxStatus, toggleSyntax } from './code-paint';
 const WindowParagraph = windowedChild(ImageParagraph);
 const WindowListItem = windowedChild(ListItem);
 const WindowTableRow = windowedChild(TableRow);
+
+// Prime the lexer and Unicode word rules on a short built-in fragment.
+// No Editor, DOM, file access or retained parser on the welcome screen.
+export function prepareMarkdown() {
+  const sample = '# 笔记\n\n一段 **Markdown** 和 *文字*。\n\n- [ ] 待办\n- [x] 已完成';
+  const parser = new MarkdownManager({ extensions: [StarterKit, NoteTasks, WindowTaskItem] });
+  parser.parse(sample);
+  analyzeMarkdown(sample);
+}
 
 // prosemirror-history 1.5 caches the last edited state's plugin array,
 // which includes closures pointing back to the whole editor. Replace that
