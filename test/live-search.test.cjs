@@ -169,3 +169,19 @@ test('full text search verifies candidates, reads current drafts and falls back 
   assert.deepEqual(retry.rows, result.rows);
   assert.ok(retry.unavailable);
 });
+
+test('one filter batch combines stored and staged signatures and a clear drops both', async t => {
+  const { root, index } = await setup(t);
+  const files = Array.from({ length: 96 }, (_, i) => i + '.md');
+  for (const [i, file] of files.entries()) {
+    await fs.writeFile(path.join(root, file), i % 2 === 0 ? '春雨' : '山野');
+    await readDocument(root, file, index.writer());
+    if (i === 47) index.close();
+  }
+  const result = await index.filter(root, files, '山野');
+  assert.deepEqual(new Set(result.excluded), new Set(files.filter((_, i) => i % 2 === 0)));
+  assert.equal(index.stats().count, 96);
+  await index.clear();
+  assert.deepEqual((await index.filter(root, files, '山野')).excluded, []);
+  assert.equal(index.stats().count, 0);
+});

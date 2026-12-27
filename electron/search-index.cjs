@@ -43,17 +43,25 @@ function openStore(filename, budget) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(filename);
   try {
-    db.exec(`PRAGMA cache_size=-512; PRAGMA secure_delete=ON; PRAGMA journal_mode=DELETE;
+    db.exec(`PRAGMA cache_size=-512; PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
       CREATE TABLE IF NOT EXISTS grams_v1 (
         id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, stamp TEXT NOT NULL,
         bits BLOB NOT NULL, checksum TEXT NOT NULL);`);
-    const find = db.prepare('SELECT stamp,bits,checksum FROM grams_v1 WHERE key=?');
-    const put = db.prepare('INSERT OR REPLACE INTO grams_v1(key,stamp,bits,checksum) VALUES(?,?,?,?)');
+    // One SQLite read transaction for a whole IPC batch, including cache
+    // misses. Fixed placeholders keep a single prepared statement reusable.
+    const find = db.prepare(`SELECT key,stamp,bits,checksum FROM grams_v1
+      WHERE key IN (` + Array(96).fill('?').join(',') + ')');
+    const put = db.prepare(`INSERT INTO grams_v1(key,stamp,bits,checksum) VALUES(?,?,?,?)
+      ON CONFLICT(key) DO UPDATE SET stamp=excluded.stamp,bits=excluded.bits,checksum=excluded.checksum
+      WHERE stamp<>excluded.stamp OR checksum<>excluded.checksum OR bits<>excluded.bits`);
     const size = db.prepare('SELECT count(*) AS count,coalesce(sum(length(bits)+256),0) AS bytes FROM grams_v1');
     const prune = db.prepare(`DELETE FROM grams_v1 WHERE id IN (SELECT id FROM
       (SELECT id,sum(length(bits)+256) OVER (ORDER BY id DESC) AS used FROM grams_v1) WHERE used>?)`);
     return {
-      lookup: key => find.get(key),
+      lookup(keys) {
+        const rows = find.all(...keys, ...Array(96 - keys.length).fill(null));
+        return new Map(rows.map(row => [row.key, row]));
+      },
       write(rows) {
         db.exec('BEGIN IMMEDIATE');
         try {
@@ -75,10 +83,15 @@ function searchIndex(filename, budget = MAX_BYTES) {
   let unavailable = false;
   let generation = 0;
   const pending = new Map();
+  let pendingBytes = 0;
+  function discard() {
+    pending.clear();
+    pendingBytes = 0;
+  }
   function release() {
     clearTimeout(timer);
     clearTimeout(idle);
-    pending.clear();
+    discard();
     try { db?.close(); } catch { /* A failed store stays disabled until cleared. */ }
     db = null;
   }
@@ -95,7 +108,7 @@ function searchIndex(filename, budget = MAX_BYTES) {
     clearTimeout(timer);
     timer = null;
     if (!pending.size) return;
-    try { store().write(pending); pending.clear(); }
+    try { store().write(pending); discard(); }
     catch { fail(); }
   }
   function close() { generation++; flush(); release(); }
@@ -106,11 +119,15 @@ function searchIndex(filename, budget = MAX_BYTES) {
       try {
         const key = digest(file);
         const version = stamp(stat);
-        if ((pending.get(key) || store()?.lookup(key))?.stamp === version) return;
+        const old = pending.get(key);
+        if (old?.stamp === version) return;
         const bits = signature(text);
         pending.set(key, { stamp: version, bits, checksum: digest(bits) });
-        if (pending.size >= 96) flush();
-        else if (!timer) { timer = setTimeout(flush, 350); timer.unref(); }
+        pendingBytes += bits.length - (old?.bits.length || 0);
+        // Small files can share a larger transaction without increasing the
+        // buffer for large documents. Do not hold individual SQLite readers.
+        if (pending.size >= 512 || pendingBytes >= 1024 * 1024) flush();
+        else if (!timer) { timer = setTimeout(flush, 500); timer.unref(); }
       } catch { fail(); }
     };
   }
@@ -125,10 +142,12 @@ function searchIndex(filename, budget = MAX_BYTES) {
     try {
       const table = store();
       if (table) {
+        const records = table.lookup(keys);
+        if (!records.size && !pending.size) return { excluded, reused, unavailable };
         for (let i = 0; i < paths.length && generation === epoch; i += 12) {
           await Promise.all(paths.slice(i, i + 12).map(async (note, j) => {
             const key = keys[i + j];
-            const row = pending.get(key) || table.lookup(key);
+            const row = pending.get(key) || records.get(key);
             if (!row || !row.bits.length || possible(row.bits, lower)) return;
             // Verify identity and freshness even across restarts or missed notifications.
             try {

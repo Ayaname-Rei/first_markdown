@@ -46,7 +46,7 @@ Electron 43.10.1，无头模式，关闭 GPU。每个版本预热一轮后取七
 
 `node scripts/workspace-smoke.cjs` 检查 UTF-16 首篇恢复、按需读取、子页面、折叠目录中的双链与全文搜索、虚拟行数和键盘定位。`node --test test/workspace.test.js` 可单独检查目录限制、读取合并、缓存淘汰和过期任务。
 
-## 0.2.7 文件监听与持久化全文搜索
+## 0.2.8 文件监听与持久化全文搜索
 
 - `node --test test/live-search.test.cjs` 验证单字与相邻字符查找、身份校验、替换文件、索引异常回退、存储上限和监听资源释放。
 - `node scripts/live-search-smoke.cjs` 使用真实的文件系统事件和独立配置，检查增删、重命名、原子替换、草稿冲突、重启搜索、关闭及清除索引。首页未使用编辑器时不加载富文本运行时。
