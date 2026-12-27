@@ -15,13 +15,15 @@ function Related({ title, links, icon: Icon, onClick }) {
   </div>;
 }
 
-export function LinkPanel({ network, path, onOpen, onGraph, onInsert, onMissing }) {
+export function LinkPanel({ network, onIndex, path, onOpen, onGraph, onInsert, onMissing }) {
   const node = network.nodes.get(path);
   return <section className="link-panel">
     <div className="inspector-title"><Link2 size={16} /><h2>双向链接</h2>
       <button title="查看知识图谱" aria-label="查看知识图谱" onClick={onGraph}><Network size={15} /></button>
     </div>
-    {network.pending && <small>正在索引工作区…</small>}
+    {onIndex ? <button type="button" className="add-wiki load-links" onClick={onIndex}>
+      <Workflow size={14} />加载双向链接</button> :
+      network.pending && <small role="status">正在索引工作区{network.nodes.size ? ' · ' + network.processed + ' / ' + network.nodes.size : '…'}</small>}
     {network.failed > 0 && <small>有 {network.failed} 篇未能索引</small>}
     {node && <>
       <Related title="反向链接" icon={ArrowDownLeft} links={node.incoming} onClick={onOpen} />
@@ -80,7 +82,8 @@ function layout(nodes, edges, current) {
 }
 
 export function KnowledgeGraph({ network, active, onOpen, onClose, onRefresh }) {
-  const [selected, setSelected] = useState(active);
+  const [selection, setSelected] = useState(active);
+  const selected = network.nodes.has(selection) ? selection : active;
   const [local, setLocal] = useState(false);
   const [term, setTerm] = useState('');
   const [isolates, setIsolates] = useState(true);
@@ -170,7 +173,7 @@ export function KnowledgeGraph({ network, active, onOpen, onClose, onRefresh }) 
       </div>
     </div>
     <footer><Workflow size={15} />{network.nodes.size} 个页面 · {network.edges.length} 条连接
-      {network.pending && ' · 索引中'}{network.failed > 0 && ' · 跳过 ' + network.failed + ' 篇'}
+      {network.pending && ' · 索引中 ' + (network.processed ?? 0) + ' / ' + network.nodes.size}{network.failed > 0 && ' · 跳过 ' + network.failed + ' 篇'}
       <span><CornerDownRight size={14} />{total > maxShown ? '当前显示前 72 项，可搜索或查看局部关系' : '滚轮缩放，拖动画布，双击节点打开页面'}</span>
     </footer>
   </Modal>;

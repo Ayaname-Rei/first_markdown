@@ -188,7 +188,7 @@ export function FindBar({ request, mode, editor, markdown, source, contentRef, o
           <button className="top-icon" type="button" aria-label="区分大小写" title="区分大小写" aria-pressed={sensitive}
             onClick={() => { setSensitive(!sensitive); setIndex(0); }}><CaseSensitive size={19} /></button>
         </div>
-        <output aria-live="polite" title={!raw && matches.length > highlightRadius + 1
+        <output aria-live="polite" title={matches.length > highlightRadius + 1
           ? '显示全文匹配总数，仅高亮当前位置附近的结果' : undefined}>{query ? matches.length ? (current + 1) + ' / ' + matches.length : '无结果' : ''}</output>
         <button className="top-icon" type="button" disabled={!matches.length} onClick={() => move(-1)} aria-label="上一处" title="上一处 (Shift+Enter)"><ArrowUp size={17} /></button>
         <button className="top-icon" type="button" disabled={!matches.length} onClick={() => move(1)} aria-label="下一处" title="下一处 (Enter)"><ArrowDown size={17} /></button>

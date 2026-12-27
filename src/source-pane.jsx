@@ -100,8 +100,11 @@ const matchField = StateField.define({
     const effect = tr.effects.find((item) => item.is(markMatches));
     if (!effect) return tr.docChanged ? Decoration.none : previous;
     const { matches, index } = effect.value;
-    return Decoration.set(matches.map(({ from, to }, i) =>
-      Decoration.mark({ class: i === index ? 'find-current' : 'find-other' }).range(from, to)));
+    // Keep navigation and replacement positions for every hit, but avoid
+    // allocating a CodeMirror mark for every occurrence in a large note.
+    const start = Math.max(0, index - 100);
+    return Decoration.set(matches.slice(start, index + 101).map(({ from, to }, i) =>
+      Decoration.mark({ class: i + start === index ? 'find-current' : 'find-other' }).range(from, to)));
   },
   provide: (field) => EditorView.decorations.from(field),
 });

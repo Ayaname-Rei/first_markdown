@@ -1,0 +1,187 @@
+// A workspace owns its directory snapshot and a small, transient read cache.
+// Changing workspace invalidates in-flight work without retaining old UI nodes.
+const maxEntries = 10000;
+const countEntries = children => children.reduce((n, child) =>
+  n + (child.kind === 'file' && child.directory ? 2 : 1), 0);
+
+export function createCatalog(root, read) {
+  const branches = new Map([['', root.children]]);
+  const failures = new Map();
+  const inflight = new Map();
+  const listeners = new Set();
+  let size = countEntries(root.children);
+  let closed = false;
+  let scanning;
+  let snapshot;
+
+  function publish() {
+    if (closed) return;
+    let missing = 0;
+    function attach(node) {
+      const path = node.directory;
+      if (!path) return node;
+      if (!branches.has(path)) {
+        missing++;
+        return failures.has(path) ? { ...node, error: failures.get(path) } : node;
+      }
+      return { ...node, children: branches.get(path).map(attach) };
+    }
+    const tree = { ...root, children: root.children.map(attach) };
+    snapshot = { tree, complete: !missing, failed: failures.size, scanning: Boolean(scanning) };
+    listeners.forEach(fn => fn());
+  }
+  publish();
+
+  function fetchBranch(path) {
+    if (closed || branches.has(path)) return Promise.resolve();
+    if (inflight.has(path)) return inflight.get(path);
+    const task = Promise.resolve().then(() => closed ? null : read(path)).then(branch => {
+      if (closed) return;
+      const added = countEntries(branch.children);
+      if (size + added > maxEntries) throw new Error('目录和文档超过 10,000 项。');
+      size += added;
+      branches.set(path, branch.children);
+      failures.delete(path);
+    }).catch(error => {
+      if (!closed) failures.set(path, error.message);
+    }).finally(() => inflight.delete(path));
+    inflight.set(path, task);
+    return task;
+  }
+
+  // Walk only known parents during a refresh. Global operations explicitly
+  // request all names, with at most four concurrent directory reads.
+  async function walk(wanted) {
+    const queue = [];
+    function enqueue(children) {
+      for (const { directory } of children || []) {
+        if (directory && (!wanted || wanted.has(directory))) queue.push(directory);
+      }
+    }
+    enqueue(root.children);
+    for (let i = 0; !closed && i < queue.length;) {
+      const batch = queue.slice(i, i + 4);
+      await Promise.all(batch.map(fetchBranch));
+      for (const path of batch) enqueue(branches.get(path));
+      i += batch.length;
+    }
+  }
+
+  return {
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    snapshot: () => snapshot,
+    loaded: () => new Set(branches.keys()),
+    async expand(path) {
+      if (closed || branches.has(path)) return;
+      await fetchBranch(path);
+      publish();
+      if (failures.has(path)) throw new Error(failures.get(path));
+    },
+    async restore(wanted) {
+      await walk(wanted);
+      publish();
+    },
+    all() {
+      if (closed || snapshot.complete) return Promise.resolve(snapshot);
+      if (!scanning) {
+        scanning = walk().then(() => {
+          scanning = null;
+          publish();
+          return snapshot;
+        });
+        publish();
+      }
+      return scanning;
+    },
+    dispose() {
+      closed = true;
+      listeners.clear();
+      branches.clear();
+      inflight.clear();
+      failures.clear();
+    },
+  };
+}
+
+// Limit cached text by both character count and entry count. Search and link
+// extraction share pending reads, but the editor always reads straight from disk.
+export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
+  const texts = new Map();
+  const pending = new Map();
+  const links = new Map();
+  let size = 0;
+  function forget(path) {
+    size -= texts.get(path)?.length || 0;
+    texts.delete(path);
+    pending.delete(path);
+    links.delete(path);
+  }
+  function remember(path, text) {
+    forget(path);
+    if (text.length > Math.min(maxChars, 256 * 1024)) return;
+    while (size + text.length > maxChars || texts.size >= 3000) {
+      const oldest = texts.keys().next().value;
+      size -= texts.get(oldest).length;
+      texts.delete(oldest);
+    }
+    texts.set(path, text);
+    size += text.length;
+  }
+  return {
+    links, remember, forget,
+    invalidate(matches) {
+      for (const path of new Set([...links.keys(), ...pending.keys(), ...texts.keys()])) {
+        if (matches(path)) forget(path);
+      }
+    },
+    read(path) {
+      if (texts.has(path)) {
+        const hit = texts.get(path);
+        texts.delete(path);
+        texts.set(path, hit);
+        return Promise.resolve(hit);
+      }
+      if (!pending.has(path)) {
+        const job = read(path).then(({ content }) => {
+          if (pending.get(path) === job) remember(path, content);
+          return content;
+        }).finally(() => {
+          if (pending.get(path) === job) pending.delete(path);
+        });
+        pending.set(path, job);
+      }
+      return pending.get(path);
+    },
+    clear() { texts.clear(); pending.clear(); links.clear(); size = 0; },
+  };
+}
+
+export function workspace(info, desktop, cache) {
+  const { rootPath, tree } = info;
+  const catalog = createCatalog(tree, path => desktop.listDirectory(rootPath, path));
+  return {
+    rootPath, catalog,
+    cache: cache || workspaceCache(path => desktop.readDocument(rootPath, path)),
+    get tree() { return catalog.snapshot().tree; },
+  };
+}
+
+export function treeRows(tree, expanded, filter) {
+  const rows = [];
+  function visit(children, depth) {
+    for (const node of children || []) {
+      const open = Boolean(node.directory && (filter || expanded.has(node.directory)));
+      rows.push({ node, depth, open });
+      if (open) visit(node.children, depth + 1);
+    }
+  }
+  visit(tree.children, 0);
+  return rows;
+}
+
+export function rowWindow(length, offset, height, rowHeight = 38) {
+  if (length <= 48) return { first: 0, end: length };
+  const count = Math.ceil(height / rowHeight) + 16;
+  const first = Math.max(0, Math.min(length - count, Math.floor(offset / rowHeight) - 8));
+  return { first, end: Math.min(length, first + count) };
+}

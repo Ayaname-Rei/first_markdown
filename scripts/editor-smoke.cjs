@@ -145,7 +145,11 @@ async function run() {
     const extra = Array.from({ length: 125 }, (_, i) => '样本' + String(i).padStart(3, '0'));
     await Promise.all(extra.map(name => fs.writeFile(path.join(folder, name + '.md'), '# ' + name)));
     await click('刷新文件夹');
+    await page.waitForFunction(() => document.querySelector('.tree-scroll').scrollHeight > 125 * 38);
+    const tree = page.locator('.tree-scroll');
+    await tree.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await page.locator('.file-main').filter({ hasText: '样本124' }).waitFor();
+    assert.ok(await tree.locator('.tree-row').count() < 60);
     await key('Control+Shift+f');
     const picker = page.getByRole('combobox', { name: '搜索文件名或路径' });
     await picker.fill('样本');

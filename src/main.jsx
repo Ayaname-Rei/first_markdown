@@ -29,7 +29,8 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  FolderSearch,
+  LocateFixed,
+  ChevronsDownUp,
   Heading2,
   Highlighter,
   House,
@@ -53,7 +54,6 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Pencil,
   Plus,
   SquarePen,
   Quote,
@@ -64,7 +64,6 @@ import {
   Sigma,
   Strikethrough,
   Table2,
-  Trash2,
   Underline,
   Workflow,
   X,
@@ -106,6 +105,8 @@ import { sizedReference } from './image-size.js';
 import { clearImages, fillImages } from './images';
 import { DocumentTabs, TabActions, SelectionTools, Inspector } from './workspace-tools';
 import { LinkPanel, KnowledgeGraph } from './knowledge';
+import { VaultTree } from './vault-tree';
+import { workspace } from './workspace';
 import { useLinks } from './use-links';
 import { markdownTarget } from './wiki';
 import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
@@ -164,6 +165,8 @@ const CODE_BLOCK_LANGUAGES = [
   ['latex', 'LaTeX'],
 ];
 
+const noCatalog = () => null;
+const noSubscription = () => () => {};
 const desktop = typeof window !== 'undefined' ? window.inkspace : undefined;
 
 function classNames(...values) {
@@ -391,7 +394,12 @@ function App({ initialPreferences, startupError }) {
   const shortcuts = useMemo(() => bindingsFor(preferences.shortcuts), [preferences.shortcuts]);
   const [vault, setVault] = useState(null);
   const [activeDocument, setActiveDocument] = useState(null);
-  const { network, push: updateLinks } = useLinks(vault, activeDocument);
+  const catalog = vault?.catalog;
+  const listing = useSyncExternalStore(catalog?.subscribe || noSubscription, catalog?.snapshot || noCatalog);
+  const tree = listing?.tree || vault?.tree;
+  const [issue, setIssue] = useState(null);
+  const [locate, setLocate] = useState(0);
+  const [indexRequested, setIndexRequested] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [wikiPicker, setWikiPicker] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -438,6 +446,7 @@ function App({ initialPreferences, startupError }) {
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
   const vaultRef = useRef(vault);
+  const refreshRef = useRef(null);
   const documentRef = useRef(activeDocument);
   const saveTimerRef = useRef();
   const diskRef = useRef(null);
@@ -472,8 +481,28 @@ function App({ initialPreferences, startupError }) {
   const previewMarkdown = usePreviewText(activeDocument?.session, previewEnabled ? deferredMarkdown : '', large && mode === 'split');
   const { headings, words, failed: metricsFailed, outdated } = useDocumentMetrics(activeDocument?.session,
     large ? activeMarkdown : deferredMarkdown, large);
-  const visibleTree = useMemo(() => filterTree(vault?.tree, searchQuery.trim()), [vault, searchQuery]);
-  const activePageNode = useMemo(() => findTreeNode(vault?.tree, activeDocument?.relativePath), [vault, activeDocument?.relativePath]);
+  const visibleTree = useMemo(() => filterTree(tree, searchQuery.trim()), [tree, searchQuery]);
+  const activePageNode = useMemo(() => findTreeNode(tree, activeDocument?.relativePath), [tree, activeDocument?.relativePath]);
+  const catalogNeeded = searchOpen || Boolean(searchQuery.trim()) || graphOpen || wikiPicker || indexRequested;
+  useEffect(() => {
+    if (graphOpen) setIndexRequested(true);
+    if (catalogNeeded) void catalog?.all();
+  }, [catalog, catalogNeeded, graphOpen]);
+  // A large workspace should not read thousands of files just to display its first page.
+  const autoIndex = useMemo(() => listing?.complete && flattenFiles(tree).length <= 128, [tree, listing?.complete]);
+  const indexFolder = useMemo(() => {
+    if (!catalog || (!indexRequested && !graphOpen && !autoIndex)) return null;
+    if (!listing.complete && (!listing.failed || listing.scanning)) return null;
+    return { rootPath: vault.rootPath, tree, cache: vault.cache };
+  }, [vault, tree, catalog, autoIndex, indexRequested, graphOpen, listing]);
+  const { network, push: updateLinks } = useLinks(indexFolder, activeDocument);
+  useEffect(() => {
+    const path = activePageNode?.directory;
+    if (!path || activePageNode.children || activePageNode.error) return;
+    void catalog.expand(path).catch(error => {
+      if (vaultRef.current === vault) setToast(fileErrorMessage(error));
+    });
+  }, [vault, catalog, activePageNode]);
   const filteredSlashCommands = useMemo(
     () => SLASH_COMMANDS.filter((item) => `${item.id} ${item.label} ${item.detail}`.toLowerCase().includes(slashQuery)),
     [slashQuery],
@@ -888,7 +917,10 @@ function App({ initialPreferences, startupError }) {
           return false;
         }
         if (result.backupIssue || result.historyIssue) setToast(result.backupIssue || result.historyIssue);
-        if (vaultRef.current?.rootPath === rootPath) updateLinks.current?.(relativePath, String(content));
+        if (vaultRef.current?.rootPath === rootPath) {
+          vaultRef.current.cache?.remember(relativePath, nextText);
+          updateLinks.current?.(relativePath, String(content));
+        }
         disk.content = nextText;
         disk.revision = result.revision;
         const current = documentRef.current;
@@ -925,20 +957,41 @@ function App({ initialPreferences, startupError }) {
     return true;
   }
 
-  async function refreshVault() {
+  // Local mutations retain cached reads of untouched notes. A user refresh
+  // explicitly invalidates them so external edits are picked up as well.
+  async function refreshVault({ local = false, include, remap } = {}) {
     const current = vaultRef.current;
     if (!current || current.singleFile) return;
     try {
-      const next = await desktop.listVault(current.rootPath);
+      const info = await desktop.listVault(current.rootPath);
       if (vaultRef.current !== current) return;
+      const next = workspace(info, desktop, local ? current.cache : undefined);
+      refreshRef.current?.dispose();
+      refreshRef.current = next.catalog;
+      const known = current.catalog.loaded();
+      if (include) for (const ancestor of expandAncestors(include)) known.add(ancestor);
+      await next.catalog.restore(remap ? new Set([...known].map(remap)) : known);
+      if (vaultRef.current !== current || refreshRef.current !== next.catalog) { next.catalog.dispose(); return; }
+      refreshRef.current = null;
+      current.catalog.dispose();
+      if (!local) current.cache.clear();
       vaultRef.current = next;
       setVault(next);
+      setIssue(null);
+      setNodeMenu(null);
     } catch (error) {
-      setToast(error.message || '无法刷新文件夹。');
+      setToast(fileErrorMessage(error));
     }
   }
 
   function resetWorkspace(next) {
+    refreshRef.current?.dispose();
+    refreshRef.current = null;
+    vaultRef.current?.catalog?.dispose();
+    vaultRef.current?.cache?.clear();
+    setIndexRequested(false);
+    setIssue(null);
+    setToast('');
     pendingHeading.current = null;
     linkSelectionRef.current = null;
     positions.current.clear();
@@ -983,14 +1036,23 @@ function App({ initialPreferences, startupError }) {
     openingRef.current = true;
     try {
       prepareDocumentFont();
-      const next = typeof recent === 'string' ? await desktop.openRecentVault(recent) : await desktop.selectVault();
-      if (!next) return;
+      const info = typeof recent === 'string' ? await desktop.openRecentVault(recent) : await desktop.selectVault();
+      if (!info) return;
+      const next = workspace(info, desktop);
+      // Only follow the first branch when the root has no note of its own.
+      let branch = next.tree;
+      while (!branch.children.some(item => item.kind === 'file') && branch.children.length) {
+        const path = branch.children[0].directory;
+        try { await next.catalog.expand(path); }
+        catch (error) { setToast(fileErrorMessage(error)); break; }
+        branch = findTreeNode(next.tree, path);
+      }
       setPreferences((prev) => ({
         ...prev,
         recentVaults: [next.rootPath, ...prev.recentVaults.filter((item) => item !== next.rootPath)].slice(0, 8),
       }));
       const first = findFirstFile(next.tree);
-      if (first) await openDocument(first.relativePath, next);
+      if (first) await openDocument(first.relativePath, next, { entering: true });
       else if (await flushPendingDocument()) {
         requestRef.current++;
         resetWorkspace(next);
@@ -1007,18 +1069,22 @@ function App({ initialPreferences, startupError }) {
     if (path) void openDocument(path, vaultRef.current, { direction });
   }
 
-  async function openDocument(relativePath, sourceVault = vaultRef.current, { savedCopy, searchTerm, direction, initialRead } = {}) {
+  async function openDocument(relativePath, sourceVault = vaultRef.current, { savedCopy, searchTerm, direction, initialRead, entering } = {}) {
     if (!sourceVault) return false;
     const request = ++requestRef.current;
+    const inWorkspace = sourceVault === vaultRef.current;
     if (savedCopy && savedCopy !== documentRef.current) return false;
     if (!savedCopy && !(await flushPendingDocument())) return false;
     if (request !== requestRef.current) return false;
     const previous = documentRef.current;
+    let reading = true;
     try {
       // A switch from a live note must read after flushing pending edits.
       const payload = (!previous && initialRead) || await desktop.readDocument(sourceVault.rootPath, relativePath);
+      reading = false;
       // Keep the old document paired with its own folder until the read succeeds.
       if (request !== requestRef.current || documentRef.current !== previous) return false;
+      if (inWorkspace && sourceVault !== vaultRef.current) return false;
       if (sourceVault !== vaultRef.current) resetWorkspace(sourceVault);
       else captureRef.current?.();
       pendingPosition.current = searchTerm ? null : positions.current.get(relativePath);
@@ -1036,6 +1102,8 @@ function App({ initialPreferences, startupError }) {
       setRevisionView(null);
       setImageSizing(null);
       setDiagramDraft(null);
+      sourceVault.cache?.remember(relativePath, payload.content);
+      setIssue(old => old?.path === relativePath ? null : old);
       const parsed = readDocumentView(payload.content);
       diskRef.current = { revision: payload.revision, content: payload.content, bom: parsed.bom, eol: parsed.eol };
       const large = isLargeNote(parsed.content, payload.size);
@@ -1060,12 +1128,22 @@ function App({ initialPreferences, startupError }) {
       setCurrentHeading(0);
       return true;
     } catch (error) {
-      if (direction && request === requestRef.current && /\bENOENT\b/.test(error.message)) {
+      // Only a failed initial read can enter a workspace without a document.
+      // A failed save or a new keystroke must leave the original draft intact.
+      if (request !== requestRef.current || documentRef.current !== previous) return false;
+      if (reading && !sourceVault.singleFile && (entering || vaultRef.current === sourceVault)) {
+        if (entering) {
+          resetWorkspace(sourceVault);
+          setExpandedFolders(expandAncestors(relativePath));
+        }
+        setIssue({ path: relativePath, message: fileErrorMessage(error) });
+      }
+      if (direction && /\bENOENT\b/.test(error.message)) {
         setNavigation((history) => remapNavigation(history, (path) => path === relativePath ? null : path));
         setToast('找不到该文档，已从浏览记录中移除。');
         return false;
       }
-      setToast(error.message || '无法读取文档。');
+      if (!entering) setToast(relativePath.split('/').pop() + ' · ' + fileErrorMessage(error));
       return false;
     }
   }
@@ -1111,14 +1189,18 @@ function App({ initialPreferences, startupError }) {
 
   function insertWiki(path) {
     const name = fileStem(path);
-    const duplicate = network.byName.get(name.normalize('NFC').toLowerCase())?.length > 1;
+    const duplicate = pageCandidates(vault.tree, name).length > 1;
     const target = path.includes('/') ? path.replace(/\.(md|markdown)$/i, '') : duplicate ? '/' + name : name;
     const raw = '[[' + target + (name === target ? '' : '|' + name) + ']]';
     if (sourceMode) source?.insert(raw);
     else if (mode === 'live') editor.chain().focus().insertContent({ type: 'markdownLiteral', attrs: { raw } }).run();
   }
 
-  function openLinkedPage(value, relative = false) {
+  async function openLinkedPage(value, relative = false) {
+    if (vault.catalog) {
+      await vault.catalog.all();
+      if (vaultRef.current !== vault || documentRef.current?.session !== activeDocument?.session) return;
+    }
     if (relative) {
       const target = markdownTarget(activeDocument.relativePath, value);
       if (!target) return;
@@ -1167,10 +1249,16 @@ function App({ initialPreferences, startupError }) {
     }
   }
 
-  function toggleFolder(relativePath) {
+  function toggleFolder(relativePath, retry) {
+    if (searchQuery.trim()) return;
+    if (retry || !expandedFolders.has(relativePath)) {
+      void vault.catalog.expand(relativePath).catch(error => {
+        if (vaultRef.current === vault) setToast(fileErrorMessage(error));
+      });
+    }
     setExpandedFolders((previous) => {
       const next = new Set(previous);
-      if (next.has(relativePath)) next.delete(relativePath);
+      if (!retry && next.has(relativePath)) next.delete(relativePath);
       else next.add(relativePath);
       return next;
     });
@@ -1197,14 +1285,14 @@ function App({ initialPreferences, startupError }) {
     if (dialog.type === 'new-file' || dialog.type === 'new-subpage') {
       if (!(await flushPendingDocument())) throw new Error('保存失败，请先将文档另存为。');
       const result = await desktop.createDocument(currentVault.rootPath, dialog.folderPath, trimmed, dialog.node?.relativePath, template);
-      await refreshVault();
+      await refreshVault({ local: true, include: result.relativePath });
       setExpandedFolders((previous) => new Set([...previous, ...expandAncestors(result.relativePath)]));
       await openDocument(result.relativePath);
       setToast(dialog.type === 'new-subpage' ? '已新建子页面' : '已新建文档');
     }
     if (dialog.type === 'new-folder') {
       const result = await desktop.createFolder(currentVault.rootPath, dialog.folderPath, trimmed);
-      await refreshVault();
+      await refreshVault({ local: true, include: result.relativePath });
       setExpandedFolders((previous) => new Set([...previous, dialog.folderPath, result.relativePath]));
       setSelectedFolder(result.relativePath);
       setToast('已新建文件夹');
@@ -1243,7 +1331,9 @@ function App({ initialPreferences, startupError }) {
     } else if (selectedFolder === before || selectedFolder.startsWith(before + '/')) {
       setSelectedFolder(after + selectedFolder.slice(before.length));
     }
-    await refreshVault();
+    currentVault.cache.invalidate(path => renamed(path) !== path);
+    setExpandedFolders(prev => new Set([...prev].map(renamed)));
+    await refreshVault({ local: true, remap: renamed });
     setToast(result.historyIssue || '已重命名');
   }
 
@@ -1275,7 +1365,8 @@ function App({ initialPreferences, startupError }) {
       setFocusMode(false);
       setSelectedFolder('');
     }
-    await refreshVault();
+    currentVault.cache.invalidate(removed);
+    await refreshVault({ local: true });
     setNameDialog(null);
     setToast(result.historyIssue || '已移至回收站');
   }
@@ -1730,7 +1821,7 @@ function App({ initialPreferences, startupError }) {
   const treeActions = useTreeActions({
     onToggleFolder: toggleFolder,
     onOpenFile: openDocument,
-    onOpenMenu: (node) => setNodeMenu((current) => current?.relativePath === node.relativePath ? null : node),
+    onOpenMenu: (node) => setNodeMenu((current) => !node || current?.relativePath === node.relativePath ? null : node),
     onCreateFile: (path) => openNameDialog('new-file', path),
     onCreateFolder: (path) => openNameDialog('new-folder', path),
     onCreateSubpage: (node) => openNameDialog('new-subpage', parentPath(node.relativePath), node),
@@ -1782,23 +1873,22 @@ function App({ initialPreferences, startupError }) {
                 <IconButton icon={RefreshCw} label="刷新文件夹" onClick={refreshVault} />
               </>}
             </div>
-            <div className="tree-scroll">
-              {visibleTree.children.length ? (
-                <MemoVaultTree
-                  node={visibleTree}
-                  depth={0}
-                  expandedFolders={expandedFolders}
-                  forceExpanded={Boolean(searchQuery)}
-                  activePath={activeDocument?.relativePath}
-                  selectedFolder={selectedFolder}
-                  nodeMenu={nodeMenu}
-                  {...treeActions}
-                  onOpenMenu={vault.singleFile ? null : treeActions.onOpenMenu}
-                />
-              ) : (
-                <div className="empty-tree"><FolderSearch size={20} />{searchQuery ? '没有匹配的页面' : '文件夹中还没有页面'}</div>
-              )}
-            </div>
+            {!vault.singleFile && <div className="tree-tools">
+              <span role="status">{listing.scanning ? '正在读取目录…' : listing.failed ? listing.failed + ' 个目录未读取'
+                : searchQuery.trim() ? '筛选结果' : '页面'}</span>
+              <IconButton icon={LocateFixed} label="定位当前文档" disabled={!activeDocument}
+                onClick={() => {
+                  setSearchQuery('');
+                  setExpandedFolders(prev => new Set([...prev, ...expandAncestors(activeDocument.relativePath)]));
+                  setLocate(value => value + 1);
+                }} />
+              <IconButton icon={ChevronsDownUp} label="折叠全部目录" disabled={expandedFolders.size <= 1 && !searchQuery}
+                onClick={() => { setSearchQuery(''); setExpandedFolders(new Set([''])); setSelectedFolder(''); }} />
+            </div>}
+            <VaultTree node={visibleTree} expandedFolders={expandedFolders} query={searchQuery.trim()}
+              activePath={activeDocument?.relativePath} selectedFolder={selectedFolder} nodeMenu={nodeMenu}
+              issue={issue} locate={locate} scanning={listing?.scanning}
+              {...treeActions} onOpenMenu={vault.singleFile ? null : treeActions.onOpenMenu} />
             <div className="vault-footer">
               <button type="button" onClick={() => setSettingsOpen(true)}><Settings2 size={17} />设置</button>
               <ThemeButton theme={preferences.theme} onChange={updatePreferences} />
@@ -1923,12 +2013,13 @@ function App({ initialPreferences, startupError }) {
                           </Suspense>
                         </div>}
                       </div>
-                      {!focusMode && !vault.singleFile && <SubpageList pages={activePageNode?.children?.filter((item) => item.kind === 'file') || []} onOpen={openDocument}
+                      {!focusMode && !vault.singleFile && <SubpageList key={activeDocument.session} pages={activePageNode?.children?.filter((item) => item.kind === 'file') || []} onOpen={openDocument}
                         onCreate={activePageNode ? () => openNameDialog('new-subpage', parentPath(activeDocument.relativePath), activePageNode) : null} />}
                     </div>
                   </div>
                   {inspectorOpen && !focusMode && <Inspector key={activeDocument.session} headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument}>
-                    {!vault.singleFile && <LinkPanel network={network} path={activeDocument.relativePath} onOpen={navigatePage}
+                    {!vault.singleFile && <LinkPanel network={network}
+                      onIndex={!indexRequested && !autoIndex ? () => setIndexRequested(true) : null} path={activeDocument.relativePath} onOpen={navigatePage}
                       onGraph={() => setGraphOpen(true)} onMissing={handleUnresolved}
                       onInsert={mode !== 'preview' && (() => setWikiPicker(true))} />}
                   </Inspector>}
@@ -1955,7 +2046,12 @@ function App({ initialPreferences, startupError }) {
               <div className="empty-workspace">
                 <div className="empty-illustration"><FileText size={63} /><FolderOpen size={86} /></div>
                 <h2>{vault.tree.name}</h2>
-                <p>{findFirstFile(vault.tree) ? '在侧栏选择页面，或新建一篇文档。' : '这里还没有 Markdown 文档。新建一篇，开始记录吧。'}</p>
+                {issue ? <section className="read-notice" role="alert">
+                  <FileWarning size={20} /><strong>{issue.path}</strong>
+                  <p>{issue.message}</p><p>你也可以从侧栏打开其他文档。</p>
+                  <button type="button" onClick={() => openDocument(issue.path)}>重新读取</button>
+                  {!preferences.sidebarOpen && <button type="button" onClick={toggleSidebar}>展开侧栏</button>}
+                </section> : <p>{tree.children.length ? '在侧栏选择页面，或新建一篇文档。' : '这里还没有 Markdown 文档。新建一篇，开始记录吧。'}</p>}
                 <button className="new-note" type="button" onClick={newNote}><Plus size={16} />新建文档</button>
               </div>
             )}
@@ -1972,7 +2068,7 @@ function App({ initialPreferences, startupError }) {
       {pageChoices && <Picker files heading="选择同名页面" items={pageChoices.map((item) => ({
         label: fileStem(item.name), detail: item.relativePath, icon: FileText,
       }))} onOpenFile={openDocument} onClose={() => setPageChoices(null)} />}
-      {searchOpen && <SearchOverlay recent={navigation.recent} tree={vault?.tree} rootPath={vault?.rootPath} active={activeDocument}
+      {searchOpen && <SearchOverlay recent={navigation.recent} tree={tree} cache={vault?.cache} listing={listing} rootPath={vault?.rootPath} active={activeDocument}
         onOpenFile={(path, searchTerm) => openDocument(path, vaultRef.current, { searchTerm })} onClose={() => setSearchOpen(false)} />}
       {commandOpen && <Picker items={commandItems} onClose={() => setCommandOpen(false)} />}
       {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences} initial={settingsOpen}
@@ -2015,73 +2111,6 @@ function IconButton({ icon: Icon, label, onClick, expanded, hint, disabled }) {
       title={hint || label} aria-label={label} aria-expanded={expanded} onClick={onClick}>
       <Icon size={17} />
     </button>
-  );
-}
-
-const MemoVaultTree = React.memo(VaultTree);
-
-function VaultTree({ node, depth, expandedFolders, forceExpanded, activePath, selectedFolder, nodeMenu, onToggleFolder, onOpenFile, onOpenMenu, onCreateFile, onCreateFolder, onCreateSubpage, onRename, onDelete, onReveal }) {
-  if (node.kind === 'file') {
-    return <div className='tree-page-branch'><FileRow node={node} depth={depth} activePath={activePath} nodeMenu={nodeMenu} onOpenFile={onOpenFile} onOpenMenu={onOpenMenu} onCreateSubpage={onCreateSubpage} onRename={onRename} onDelete={onDelete} onReveal={onReveal} />{node.children?.length > 0 && <div className='tree-children page-children'>{node.children.map((child) => <VaultTree key={child.relativePath} node={child} depth={depth + 1} expandedFolders={expandedFolders} forceExpanded={forceExpanded} activePath={activePath} selectedFolder={selectedFolder} nodeMenu={nodeMenu} onToggleFolder={onToggleFolder} onOpenFile={onOpenFile} onOpenMenu={onOpenMenu} onCreateFile={onCreateFile} onCreateFolder={onCreateFolder} onCreateSubpage={onCreateSubpage} onRename={onRename} onDelete={onDelete} onReveal={onReveal} />)}</div>}</div>;
-  }
-
-  const isRoot = !node.relativePath;
-  const expanded = forceExpanded || isRoot || expandedFolders.has(node.relativePath);
-  return (
-    <div className={classNames('tree-folder', isRoot && 'tree-root')}>
-      {!isRoot && <div className={classNames('tree-row', selectedFolder === node.relativePath && 'selected')} style={{ '--depth': depth }}>
-        <button className='tree-main folder-main' type='button' title={node.name} aria-expanded={expanded} onClick={() => onToggleFolder(node.relativePath)}>
-          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          {expanded ? <FolderOpen size={15} /> : <Folder size={15} />}
-          <span>{node.name}</span>
-        </button>
-        <button className='tree-more' type='button' onClick={(event) => { event.stopPropagation(); onOpenMenu(node); }} title='文件夹操作' aria-label='文件夹操作'><MoreHorizontal size={15} /></button>
-        {nodeMenu?.relativePath === node.relativePath && <NodeMenu node={node} onNewFile={() => onCreateFile(node.relativePath)} onNewFolder={() => onCreateFolder(node.relativePath)} onNewSubpage={() => onCreateSubpage(node)} onRename={() => onRename(node)} onDelete={() => onDelete(node)} onReveal={() => onReveal(node)} />}
-      </div>}
-      {expanded && <div className='tree-children'>{(node.children || []).map((child) => <VaultTree key={child.relativePath} node={child} depth={isRoot ? depth : depth + 1} expandedFolders={expandedFolders} forceExpanded={forceExpanded} activePath={activePath} selectedFolder={selectedFolder} nodeMenu={nodeMenu} onToggleFolder={onToggleFolder} onOpenFile={onOpenFile} onOpenMenu={onOpenMenu} onCreateFile={onCreateFile} onCreateFolder={onCreateFolder} onCreateSubpage={onCreateSubpage} onRename={onRename} onDelete={onDelete} onReveal={onReveal} />)}</div>}
-    </div>
-  );
-}
-
-function FileRow({ node, depth, activePath, nodeMenu, onOpenFile, onOpenMenu, onCreateSubpage, onRename, onDelete, onReveal }) {
-  return (
-    <div className={classNames('tree-row', 'file-row', activePath === node.relativePath && 'active')} style={{ '--depth': depth }}>
-      <button className='tree-main file-main' aria-current={activePath === node.relativePath ? 'page' : undefined} type='button' title={node.relativePath} onClick={() => onOpenFile(node.relativePath)}><FileText size={15} /><span>{fileStem(node.name)}</span></button>
-      {onOpenMenu && <button className="tree-more" type="button" onClick={() => onOpenMenu(node)} title="文件操作" aria-label="文件操作"><MoreHorizontal size={15} /></button>}
-      {nodeMenu?.relativePath === node.relativePath && <NodeMenu node={node} onNewSubpage={() => onCreateSubpage(node)} onRename={() => onRename(node)} onDelete={() => onDelete(node)} onReveal={() => onReveal(node)} />}
-    </div>
-  );
-}
-
-function NodeMenu({ node, onNewFile, onNewFolder, onNewSubpage, onRename, onDelete, onReveal }) {
-  const ref = useRef(null);
-  useLayoutEffect(() => {
-    const menu = ref.current;
-    const anchor = menu.previousElementSibling;
-    const tree = anchor.closest('.tree-scroll');
-    const position = () => {
-      const bounds = tree.getBoundingClientRect();
-      const { right, top, bottom } = anchor.getBoundingClientRect();
-      menu.hidden = top >= bounds.bottom || bottom <= bounds.top;
-      menu.style.left = Math.max(8, right - menu.offsetWidth + 8) + 'px';
-      menu.style.top = (bottom + menu.offsetHeight + 12 < innerHeight ? bottom + 4 : top - menu.offsetHeight - 4) + 'px';
-    };
-    position();
-    tree.addEventListener('scroll', position);
-    window.addEventListener('resize', position);
-    return () => {
-      tree.removeEventListener('scroll', position);
-      window.removeEventListener('resize', position);
-    };
-  }, []);
-  return (
-    <div ref={ref} className='node-menu'>
-      {node.kind === 'folder' && <><button type='button' onClick={onNewFile}><FilePlus2 size={15} /> 新建页面</button><button type='button' onClick={onNewFolder}><FolderPlus size={15} /> 新建文件夹</button></>}
-      {node.kind === 'file' && <button type='button' onClick={onNewSubpage}><FilePlus2 size={15} /> 新建子页面</button>}
-      <button type='button' onClick={onRename}><Pencil size={15} /> 重命名</button>
-      <button type='button' onClick={onReveal}><Folder size={15} /> 在资源管理器中显示</button>
-      <button className='danger' type='button' onClick={onDelete}><Trash2 size={15} /> 删除</button>
-    </div>
   );
 }
 
@@ -2273,11 +2302,19 @@ function SlashMenu({ commands, onRun, editor }) {
 }
 
 function SubpageList({ pages, onOpen, onCreate }) {
+  const [page, setPage] = useState(0);
+  const total = Math.ceil(pages.length / 20);
+  const index = Math.max(0, Math.min(page, total - 1));
   if (!pages.length && !onCreate) return null;
   return (
     <section className='subpage-section' aria-label='子页面'>
-      <div className='subpage-heading'><span>子页面</span>{onCreate && <button className='subpage-create' type='button' onClick={onCreate}><FilePlus2 size={15} /> 新建子页面</button>}</div>
-      {pages.length > 0 && <div className='subpage-list'>{pages.map((page) => <button className='subpage-card' key={page.relativePath} type='button' onClick={() => onOpen(page.relativePath)}><FileText size={18} /><span><strong>{fileStem(page.name)}</strong><small>{page.children?.length ? `${page.children.length} 个子页面` : '点击打开'}</small></span><ChevronRight size={16} /></button>)}</div>}
+      <div className='subpage-heading'><span>子页面</span>{total > 1 &&
+        <div className="subpage-pager">
+          <button aria-label="上一组子页面" disabled={!index} onClick={() => setPage(index - 1)}><ChevronLeft size={15} /></button>
+          {index + 1} / {total}
+          <button aria-label="下一组子页面" disabled={index + 1 >= total} onClick={() => setPage(index + 1)}><ChevronRight size={15} /></button>
+        </div>}{onCreate && <button className='subpage-create' type='button' onClick={onCreate}><FilePlus2 size={15} /> 新建子页面</button>}</div>
+      {pages.length > 0 && <div className='subpage-list'>{pages.slice(index * 20, index * 20 + 20).map((page) => <button className='subpage-card' key={page.relativePath} type='button' onClick={() => onOpen(page.relativePath)}><FileText size={18} /><span><strong>{fileStem(page.name)}</strong><small>{page.children?.length ? `${page.children.length} 个子页面` : '点击打开'}</small></span><ChevronRight size={16} /></button>)}</div>}
     </section>
   );
 }

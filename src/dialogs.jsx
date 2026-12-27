@@ -149,7 +149,7 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults, ini
   );
 }
 
-export function SearchOverlay({ tree, rootPath, active, recent, onOpenFile, onClose }) {
+export function SearchOverlay({ tree, rootPath, cache, listing, active, recent, onOpenFile, onClose }) {
   const files = useMemo(() => flattenFiles(tree).map((file) => ({
     label: file.name.replace(/\.(md|markdown)$/i, ''), detail: file.relativePath, icon: FileText,
   })), [tree]);
@@ -164,46 +164,66 @@ export function SearchOverlay({ tree, rootPath, active, recent, onOpenFile, onCl
     });
     return [...first.values()].filter(Boolean).concat(rest);
   }, [files, recent, active?.relativePath]);
-  return <Picker items={ordered} files rootPath={rootPath} active={active} onOpenFile={onOpenFile} onClose={onClose} />;
+  return <Picker items={ordered} files rootPath={rootPath} cache={cache} listing={listing} active={active} onOpenFile={onOpenFile} onClose={onClose} />;
 }
 
-export function Picker({ items, files, heading, rootPath, active, onOpenFile, onClose }) {
+export function Picker({ items, files, heading, rootPath, cache, listing, active, onOpenFile, onClose }) {
   const shortcuts = useShortcuts();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [fullText, setFullText] = useState(false);
   const [scan, setScan] = useState({ rows: [] });
   const term = query.trim();
-  const filtered = useMemo(() => filterOptions(items, query), [items, query]);
+  const filtered = useMemo(() => fullText ? [] : filterOptions(items, query), [items, query, fullText]);
   const matches = fullText ? (term && scan.term === term ? scan.rows : []) : filtered;
-  const pending = fullText && term && (scan.term !== term || !scan.done);
+  const pending = listing?.scanning || (fullText && term && (scan.term !== term || !scan.done));
+  const previousScan = useRef(null);
   useEffect(() => {
-    if (!fullText || !term) return;
+    if (!fullText || !term || listing?.scanning) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       const rows = [];
       let failed = 0;
       const lower = term.toLowerCase();
-      for (let i = 0; i < items.length && !cancelled; i += 6) {
-        const batch = await Promise.all(items.slice(i, i + 6).map(async (file) => {
+      const previous = previousScan.current;
+      // A longer literal cannot match a document excluded by a completed scan.
+      const candidates = previous && previous.items === items && previous.active === active
+        && previous.cache === cache && lower.includes(previous.term) ? previous.hits : items;
+      const hits = [];
+      let lastPaint = -Infinity;
+      for (let i = 0; i < candidates.length && !cancelled; i += 6) {
+        const batch = await Promise.all(candidates.slice(i, i + 6).map(async (file) => {
           try {
             const text = active?.relativePath === file.detail ? String(active.content)
-              : (await window.inkspace.readDocument(rootPath, file.detail)).content;
+              : cache ? await cache.read(file.detail) : (await window.inkspace.readDocument(rootPath, file.detail)).content;
             const offset = text.toLowerCase().indexOf(lower);
             if (offset < 0) return;
-            const line = text.slice(0, offset).split('\n').length;
+            let line = 1;
+            for (let at = text.indexOf('\n'); at >= 0 && at < offset; at = text.indexOf('\n', at + 1)) line++;
             const snippet = text.slice(Math.max(0, offset - 24), offset + term.length + 48).replace(/\s+/g, ' ');
-            return { ...file, snippet, line };
+            return { file, snippet, line };
           } catch { failed++; }
         }));
         if (cancelled) return;
-        rows.push(...batch.filter(Boolean));
-        if (i % 60 === 0) setScan({ term, rows: rows.slice(), done: false });
+        for (const hit of batch) {
+          if (!hit) continue;
+          hits.push(hit.file);
+          rows.push({ ...hit.file, snippet: hit.snippet, line: hit.line });
+        }
+        if (performance.now() - lastPaint >= 75) {
+          lastPaint = performance.now();
+          setScan({ term, rows: rows.slice(), progress: Math.min(i + 6, candidates.length), total: candidates.length });
+        }
+        // Cache hits resolve as microtasks. Yield to input even with a warm cache.
+        if (i % 120 === 114) await new Promise(resolve => setTimeout(resolve, 0));
       }
-      if (!cancelled) setScan({ term, rows, done: true, failed });
-    }, 220);
+      if (!cancelled) {
+        previousScan.current = failed ? null : { items, active, cache, term: lower, hits };
+        setScan({ term, rows, done: true, failed });
+      }
+    }, 160);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [items, term, fullText, active, rootPath]);
+  }, [items, term, fullText, active, rootPath, cache, listing?.scanning]);
   const selected = Math.min(index, matches.length - 1);
   const list = useRef(null);
   const input = useRef(null);
@@ -263,7 +283,9 @@ export function Picker({ items, files, heading, rootPath, active, onOpenFile, on
             className={fullText === Boolean(i) ? 'active' : ''} aria-pressed={fullText === Boolean(i)}
             onClick={() => { setFullText(Boolean(i)); setIndex(0); input.current.focus(); }}>{label}</button>)}
         </div> : title}
-        <span aria-live="polite">{pending ? '搜索中 · ' : ''}{matches.length} 项{fullText && term && scan.failed ? ' · 跳过 ' + scan.failed + ' 篇' : ''}</span>
+        <span aria-live="polite">{listing?.scanning ? '读取目录中 · ' : pending
+          ? (scan.term === term && scan.total ? scan.progress + ' / ' + scan.total : '搜索中') + ' · ' : ''}
+          {listing?.failed ? listing.failed + ' 个目录未读取 · ' : ''}{matches.length} 项{fullText && term && scan.failed ? ' · 跳过 ' + scan.failed + ' 篇' : ''}</span>
       </div>
       <div className={files ? 'search-result-list' : 'command-list'} role="listbox" id="picker-results" ref={list} aria-label={title}
         onScroll={windowed ? (event) => setScroll(event.currentTarget.scrollTop) : undefined}>

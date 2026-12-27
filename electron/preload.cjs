@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('inkspace', {
   rememberDocument: (file) => ipcRenderer.invoke('document:remember', file),
   forgetRecent: (value, kind) => ipcRenderer.invoke('recent:forget', value, kind),
   openRecentVault: (rootPath) => ipcRenderer.invoke('vault:open-recent', rootPath),
+  listDirectory: (root, folder) => ipcRenderer.invoke('vault:branch', root, folder),
   listVault: (rootPath) => ipcRenderer.invoke('vault:list', rootPath),
   readDocument: (rootPath, relativePath) => ipcRenderer.invoke('vault:read-document', rootPath, relativePath),
   writeDocument: (rootPath, relativePath, content, revision) => ipcRenderer.invoke('vault:write-document', rootPath, relativePath, content, revision),

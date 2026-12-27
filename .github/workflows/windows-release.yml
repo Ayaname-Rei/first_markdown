@@ -26,11 +26,13 @@ jobs:
         run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
       - run: npm ci
       - run: npm run build
-      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js
+      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js
       - run: node scripts/editor-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/welcome-smoke.cjs
         timeout-minutes: 2
+      - run: node scripts/workspace-smoke.cjs
+        timeout-minutes: 3
       - name: Check idle home before and after a diagram document
         run: npm run test:idle
         timeout-minutes: 2
@@ -56,11 +58,13 @@ jobs:
         run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
       - run: npm ci
       - run: npm run build
-      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js
+      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js
       - run: node scripts/editor-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/welcome-smoke.cjs
         timeout-minutes: 2
+      - run: node scripts/workspace-smoke.cjs
+        timeout-minutes: 3
       - name: Check idle home before and after a diagram document
         run: npm run test:idle
         timeout-minutes: 2
@@ -139,6 +143,7 @@ jobs:
           (cd previous && npm ci && npm run build)
           node scripts/benchmark.cjs previous before.json
           node scripts/benchmark.cjs . after.json
+          node scripts/workspace-benchmark.cjs previous . | tee workspace.jsonl
           {
             echo "### Windows x64 · $previous → $GITHUB_REF_NAME"
             echo 'Median time to interactive (ms) and private memory (MiB), using the same Electron runtime.'
@@ -152,4 +157,5 @@ jobs:
           path: |
             before.json
             after.json
+            workspace.jsonl
           retention-days: 14

@@ -13,37 +13,45 @@ function sameLinks(before = [], after) {
 // the editor debounce, the write acknowledgement and the dirty flag change.
 export function createLinkIndex(folder, setResult) {
   const paths = flattenFiles(folder.tree).map((f) => f.relativePath);
+  const saved = folder.cache?.links;
   const records = new Map();
+  const queue = [];
+  for (const path of paths) {
+    if (!saved?.has(path)) queue.push(path);
+    else if (saved.get(path).length) records.set(path, saved.get(path));
+  }
   const revisions = new Map();
   const errors = new Set();
   const jobs = new Map();
   let worker, idle, timer, draft;
   let disposed = false;
   let cursor = 0;
-  let pending = paths.length;
+  let pending = queue.length;
   function refresh() {
     if (timer || disposed) return;
     timer = setTimeout(() => {
       timer = null;
-      setResult({ folder, ...buildNetwork(paths, records), pending: pending > 0, failed: errors.size });
-    }, 120);
+      setResult({ folder, ...buildNetwork(paths, records), pending: pending > 0, processed: paths.length - pending, failed: errors.size });
+    }, pending && paths.length > 500 ? 450 : 120);
   }
   function finish({ path, links, revision, scanning, failed }) {
     if (disposed) return;
     let changed = false;
     if (revisions.get(path) === revision) {
       if (failed) {
+        saved?.delete(path);
         changed = !errors.has(path);
         errors.add(path);
         if (draft?.path === path) draft = null;
       } else {
+        if (scanning) saved?.set(path, links);
         changed = errors.delete(path) || !sameLinks(records.get(path), links);
         if (links.length) records.set(path, links);
         else records.delete(path);
       }
     }
     if (scanning) { pending--; void scan(); }
-    if (changed || !pending && scanning) refresh();
+    if (changed || (scanning && pending % 100 === 0)) refresh();
   }
   function stopWorker() {
     clearTimeout(idle);
@@ -80,12 +88,13 @@ export function createLinkIndex(folder, setResult) {
     }
   }
   async function scan() {
-    if (disposed || cursor === paths.length) return;
-    const path = paths[cursor++];
+    if (disposed || cursor === queue.length) return;
+    const path = queue[cursor++];
     if (revisions.has(path)) { pending--; if (!pending) refresh(); queueMicrotask(scan); return; }
     revisions.set(path, 0);
     try {
-      const { content } = await window.inkspace.readDocument(folder.rootPath, path);
+      const content = folder.cache ? await folder.cache.read(path)
+        : (await window.inkspace.readDocument(folder.rootPath, path)).content;
       if (disposed) return;
       // A slow read may have been superseded by a newer draft.
       if (revisions.get(path) !== 0) finish({ path, revision: 0, scanning: true });
@@ -108,6 +117,8 @@ export function createLinkIndex(folder, setResult) {
       clearTimeout(start);
       clearTimeout(timer);
       stopWorker();
+      jobs.clear();
+      draft = null;
     },
   };
 }

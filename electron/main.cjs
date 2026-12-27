@@ -6,7 +6,7 @@ const { pathToFileURL } = require('node:url');
 
 const {
   isMarkdownPath, isGrantedDocument, authorizedPath, writeChosenFile, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
-  resolveInVault, readDocument, writeDocument, createDocument, createFolder, shouldSkipDirectory,
+  resolveInVault, readDocument, writeDocument, createDocument, createFolder,
   renameNode, deleteNode,
 } = require('./vault.cjs');
 const { storeImage, readImage } = require('./images.cjs');
@@ -16,7 +16,7 @@ let historyDb;
 const getHistory = () => historyDb ??= openHistory(path.join(app.getPath('userData'), 'history.sqlite'));
 app.on('will-quit', () => historyDb?.close());
 
-const MAX_VAULT_NODES = 10000;
+const { listDirectory } = require('./directory.cjs');
 const MAX_EXPORT_TEXT_LENGTH = 5 * 1024 * 1024;
 const DEFAULT_PREFERENCES = {
   theme: 'light',
@@ -124,69 +124,9 @@ async function forgetRecent(value, kind) {
   await savePreferences(current => ({ [key]: current[key].filter(item => item !== value) }));
 }
 
-function applyPageHierarchy(tree) {
-  for (const child of tree.children || []) {
-    if (child.kind === 'folder') applyPageHierarchy(child);
-  }
-
-  const pagesByStem = new Map();
-  for (const child of tree.children || []) {
-    if (child.kind === 'file') pagesByStem.set(path.basename(child.name, path.extname(child.name)).toLocaleLowerCase(), child);
-  }
-
-  tree.children = (tree.children || []).filter((child) => {
-    if (child.kind !== 'folder') return true;
-    const parentPage = pagesByStem.get(child.name.toLocaleLowerCase());
-    if (!parentPage) return true;
-    parentPage.children = child.children || [];
-    return false;
-  });
-
-  return tree;
-}
-
-async function scanFolder(rootPath, folderPath = '', state = { count: 0 }) {
-  const absoluteFolder = await resolveInVault(rootPath, folderPath, { allowRoot: true });
-  const entries = await fs.readdir(absoluteFolder, { withFileTypes: true });
-  const folders = [];
-  const files = [];
-
-  for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
-    const childRelativePath = folderPath ? `${folderPath}/${entry.name}` : entry.name;
-
-    if (entry.isDirectory()) {
-      if (shouldSkipDirectory(entry.name)) continue;
-      state.count += 1;
-      if (state.count > MAX_VAULT_NODES) throw new Error('文件夹中的目录和文档超过 10,000 项。');
-      folders.push(await scanFolder(rootPath, childRelativePath, state));
-      continue;
-    }
-
-    if (!entry.isFile() || !isMarkdownPath(entry.name)) continue;
-    state.count += 1;
-    if (state.count > MAX_VAULT_NODES) throw new Error('文件夹中的目录和文档超过 10,000 项。');
-
-    // Size and timestamps belong to the open document, not the tree.
-    files.push({ kind: 'file', name: entry.name, relativePath: childRelativePath });
-  }
-
-  folders.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }));
-  files.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }));
-
-  return {
-    kind: 'folder',
-    name: folderPath ? path.basename(folderPath) : path.basename(rootPath),
-    relativePath: folderPath,
-    children: [...folders, ...files],
-  };
-}
-
 async function getVault(rootPath) {
   const root = assertRoot(rootPath);
-  const stats = await fs.stat(root);
-  if (!stats.isDirectory()) throw new Error('所选位置不是文件夹。');
-  return { rootPath: root, tree: applyPageHierarchy(await scanFolder(root)) };
+  return { rootPath: root, tree: await listDirectory(root) };
 }
 
 async function openVaultDialog() {
@@ -535,6 +475,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('vault:select', openVaultDialog);
   ipcMain.handle('vault:open-recent', (_event, rootPath) => openRecentVault(rootPath));
   ipcMain.handle('vault:list', (_event, rootPath) => getVault(rootPath));
+  ipcMain.handle('vault:branch', (_event, root, folder) => listDirectory(root, folder));
   ipcMain.handle('document:select', openDocumentDialog);
   ipcMain.handle('document:open-recent', (_event, file) => openSingleFile(file, true, true));
   ipcMain.handle('document:remember', async (_event, file) => {
