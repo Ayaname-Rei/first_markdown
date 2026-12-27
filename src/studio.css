@@ -40,7 +40,12 @@
 .graph-map > svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
 .graph-map > svg:active { cursor: grabbing; }
 .graph-map > p { position: absolute; inset: 45% 0 auto; text-align: center; }
+.graph-context-lines { fill: none; stroke: var(--subtle); stroke-width: .7; opacity: .22; pointer-events: none; }
 .graph-map line { stroke: var(--line-strong); stroke-width: 1.4; }
+.graph-pan { will-change: transform; }
+.graph-map line.mutual { stroke: var(--accent); stroke-width: 1.4; opacity: .46; }
+.mutual-key { display: flex; gap: 7px; align-items: center; color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+.mutual-key i { width: 23px; height: 2px; background: var(--accent); opacity: .6; }
 .graph-map line.near { stroke: var(--accent); stroke-width: 1.6; opacity: .78; }
 .graph-point { fill: #6f91ba; cursor: pointer; outline: none; }
 .graph-point.alone { fill: var(--subtle); }
@@ -48,6 +53,7 @@
 .graph-point.selected { fill: var(--accent); }
 .graph-point .halo { opacity: .1; }
 .graph-point.selected .halo { opacity: .18; }
+.graph-point.selected circle:not(.halo) { stroke: var(--paper); stroke-width: 2.5; }
 .graph-point:is(:focus-visible,:hover) .halo { opacity: .35; }
 .graph-point text { fill: var(--ink); font: 500 14px var(--font-ui); stroke: var(--paper); stroke-width: 5px; paint-order: stroke; stroke-linejoin: round; }
 .graph-point.selected text { fill: var(--accent); font-weight: 700; font-size: 16px; }
@@ -55,6 +61,12 @@
 .graph-zoom span { min-width: 45px; text-align: center; font-size: 12px; }
 .graph-zoom button, .graph-bar > button { justify-content: center; width: 27px; height: 27px; border-radius: 5px; }
 .graph-zoom button:hover, .graph-bar > button:hover { background: var(--accent-soft); color: var(--accent); }
+.graph-bar > .focus-links { width: auto; flex-shrink: 0; gap: 5px; padding: 0 9px; height: 34px; border: 1px solid var(--line); border-radius: 8px; }
+.graph-bar > .focus-links[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+@media (max-width: 1100px) {
+  .graph-bar { gap: 9px; }
+  .graph-search input { width: 128px; }
+}
 .graph-details { background: var(--panel); padding: 18px; min-height: 0; overflow: auto; border-left: 1px solid var(--line); }
 .graph-details > small { color: var(--subtle); }
 .graph-details h3 { margin: 8px 0 0; font-weight: 650; overflow-wrap: anywhere; font-size: 18px; }

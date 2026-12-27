@@ -30,7 +30,7 @@ let historyDb;
 const getHistory = () => historyDb ??= openHistory(path.join(app.getPath('userData'), 'history.sqlite'));
 let lastWrite;
 
-const { listDirectory } = require('./directory.cjs');
+const { directorySnapshot } = require('./directory.cjs');
 const MAX_EXPORT_TEXT_LENGTH = 5 * 1024 * 1024;
 const DEFAULT_PREFERENCES = {
   theme: 'light',
@@ -142,7 +142,7 @@ async function forgetRecent(value, kind) {
 
 async function getVault(rootPath) {
   const root = assertRoot(rootPath);
-  return { rootPath: root, tree: await listDirectory(root) };
+  return { rootPath: root, tree: await directorySnapshot(root) };
 }
 
 async function openVaultDialog() {
@@ -517,7 +517,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('vault:select', openVaultDialog);
   ipcMain.handle('vault:open-recent', (_event, rootPath) => openRecentVault(rootPath));
   ipcMain.handle('vault:list', (_event, rootPath) => getVault(rootPath));
-  ipcMain.handle('vault:branch', (_event, root, folder) => listDirectory(root, folder));
+  ipcMain.handle('vault:branch', (_event, root, folder) => directorySnapshot(root, folder));
   ipcMain.handle('document:select', openDocumentDialog);
   ipcMain.handle('document:open-recent', (_event, file) => openSingleFile(file, true, true));
   ipcMain.handle('document:remember', async (_event, file) => {

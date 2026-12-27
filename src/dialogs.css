@@ -12,6 +12,9 @@
   font: 14px/1.6 var(--font-ui);
 }
 .modal::backdrop { background: #25231f40; backdrop-filter: blur(5px); }
+/* Interactive workspaces repaint continuously. Avoid a full-window blur
+   surface while searching, indexing or moving the graph. */
+.modal:is(.search-dialog, .graph-dialog)::backdrop { background: #25231f63; backdrop-filter: none; }
 [data-theme="dark"] .modal::backdrop { background: #08080785; }
 .modal-heading, .modal footer, .modal form .file-location, .dialog-button, .remove-link { display: flex; align-items: center; gap: 9px; }
 .modal-heading { padding: 22px 24px 0; gap: 12px; }

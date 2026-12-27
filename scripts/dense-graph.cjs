@@ -1,0 +1,105 @@
+// Real files, renderer and IPC. Only the system folder picker is replaced.
+// Optional project paths are measured on the same machine in argument order.
+const { _electron: electron } = require('playwright-core');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const os = require('node:os');
+const fs = require('node:fs/promises');
+const { memorySample } = require('./benchmark.cjs');
+const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
+const names = Array.from({ length: 72 }, (_, i) => '观测站 ' + String(i + 1).padStart(2, '0'));
+
+async function measure(root, folder, profile) {
+  const app = await electron.launch({ executablePath: require('electron'),
+    args: [...flags, '--user-data-dir=' + profile, root] });
+  try {
+    const page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.locator('.welcome-screen').waitFor();
+    const version = await app.evaluate(({ app, dialog, BrowserWindow }, dir) => {
+      BrowserWindow.getAllWindows()[0].setContentSize(1240, 800);
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+      return app.getVersion();
+    }, folder);
+    await page.locator('.open-folder').click();
+    await page.locator('.editor-content h1').waitFor();
+    await page.getByRole('button', { name: '知识图谱', exact: true }).first().click();
+    const graph = page.locator('.graph-dialog');
+    await graph.locator('footer').filter({ hasText: '72 个页面 · 5112 条连接' }).waitFor();
+    assert.equal(await graph.locator('.graph-point').count(), names.length);
+    const svg = graph.locator('.graph-map > svg');
+    const elements = await svg.locator('*').count();
+    const bounds = await svg.boundingBox();
+    const start = await svg.locator('.graph-point').first().boundingBox();
+    const { privateMiB } = await memorySample(app);
+    await page.mouse.move(bounds.x + 10, bounds.y + 10);
+    await page.mouse.down();
+    await page.evaluate(() => {
+      let last = performance.now(), frame;
+      const gaps = [];
+      function sample() {
+        const now = performance.now();
+        gaps.push(Math.round(now - last));
+        last = now;
+        frame = requestAnimationFrame(sample);
+      }
+      frame = requestAnimationFrame(sample);
+      window.endTrace = () => { cancelAnimationFrame(frame); return gaps; };
+    });
+    const began = performance.now();
+    for (let i = 1; i <= 48; i++) {
+      await page.mouse.move(bounds.x + 10 + i * 2, bounds.y + 10 + i);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    }
+    await page.mouse.up();
+    const dragMs = Math.round(performance.now() - began);
+    const frames = await page.evaluate(() => window.endTrace());
+    const gaps = frames.slice().sort((a, b) => a - b);
+    const end = await svg.locator('.graph-point').first().boundingBox();
+    assert.ok(end.x - start.x > 85 && end.y - start.y > 40, 'drag did not move the graph');
+    await graph.getByRole('button', { name: '重置视图' }).click();
+    const point = svg.locator('.graph-point').nth(8);
+    await point.focus();
+    await page.keyboard.press('Enter');
+    await svg.locator('.graph-point.selected').filter({ hasText: names[8] }).waitFor();
+    if (path.resolve(__dirname, '..') === root) {
+      const toggle = graph.getByRole('button', { name: '聚焦选中页面的连线' });
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+      assert.ok(elements < 650);
+      if (process.env.INKSPACE_TEST_SCREENSHOTS) await page.screenshot({
+        path: path.join(process.env.INKSPACE_TEST_SCREENSHOTS, 'dense-graph.png') });
+      await toggle.click();
+      await svg.locator('.graph-context-lines').waitFor();
+      assert.equal(await graph.locator('.graph-context-lines').count(), 1);
+      await toggle.click();
+      await graph.getByLabel('搜索图谱').fill('观测站 72');
+      await page.waitForFunction(() => document.querySelectorAll('.graph-point').length === 1);
+      await graph.getByLabel('搜索图谱').fill('');
+      await page.waitForFunction(() => document.querySelectorAll('.graph-point').length === 72);
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(980, 680));
+      assert.ok(await graph.locator('.graph-bar').evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await page.keyboard.press('Escape');
+    await page.locator('.home-link').click();
+    await page.locator('.welcome-screen').waitFor();
+    assert.deepEqual(errors, []);
+    console.log('Dense measurements ' + JSON.stringify({ version, elements, privateMiB, dragMs,
+      p95: gaps[Math.ceil(gaps.length * .95) - 1], slow: gaps.filter(ms => ms > 50).length, frames }));
+  } finally { await app.close(); }
+}
+
+async function run() {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-density-'));
+  try {
+    const folder = path.join(temp, '观测记录');
+    await fs.mkdir(folder);
+    for (const name of names) {
+      const links = names.filter(n => n !== name).map(n => '[[' + n + ']]').join(' ');
+      await fs.writeFile(path.join(folder, name + '.md'), '# ' + name + '\n\n' + links);
+    }
+    const roots = process.argv.length > 2 ? process.argv.slice(2) : [path.join(__dirname, '..')];
+    for (const [i, root] of roots.entries()) await measure(path.resolve(root), folder, path.join(temp, 'profile' + i));
+  } finally { await fs.rm(temp, { recursive: true, force: true, maxRetries: 5 }); }
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

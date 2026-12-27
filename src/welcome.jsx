@@ -1,5 +1,5 @@
 import { useShortcuts } from './shortcuts';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { filterOptions } from './ui-utils';
 import { useResolvedTheme } from './appearance';
 import { ArrowUpRight, FilePlus2, FileText, Folder, FolderOpen, Search, Moon, Settings2, ShieldCheck, Sun, X } from 'lucide-react';
@@ -120,8 +120,15 @@ function RecentItems({ files = [], folders, onOpenFile, onOpenFolder, onForget, 
   );
 }
 
-export function WelcomeScreen({ preferences, searchRef, onNew, onOpenFile, onOpenVault, onOpenRecent, onOpenRecentFile, onForgetRecent, onOpenDefaultAppSettings, onPreferences, onSettings }) {
+export function WelcomeScreen({ preferences, onOpenIntent, searchRef, onNew, onOpenFile, onOpenVault, onOpenRecent, onOpenRecentFile, onForgetRecent, onOpenDefaultAppSettings, onPreferences, onSettings }) {
   const shortcuts = useShortcuts();
+  const prepared = useRef(false);
+  const prepare = event => {
+    if (prepared.current || preferences.fastOpen === false ||
+        !event.target.closest('.welcome-actions button, .recent-open')) return;
+    prepared.current = true;
+    onOpenIntent();
+  };
   return (
     <main className="welcome-screen">
       <div className="welcome-controls">
@@ -130,7 +137,7 @@ export function WelcomeScreen({ preferences, searchRef, onNew, onOpenFile, onOpe
           <Settings2 size={19} />
         </button>
       </div>
-      <section className="welcome-content">
+      <section className="welcome-content" onPointerOver={prepare} onFocus={prepare}>
         <h1><Brand /></h1>
         <p>专注写作的本地 Markdown 编辑器</p>
         <div className="welcome-actions">

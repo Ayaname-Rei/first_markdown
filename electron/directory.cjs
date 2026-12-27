@@ -42,4 +42,13 @@ async function listDirectory(root, directory = '') {
     children: [...standalone, ...files.sort(compare)] };
 }
 
-module.exports = { listDirectory };
+// A single string crosses the isolated worlds instead of thousands of
+// cloned and frozen objects. Preserve the actual case of child directories.
+async function directorySnapshot(root, directory = '') {
+  const branch = await listDirectory(root, directory);
+  const entries = branch.children.map(item => item.kind === 'folder' ? [item.name] :
+    item.directory ? [item.name, path.basename(item.directory)] : item.name);
+  return JSON.stringify([branch.name, directory, entries]);
+}
+
+module.exports = { listDirectory, directorySnapshot };

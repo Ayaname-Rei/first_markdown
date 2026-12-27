@@ -5,11 +5,12 @@ const countEntries = children => children.reduce((n, child) =>
   n + (child.kind === 'file' && child.directory ? 2 : 1), 0);
 
 export function createCatalog(root, read) {
-  const branches = new Map([['', root.children]]);
+  const { children: initial, ...header } = root;
+  const branches = new Map([['', initial]]);
   const failures = new Map();
   const inflight = new Map();
   const listeners = new Set();
-  let size = countEntries(root.children);
+  let size = countEntries(initial);
   let closed = false;
   let scanning;
   let snapshot;
@@ -26,7 +27,7 @@ export function createCatalog(root, read) {
       }
       return { ...node, children: branches.get(path).map(attach) };
     }
-    const tree = { ...root, children: branches.get('').map(attach) };
+    const tree = { ...header, children: branches.get('').map(attach) };
     snapshot = { tree, complete: !missing, failed: failures.size, scanning: Boolean(scanning) };
     listeners.forEach(fn => fn());
   }
@@ -123,6 +124,7 @@ export function createCatalog(root, read) {
       branches.clear();
       inflight.clear();
       failures.clear();
+      snapshot = { tree: { ...header, children: [] }, complete: false, scanning: false, failed: 0 };
     },
   };
 }
@@ -211,9 +213,22 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
   };
 }
 
-export function workspace(info, desktop, cache) {
-  const { rootPath, tree } = info;
-  const catalog = createCatalog(tree, path => desktop.listDirectory(rootPath, path));
+export function unpackDirectory(snapshot) {
+  const [name, relativePath, entries] = JSON.parse(snapshot);
+  const prefix = relativePath ? relativePath + '/' : '';
+  const children = entries.map(entry => {
+    if (typeof entry === 'string') return { kind: 'file', name: entry, relativePath: prefix + entry };
+    const path = prefix + entry[0];
+    return entry.length === 1
+      ? { kind: 'folder', name: entry[0], relativePath: path, directory: path }
+      : { kind: 'file', name: entry[0], relativePath: path, directory: prefix + entry[1] };
+  });
+  return { kind: 'folder', name, relativePath, children };
+}
+
+export function workspace({ rootPath, tree }, desktop, cache) {
+  const catalog = createCatalog(unpackDirectory(tree), async path =>
+    unpackDirectory(await desktop.listDirectory(rootPath, path)));
   return {
     rootPath, catalog,
     cache: cache || workspaceCache(path => (desktop.readIndexed || desktop.readDocument)(rootPath, path)),

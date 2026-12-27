@@ -1,7 +1,8 @@
-import React, { useMemo, useState, useRef } from 'react';
+import React, { useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { ArrowDownLeft, ArrowUpRight, CornerDownRight, FileText, Focus, Link2, Maximize2,
   Minus, Network, Pause, Play, Plus, RotateCcw, Search, Unlink, Workflow } from 'lucide-react';
 import { fileStem } from './ui-utils';
+import { width, height, maxShown, degree, createLayout, placeLabels, edgeLayers } from './graph-layout.js';
 import { Modal, ModalHeading } from './modal';
 
 function Related({ title, links, icon: Icon, onClick }) {
@@ -12,6 +13,17 @@ function Related({ title, links, icon: Icon, onClick }) {
     {links.slice(0, limit).map((path) => <button type="button" key={path} title={path}
       onClick={() => onClick(path)}><FileText size={13} /><span>{path.replace(/\.(md|markdown)$/i, '')}</span></button>)}
     {links.length > limit && <button onClick={() => setLimit(limit + 20)}>再显示 {Math.min(20, links.length - limit)} 项</button>}
+  </div>;
+}
+
+function MissingLinks({ items, onMissing }) {
+  const [limit, setLimit] = useState(8);
+  return <div className="related unresolved">
+    <strong><Unlink size={14} />待处理<small>{items.length}</small></strong>
+    {items.slice(0, limit).map(item => <button key={item.wiki + item.target} title={item.target} onClick={() => onMissing(item)}>
+      <span>{item.target}</span><small>{item.ambiguous ? '重名' : '缺失'}</small>
+    </button>)}
+    {items.length > limit && <button onClick={() => setLimit(limit + 20)}>再显示 {Math.min(20, items.length - limit)} 项</button>}
   </div>;
 }
 
@@ -44,103 +56,10 @@ export function LinkPanel({ network, paused, onPause, onIndex, path, onOpen, onG
     {node && <>
       <Related title="反向链接" icon={ArrowDownLeft} links={node.incoming} onClick={onOpen} />
       <Related title="出站链接" icon={ArrowUpRight} links={node.outgoing} onClick={onOpen} />
-      {node.unresolved.length > 0 && <div className="related unresolved">
-        <strong><Unlink size={14} />待处理<small>{node.unresolved.length}</small></strong>
-        {node.unresolved.map((item) => <button key={item.wiki + item.target} title={item.target} onClick={() => onMissing(item)}>
-          <span>{item.target}</span><small>{item.ambiguous ? '重名' : '缺失'}</small>
-        </button>)}
-      </div>}
+      {node.unresolved.length > 0 && <MissingLinks key={path} items={node.unresolved} onMissing={onMissing} />}
     </>}
     {onInsert && <button type="button" onClick={onInsert} className="add-wiki"><Plus size={14} />插入双链</button>}
   </section>;
-}
-
-const width = 760;
-const height = 500;
-const maxShown = 72;
-const degree = (node) => node.incoming.length + node.outgoing.length;
-
-// A deterministic small force layout. Only simulate the visible subset, and
-// keep positions stable while highlighting nodes or panning.
-function createLayout() {
-  // Network snapshots share unchanged nodes. If the same pages (and their
-  // edges) are visible, out-of-view indexing cannot affect the simulation.
-  let last, center, drawing;
-  return (nodes, current) => {
-    if (center !== current || last?.length !== nodes.length || nodes.some((node, i) => node !== last[i])) {
-      drawing = layout(nodes, current);
-      last = nodes;
-      center = current;
-    }
-    return drawing;
-  };
-}
-
-function layout(nodes, current) {
-  const points = nodes.map((node, i) => {
-    const angle = i * 2.399963;
-    const radius = i === 0 && node.path === current ? 0 : 80 + 110 * Math.sqrt(i / nodes.length);
-    return { ...node, x: 380 + Math.cos(angle) * radius * 1.45, y: 250 + Math.sin(angle) * radius,
-      r: node.path === current ? 16 : Math.min(14, 6 + Math.sqrt(degree(node)) * 2.5) };
-  });
-  const byPath = new Map(points.map((p) => [p.path, p]));
-  const lines = [];
-  for (const source of points) {
-    for (const target of source.outgoing) {
-      if (byPath.has(target)) lines.push([source, byPath.get(target)]);
-    }
-  }
-  for (let t = 0; t < 110; t++) {
-    const step = (1 - t / 115) * .8;
-    for (const p of points) {
-      p.dx = (380 - p.x) * .022;
-      p.dy = (250 - p.y) * .045;
-    }
-    function move(a, b, force) {
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-      const delta = force(d) / d;
-      a.dx += delta * dx; a.dy += delta * dy;
-      b.dx -= delta * dx; b.dy -= delta * dy;
-    }
-    points.forEach((a, i) => {
-      for (let j = i + 1; j < points.length; j++) move(a, points[j], (d) => -60000 / (d * d + 100));
-    });
-    for (const [a, b] of lines) move(a, b, (d) => (d - (points.length < 18 ? 152 : 98)) * .08);
-    for (const p of points) {
-      if (p.path === current) continue;
-      p.x = Math.min(692, Math.max(68, p.x + step * Math.max(-14, Math.min(14, p.dx))));
-      p.y = Math.min(450, Math.max(42, p.y + step * Math.max(-14, Math.min(14, p.dy))));
-    }
-  }
-  return { points, lines };
-}
-
-// Reserve space in SVG coordinates, without measuring text in the DOM.
-// Selected and adjacent pages get first choice. Zoom reveals more labels.
-function placeLabels(points, selected, zoom) {
-  const current = points.find(p => p.path === selected);
-  const near = new Set([...(current?.incoming || []), ...(current?.outgoing || [])]);
-  const priority = p => p === current ? 2 : Number(near.has(p.path));
-  const labels = new Map();
-  const boxes = points.map(({ x, y, r }) => ({ x, y, w: r + 4, h: r + 4 }));
-  for (const p of [...points].sort((a, b) => priority(b) - priority(a))) {
-    const chars = Array.from(fileStem(p.path));
-    if (chars.length > 10) chars.splice(9, chars.length, '…');
-    const size = (p === current ? 16 : 14) / Math.sqrt(Math.max(1, zoom));
-    const w = 4 + chars.reduce((sum, c) => sum + (/[a-z0-9 ]/.test(c) ? .66 : 1), 0) * size / 2;
-    const h = size * .65 + 2;
-    const x = Math.max(w + 3, Math.min(width - w - 3, p.x));
-    for (const offset of [p.r + 6 + h, -p.r - 6 - h]) {
-      const y = p.y + offset;
-      if (y - h < 0 || y + h > height ||
-          boxes.some(b => Math.abs(b.x - x) < b.w + w && Math.abs(b.y - y) < b.h + h)) continue;
-      labels.set(p.path, { x: x - p.x, y: offset, size, text: chars.join('') });
-      boxes.push({ x, y, w, h });
-      break;
-    }
-  }
-  return labels;
 }
 
 export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClose, onRefresh }) {
@@ -150,11 +69,25 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
   const [term, setTerm] = useState('');
   const [isolates, setIsolates] = useState(true);
   const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [focusLinks, setFocusLinks] = useState(null);
+  const pan = useRef({ x: 0, y: 0 });
+  const layer = useRef(null);
+  const frame = useRef(null);
+  useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
+  // Move the entire SVG scene once per frame. Panning does not change
+  // selection, label placement or any of the geometry inside the scene.
+  function moveTo(x, y) {
+    pan.current = { x, y };
+    if (frame.current != null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (layer.current) layer.current.style.transform = 'translate(' + pan.current.x + 'px,' + pan.current.y + 'px)';
+    });
+  }
   const drag = useRef(null);
   const center = local ? selected : active;
   const draw = useMemo(createLayout, []);
-  const { points, lines, total } = useMemo(() => {
+  const { points, lines, dense, total } = useMemo(() => {
     const node = network.nodes.get(center);
     const neighbors = new Set([center, ...node?.incoming || [], ...node?.outgoing || []]);
     const query = term.trim().toLowerCase();
@@ -165,10 +98,13 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
       Number(neighbors.has(b.path)) - Number(neighbors.has(a.path)) || degree(b) - degree(a));
     return { ...draw(matches.slice(0, maxShown), center), total: matches.length };
   }, [network.nodes, draw, center, local, isolates, term]);
+  const focused = (focusLinks ?? dense) && points.some(n => n.path === selected);
+  const { arrows, background } = useMemo(() => edgeLayers(lines, selected, dense, focused),
+    [lines, selected, dense, focused]);
   const labels = useMemo(() => placeLabels(points, selected, zoom), [points, selected, zoom]);
   const chosen = network.nodes.get(selected);
-  const near = new Set([selected, ...chosen?.incoming || [], ...chosen?.outgoing || []]);
-  function reset() { setZoom(1); setPan({ x: 0, y: 0 }); }
+  const near = useMemo(() => new Set([selected, ...chosen?.incoming || [], ...chosen?.outgoing || []]), [selected, chosen]);
+  function reset() { setZoom(1); moveTo(0, 0); }
   function focus(path) { setTerm(''); setSelected(path); setLocal(true); setIsolates(true); reset(); }
   function scale(ratio) { setZoom((z) => Math.min(3, Math.max(.55, z * ratio))); }
   return <Modal className="graph-dialog" title="知识图谱" onClose={onClose}>
@@ -184,6 +120,10 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
         <button onClick={() => scale(1.25)} aria-label="放大图谱"><Plus size={15} /></button>
         <button onClick={reset} aria-label="重置视图"><Maximize2 size={15} /></button>
       </div>
+      <button className="focus-links" type="button" aria-pressed={focused}
+        disabled={!points.some(n => n.path === selected)} aria-label="聚焦选中页面的连线"
+        title={focused ? '显示所有可见页面之间的连线' : '只显示与选中页面有关的连线'}
+        onClick={() => setFocusLinks(!focused)}><Focus size={15} />聚焦连线</button>
       <label className="graph-search"><Search size={15} /><input type="search" placeholder="搜索页面或路径" aria-label="搜索图谱"
         value={term} onChange={(event) => { setTerm(event.target.value); reset(); }} /></label>
       <label><input type="checkbox" checked={isolates} onChange={(e) => setIsolates(e.target.checked)} />显示孤立页面</label>
@@ -196,33 +136,38 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
             if (e.target.closest('.graph-point')) return;
             const svg = e.currentTarget;
             svg.setPointerCapture(e.pointerId);
-            drag.current = { ...pan, left: e.clientX, top: e.clientY, ratio: 1 / svg.getScreenCTM().a };
+            drag.current = { ...pan.current, left: e.clientX, top: e.clientY, ratio: 1 / svg.getScreenCTM().a };
           }}
           onPointerMove={(e) => {
             const d = drag.current;
-            if (d) setPan({ x: d.x + (e.clientX - d.left) * d.ratio, y: d.y + (e.clientY - d.top) * d.ratio });
+            if (d) moveTo(d.x + (e.clientX - d.left) * d.ratio, d.y + (e.clientY - d.top) * d.ratio);
           }} onLostPointerCapture={() => { drag.current = null; }}>
           <defs><marker id="edge-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
             <path d="M0 0L6 3L0 6Z" fill="var(--subtle)" /></marker></defs>
-          <g transform={'translate(' + (380 + pan.x) + ' ' + (250 + pan.y) + ') scale(' + zoom + ') translate(-380 -250)'}>
-            {lines.map(([a,b]) => {
-              const r = (b.r + 5) / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
-              return <line key={a.path + ':' + b.path} x1={a.x} y1={a.y} x2={b.x + (a.x-b.x)*r} y2={b.y + (a.y-b.y)*r}
-                className={a.path === selected || b.path === selected ? 'near' : ''} markerEnd="url(#edge-tip)" />;
-            })}
-            {points.map((node) => {
-              const { x, y, r, path } = node;
-              const label = labels.get(path);
-              return <g key={path} transform={'translate(' + x + ',' + y + ')'} tabIndex={0} role="button" aria-label={'选择节点 ' + path}
-                className={'graph-point ' + (path === selected ? 'selected' : !degree(node) ? 'alone' : near.has(path) ? 'connected' : '')}
-                onClick={() => { setSelected(path); if (local) reset(); }} onDoubleClick={() => onOpen(path)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(path); } }}>
-                <title>{path}</title>
-                <circle r={r + 7} className="halo" /><circle r={r} />
-                {label && <text textAnchor="middle" dominantBaseline="central" x={label.x} y={label.y}
-                  style={{ fontSize: label.size }}>{label.text}</text>}
-              </g>;
-            })}
+          <g ref={layer} className="graph-pan">
+            <g transform={'translate(380 250) scale(' + zoom + ') translate(-380 -250)'}>
+              {background && <path className="graph-context-lines" d={background} />}
+              {arrows.map(([a,b,both]) => {
+                if (both) return <line className="mutual" key={a.path + ':' + b.path}
+                  x1={a.x} y1={a.y} x2={b.x} y2={b.y} />;
+                const r = (b.r + 5) / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+                return <line key={a.path + ':' + b.path} x1={a.x} y1={a.y} x2={b.x + (a.x-b.x)*r} y2={b.y + (a.y-b.y)*r}
+                  className={a.path === selected || b.path === selected ? 'near' : ''} markerEnd="url(#edge-tip)" />;
+              })}
+              {points.map((node) => {
+                const { x, y, r, path } = node;
+                const label = labels.get(path);
+                return <g key={path} transform={'translate(' + x + ',' + y + ')'} tabIndex={0} role="button" aria-label={'选择节点 ' + path}
+                  className={'graph-point ' + (path === selected ? 'selected' : !degree(node) ? 'alone' : near.has(path) ? 'connected' : '')}
+                  onClick={() => { setSelected(path); if (local) reset(); }} onDoubleClick={() => onOpen(path)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(path); } }}>
+                  <title>{path}</title>
+                  <circle r={r + 7} className="halo" /><circle r={dense && selected === path ? 14 : r} />
+                  {label && <text textAnchor="middle" dominantBaseline="central" x={label.x} y={label.y}
+                    style={{ fontSize: label.size }}>{label.text}</text>}
+                </g>;
+              })}
+            </g>
           </g>
         </svg>
         {!points.length && <p>{network.pending ? '正在索引工作区…' : '没有匹配的页面'}</p>}
@@ -231,6 +176,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
         {chosen && <>
           <small><Focus size={15} />已选页面</small>
           <h3>{fileStem(selected)}</h3><p>{selected}</p>
+          {dense && arrows.some(pair => pair[2]) && <div className="mutual-key"><i />双向引用</div>}
           <button className="dialog-button primary" onClick={() => onOpen(selected)}>打开页面<ArrowUpRight size={15} /></button>
           <Related key={'in:' + selected} title="反向链接" icon={ArrowDownLeft} links={chosen.incoming} onClick={focus} />
           <Related key={'out:' + selected} title="出站链接" icon={ArrowUpRight} links={chosen.outgoing} onClick={focus} />
@@ -241,7 +187,8 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
     <footer><Workflow size={15} />{network.nodes.size} 个页面 · {network.edges.length} 条连接
       {network.failed > 0 && ' · 跳过 ' + network.failed + ' 篇'}
       {network.pending ? <IndexProgress network={network} paused={paused} onPause={onPause} /> :
-      <span><CornerDownRight size={14} />{total > maxShown ? '当前显示前 72 项，可搜索或查看局部关系' : '滚轮缩放，拖动画布，双击节点打开页面'}</span>}
+      <span><CornerDownRight size={14} />{focused ? '仅显示选中页面的连线，点击其他节点可切换' :
+        total > maxShown ? '当前显示前 72 项，可搜索或查看局部关系' : '滚轮缩放，拖动画布，双击节点打开页面'}</span>}
     </footer>
   </Modal>;
 }

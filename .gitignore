@@ -3,3 +3,4 @@ dist/
 release/
 .playwright-cli/
 output/playwright/
+src/assets/.home/

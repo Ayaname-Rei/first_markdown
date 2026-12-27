@@ -8,6 +8,9 @@ const assert = require('node:assert/strict');
 const { setTimeout: wait } = require('node:timers/promises');
 const { memorySample } = require('./benchmark.cjs');
 
+// Optional stress run includes an indexed search before every return to home.
+const stress = process.env.INKSPACE_WORKSPACE_SEARCH === '1';
+
 async function measure(root, profile, folder) {
   const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
   const app = await electron.launch({ executablePath: require('electron'),
@@ -33,7 +36,7 @@ async function measure(root, profile, folder) {
     }
     await wait(1000);
     await sample('home');
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < (stress ? 20 : 4); i++) {
       const readyMs = await page.evaluate(async index => {
         const button = document.querySelector(index ? '.recent-open' : '.open-folder');
         const start = performance.now();
@@ -49,7 +52,15 @@ async function measure(root, profile, folder) {
         }
         throw new Error('Workspace not editable');
       }, i);
-      await wait(1200);
+      if (stress) {
+        await page.locator('.live-badge.live').waitFor();
+        await page.keyboard.press('Control+Shift+f');
+        await page.getByRole('button', { name: '全文', exact: true }).click();
+        await page.getByLabel('搜索工作区全文').fill('野花');
+        await page.waitForFunction(() => document.querySelector('.picker-label span')?.innerText.trim() === '15 项');
+        await page.keyboard.press('Escape');
+        await wait(250);
+      } else await wait(1200);
       await sample('open' + i, readyMs);
       await page.locator('.home-link').click();
       await home.waitFor();
@@ -61,7 +72,8 @@ async function measure(root, profile, folder) {
       await sample('idle' + seconds);
     }
     assert.deepEqual(errors, []);
-    console.log('Workspace measurements', JSON.stringify(report));
+    if (stress) assert.ok(report.samples.filter(s => /^(back|idle)/.test(s.stage)).every(s => !s.rows && !s.workers));
+    console.log(stress ? 'Stress measurements' : 'Workspace measurements', JSON.stringify(report));
   } finally { await app.close(); }
 }
 
@@ -72,7 +84,8 @@ async function run() {
     await fs.mkdir(folder);
     for (let i = 0; i < 1500; i += 30) {
       await Promise.all(Array.from({ length: 30 }, (_, j) =>
-        fs.writeFile(path.join(folder, String(i + j).padStart(4, '0') + '.md'), '# Workspace\n\n项目记录\n')));
+        fs.writeFile(path.join(folder, String(i + j).padStart(4, '0') + '.md'), '# Workspace\n\n项目记录\n' +
+          (stress ? ((i + j) % 100 === 2 ? '野花' : '云海') : ''))));
     }
     const roots = process.argv.length > 2 ? process.argv.slice(2) : ['.'];
     for (const [i, root] of roots.entries()) await measure(path.resolve(root), path.join(temp, 'profile' + i), folder);

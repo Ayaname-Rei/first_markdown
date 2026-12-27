@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 contextBridge.exposeInMainWorld('inkspace', {
   isDesktop: true,
@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('inkspace', {
   storeImage: (root, note, bytes) => ipcRenderer.invoke('image:store', root, note, bytes),
   probeDocument: (root, note, revision) => ipcRenderer.invoke('vault:probe', root, note, revision),
   watchWorkspace: (root, file, directories) => ipcRenderer.invoke('vault:watch', root, file, directories),
+  releasePageCache: () => webFrame.clearCache(),
   leaveWorkspace: () => ipcRenderer.send('vault:leave'),
   onWorkspaceChange: (callback) => {
     const listener = (_event, batch) => callback(batch);

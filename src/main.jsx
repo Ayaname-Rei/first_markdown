@@ -452,7 +452,8 @@ function App({ initialPreferences, startupError }) {
     if (catalogNeeded) void catalog?.all();
   }, [catalog, catalogNeeded, graphOpen]);
   // A large workspace should not read thousands of files just to display its first page.
-  const autoIndex = useMemo(() => listing?.complete && flattenFiles(tree).length <= 128, [tree, listing?.complete]);
+  const autoIndex = useMemo(() => listing?.complete && tree.children.length <= 128 &&
+    flattenFiles(tree).length <= 128, [tree, listing?.complete]);
   // Opening or closing the graph must not restart an already requested scan.
   const indexWanted = indexRequested || graphOpen || autoIndex;
   const indexFolder = useMemo(() => {
@@ -477,9 +478,9 @@ function App({ initialPreferences, startupError }) {
   useEffect(() => {
     if (vault || editorRuntime || preferences.fastOpen === false) return;
     return warmOnVisibleHome(() => {
-      if (!vaultRef.current && !editorRuntime) prepareDocumentFont();
+      if (!vaultRef.current && !editorRuntime) void loadEditor().catch(() => {});
     });
-  }, [vault, preferences.fastOpen, preferences.font]);
+  }, [vault, preferences.fastOpen]);
 
   function prepareDocumentFont() {
     if (!editorRuntime) void loadEditor().catch(() => {});
@@ -1069,9 +1070,21 @@ function App({ initialPreferences, startupError }) {
     setSaveState('idle');
   }
 
+  // After a large session, let Chromium drop unused decoded resources once
+  // the replacement page is painted. Cancel if the user immediately reopens.
+  const trimOnHome = useRef(false);
+  useEffect(() => {
+    if (vault || !trimOnHome.current) return;
+    return warmOnVisibleHome(() => {
+      if (!vaultRef.current && !openingRef.current) desktop.releasePageCache();
+      trimOnHome.current = false;
+    });
+  }, [vault]);
+
   async function goHome() {
     if (!(await flushPendingDocument())) return;
     requestRef.current++;
+    trimOnHome.current = Boolean(vault?.catalog || large || contentRef.current?.querySelector('img'));
     resetWorkspace(null);
   }
 
@@ -1886,7 +1899,7 @@ function App({ initialPreferences, startupError }) {
     {mountRich && <RichSession key={activeDocument.session} session={activeDocument.session} options={richOptions} onReady={setRichSession} />}
     <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, (!preferences.sidebarOpen || focusMode) && 'sidebar-collapsed', focusMode && 'focus-mode')}>
       {!vault ? (
-        <WelcomeScreen preferences={preferences} searchRef={recentSearch} onNew={newNote} onOpenFile={openFile}
+        <WelcomeScreen preferences={preferences} onOpenIntent={prepareDocumentFont} searchRef={recentSearch} onNew={newNote} onOpenFile={openFile}
           onOpenRecentFile={file => openFile(false, file)} onForgetRecent={forgetRecent}
           onOpenVault={openVault} onOpenRecent={openVault} onOpenDefaultAppSettings={openDefaultAppSettings}
           onPreferences={updatePreferences} onSettings={() => setSettingsOpen(true)} />

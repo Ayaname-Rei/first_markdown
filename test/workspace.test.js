@@ -4,8 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { grantFolder } from '../electron/vault.cjs';
-import { listDirectory } from '../electron/directory.cjs';
-import { createCatalog, rowWindow, treeRows, workspaceCache } from '../src/workspace.js';
+import { directorySnapshot, listDirectory } from '../electron/directory.cjs';
+import { createCatalog, rowWindow, treeRows, workspaceCache, unpackDirectory } from '../src/workspace.js';
 
 const dir = directory => ({ kind: 'folder', directory, relativePath: directory });
 const file = relativePath => ({ kind: 'file', relativePath });
@@ -133,4 +133,19 @@ test('native file changes reload only the affected parent and preserve other loa
   assert.equal(await catalog.refreshFiles(['']), false);
   catalog.dispose();
   assert.equal(await catalog.refreshFiles(['b']), false);
+});
+
+test('compact directory snapshots round-trip Unicode, child pages, case and nested paths', async t => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-catalog-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const root = await grantFolder(tmp);
+  await fs.mkdir(path.join(root, '旅行', 'North'), { recursive: true });
+  await fs.mkdir(path.join(root, '旅行', '南,岸'));
+  await fs.writeFile(path.join(root, '旅行', 'north.markdown'), '# 北');
+  await fs.writeFile(path.join(root, '旅行', '南,岸⛰️.md'), '# 南');
+  for (const folder of ['', '旅行', '旅行/North']) {
+    const snapshot = await directorySnapshot(root, folder);
+    assert.equal(typeof snapshot, 'string');
+    assert.deepEqual(unpackDirectory(snapshot), await listDirectory(root, folder));
+  }
 });
