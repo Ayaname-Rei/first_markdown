@@ -50,7 +50,7 @@ export function SearchSettings({ preferences, onChange }) {
       <div><Zap size={18} /><h3>快速打开文档</h3>
         <button role="switch" aria-label="快速打开文档" type="button" aria-checked={fast}
           onClick={() => onChange({ fastOpen: !fast })}><i /></button></div>
-      <p>首页空闲时只预加载编辑器代码。悬停或聚焦打开按钮时再准备正文字体，不预读笔记。关闭后下次启动按需加载，减少首页内存占用。</p>
+      <p>首页空闲时预加载编辑器代码和常用正文字体，不预读笔记。关闭后下次启动按需加载，减少首页内存占用。</p>
     </div>
   </div>;
 }
