@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { typeSample, undoSample } = require('./typing-sample.cjs');
 
 const code = Array.from({ length: 4500 }, (_, i) => {
   if (i === 30) return '/* 汇总流域中的观测点';
@@ -187,14 +188,7 @@ async function run() {
       await click('关闭查找');
       await page.keyboard.press('ArrowLeft');
       await page.waitForTimeout(350);
-      const times = [];
-      for (const char of '校订后的样本') {
-        const now = Date.now();
-        await page.keyboard.insertText(char);
-        await page.evaluate(() => new Promise(requestAnimationFrame));
-        times.push(Date.now() - now);
-      }
-      timing.input = [...times].sort((a,b) => a-b)[3];
+      Object.assign(timing, await typeSample(page, editor));
       const save = Date.now();
       await page.keyboard.press('Control+s');
       await page.locator('.save-indicator.saved').waitFor();
@@ -205,7 +199,7 @@ async function run() {
       console.log(JSON.stringify(timing));
       if (process.env.INKSPACE_TIMINGS_ONLY) continue;
       assert.ok(timing.exact && timing.nodes < 5000 && timing.scroll.missed < 3);
-      await page.keyboard.press('Control+z');
+      await undoSample(page, editor, timing.gaps);
       await page.keyboard.press('Control+s');
       await page.locator('.save-indicator.saved').waitFor();
       assert.ok(await fs.readFile(file, 'utf8') === original);

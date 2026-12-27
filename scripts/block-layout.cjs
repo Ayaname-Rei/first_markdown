@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { typeSample, undoSample } = require('./typing-sample.cjs');
 
 const cases = [
   ['paragraph', '长段落', '沿着溪谷向北行走，记录两侧的水位与气温变化。'.repeat(5000)
@@ -112,14 +113,7 @@ async function run() {
       await click('关闭查找');
       await page.keyboard.press('ArrowLeft');
       await page.waitForTimeout(350);
-      const times = [];
-      for (const char of '校订后的样本') {
-        const now = Date.now();
-        await page.keyboard.insertText(char);
-        await page.evaluate(() => new Promise(requestAnimationFrame));
-        times.push(Date.now() - now);
-      }
-      timing.input = [...times].sort((a,b) => a-b)[3];
+      Object.assign(timing, await typeSample(page, editor));
       const save = Date.now();
       await page.keyboard.press('Control+s');
       await page.locator('.save-indicator.saved').waitFor();
@@ -136,7 +130,7 @@ async function run() {
         await page.waitForFunction(() => CSS.highlights.get('code-key')?.size > 0, null, { timeout: 5000 });
       }
       await shot(type + '-edit');
-      await page.keyboard.press('Control+z');
+      await undoSample(page, editor, timing.gaps);
       await page.keyboard.press('Control+s');
       await page.locator('.save-indicator.saved').waitFor();
       assert.ok(await fs.readFile(file, 'utf8') === original, 'exact undo');
