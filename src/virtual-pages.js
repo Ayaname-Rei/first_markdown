@@ -28,14 +28,17 @@ export const PagedMarkdown = Markdown.extend({
   },
 });
 
-function windowState(doc, selection, center, index = pageIndex(doc)) {
+function windowState(doc, selection, center, index = pageIndex(doc), through = center) {
   const shown = livePages(index.pages.length, center, selection);
+  // The viewport can span more pages than the normal scroll buffer, e.g.
+  // a portrait monitor showing short paragraphs at a small type size.
+  for (let i = center + 1; i <= through && i < index.pages.length; i++) shown.add(i);
   const items = [];
   for (const i of shown) {
     const { node, pos } = index.pages[i];
     items.push(Decoration.node(pos, pos + node.nodeSize, { 'data-mounted': 'true' }, { live: true }));
   }
-  return { index, shown, center, decorations: DecorationSet.create(doc, items) };
+  return { index, shown, center, through, decorations: DecorationSet.create(doc, items) };
 }
 
 // Backspace/Delete at a view boundary should join the two paragraphs in a
@@ -110,7 +113,7 @@ export const LayoutPage = Node.create({
       if (!isPaged(state.doc)) return false;
       const next = end ? TextSelection.atEnd(state.doc) : TextSelection.atStart(state.doc);
       const selection = extend ? TextSelection.between(state.selection.$anchor, next.$head) : next;
-      view.dispatch(state.tr.setMeta(windowKey, end ? state.doc.childCount - 1 : 0)
+      view.dispatch(state.tr.setMeta(windowKey, { center: end ? state.doc.childCount - 1 : 0 })
         .setSelection(selection).scrollIntoView());
       return true;
     };
@@ -174,14 +177,16 @@ export const LayoutPage = Node.create({
       state: {
         init: (_, state) => windowState(state.doc, state.selection, 0),
         apply(tr, previous) {
-          const center = tr.getMeta(windowKey);
+          const target = tr.getMeta(windowKey);
           if (tr.docChanged) {
             const old = previous.index.pages[previous.center];
             const mapped = old ? tr.doc.resolve(tr.mapping.map(old.pos)).index(0) : 0;
-            return windowState(tr.doc, tr.selection, Math.min(mapped, tr.doc.childCount - 1));
+            const center = Math.min(mapped, tr.doc.childCount - 1);
+            return windowState(tr.doc, tr.selection, center, undefined, center + previous.through - previous.center);
           }
-          if (center == null && !tr.selectionSet) return previous;
-          return windowState(tr.doc, tr.selection, center ?? previous.center, previous.index);
+          if (!target && !tr.selectionSet) return previous;
+          const { center, through } = target || previous;
+          return windowState(tr.doc, tr.selection, center, previous.index, through);
         },
       },
       props: {
@@ -215,32 +220,34 @@ export function connectPages(editor, viewport) {
     }
     return low;
   }
-  function centerOn(i) {
+  function centerOn(center, through = center) {
     const state = layout();
-    if (!state.index.pages[i] || state.center === i) return;
-    view.dispatch(view.state.tr.setMeta(windowKey, i).setMeta('addToHistory', false));
+    if (!state.index.pages[center] || (state.center === center && through <= state.through)) return;
+    view.dispatch(view.state.tr.setMeta(windowKey, { center, through }).setMeta('addToHistory', false));
   }
   function sync() {
     if (editor.isDestroyed || !layout().index.pages.length || !surface.isConnected) return;
-    const y = viewport.getBoundingClientRect().top + 48;
-    const index = locate(y);
-    const { center } = layout();
-    if (Math.abs(index - center) > (center === 0 ? 0 : 1)) {
+    const bounds = viewport.getBoundingClientRect();
+    const index = locate(bounds.top + 1);
+    const last = locate(bounds.bottom + 80);
+    const { center, shown } = layout();
+    // Test the whole visible range, since the final page and selection
+    // endpoints can be mounted on the far side of an unmounted gap.
+    let missing = false;
+    for (let i = index; i <= last; i++) {
+      if (!shown.has(i)) { missing = true; break; }
+    }
+    if (missing || Math.abs(index - center) > (center === 0 ? 0 : 1)) {
       const before = box(index).getBoundingClientRect().top;
-      centerOn(index);
+      centerOn(index, last);
       const shift = box(index).getBoundingClientRect().top - before;
       if (Math.abs(shift) > 0.5) viewport.scrollTop += shift;
     }
   }
   function resize() {
     if (editor.isDestroyed || !surface.clientWidth || !layout().index.pages.length) return;
-    // Read before changing the spacer heights. A tall window may need a
-    // third page before any scrolling. In that case use the wider window.
-    const atStart = layout().center === 0 && viewport.scrollTop === 0;
-    if (atStart && layout().index.pages.length > 3 &&
-        box(1).getBoundingClientRect().bottom < viewport.getBoundingClientRect().bottom + 80) {
-      centerOn(1);
-    }
+    // Check coverage before writing heights, including height-only resizes.
+    sync();
     const style = getComputedStyle(surface);
     const key = [surface.clientWidth, style.font, style.lineHeight].join('/');
     if (key === storage.key) return;
@@ -253,7 +260,6 @@ export function connectPages(editor, viewport) {
       const height = spacerHeight(node, storage);
       if (box(i).style.height !== height) box(i).style.height = height;
     });
-    if (!atStart) sync();
   }
   const controller = {
     sync,

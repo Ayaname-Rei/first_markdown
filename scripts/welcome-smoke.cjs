@@ -172,6 +172,9 @@ async function run() {
     const editor = page.locator('.editor-content');
     await editor.locator('.page-spacer').first().waitFor({ state: 'attached' });
     assert.ok(await editor.locator('h2').count() < 36);
+    const task = editor.getByRole('checkbox', { name: '复核报告', exact: true }).first();
+    await task.waitFor();
+    assert.equal(await task.isChecked(), false);
     const middle = editor.locator('h2').filter({ hasText: '章节 42' });
     assert.equal(await middle.count(), 0);
     await button('章节 42').click();
@@ -187,6 +190,36 @@ async function run() {
     await press('Control+F4');
     await home.waitFor();
     assert.ok(await fs.readFile(medium, 'utf8') === text);
+
+    // A portrait viewport can span several pages of short paragraphs.
+    // Check the entire visible area, not just the line at its centre.
+    const short = '# 速记\n\n' + Array.from({ length: 150 }, (_, i) => '第 ' + i + ' 段').join('\n\n');
+    await fs.writeFile(medium, short);
+    await button('打开文件').click();
+    await editor.locator('h1').filter({ hasText: '速记' }).waitFor();
+    const blank = await page.evaluate(async () => {
+      const viewport = document.querySelector('.document-content');
+      // Use CSS so this also covers runners with a small virtual screen.
+      viewport.style.flex = 'none';
+      viewport.style.height = '1800px';
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      await document.fonts.ready;
+      const gaps = [];
+      for (const step of [0, .4, .8, 1.2, 1.6, 2, 2.4, 0]) {
+        viewport.scrollTop = step * viewport.clientHeight;
+        await frame(); await frame(); await frame();
+        const bounds = viewport.getBoundingClientRect();
+        for (const spacer of viewport.querySelectorAll('.page-spacer')) {
+          const box = spacer.getBoundingClientRect();
+          if (box.bottom > bounds.top + 2 && box.top < bounds.bottom - 2) gaps.push(step);
+        }
+      }
+      return gaps;
+    });
+    assert.deepEqual(blank, [], 'unrendered pages in a tall viewport');
+    await press('Control+F4');
+    await home.waitFor();
+    assert.ok(await fs.readFile(medium, 'utf8') === short);
     assert.deepEqual(errors, []);
     console.log('Passed home screen, recent search, keyboard, removal, paged editing and undo checks.');
   } finally {
