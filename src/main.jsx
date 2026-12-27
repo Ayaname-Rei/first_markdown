@@ -426,8 +426,11 @@ function App({ initialPreferences, startupError }) {
   const saveAsActiveRef = useRef(false);
 
   const activeMarkdown = activeDocument?.content || '';
-  // A deferred value from a different file must not reach the new editor.
-  const deferredDocument = useDeferredValue(activeDocument);
+  // The deferred snapshot is optional. React may keep the previous render
+  // after closing a file. Let it release the body, including unsaved edits
+  // that were flushed just before switching back to the home screen.
+  const snapshot = useMemo(() => activeDocument && new WeakRef(activeDocument), [activeDocument]);
+  const deferredDocument = useDeferredValue(snapshot)?.deref();
   const deferredMarkdown = deferredDocument?.session === activeDocument?.session && !activeDocument?.large
     ? deferredDocument?.content || '' : activeMarkdown;
   const activeView = effectiveDocumentView(activeDocument, preferences);
@@ -513,7 +516,10 @@ function App({ initialPreferences, startupError }) {
       CodeFeatures.configure({ enableTabIndentation: true, tabSize: 2, onEdit: setDiagramDraft }),
       WindowListItem,
       NoteTasks,
-      WindowTaskItem.configure({ nested: true }),
+      WindowTaskItem.configure({
+        nested: true,
+        a11y: { checkboxLabel: node => node.firstChild?.textContent || '未命名任务' },
+      }),
       NoteTable.configure({ resizable: false, renderWrapper: true }),
       WindowTableRow,
       TableHeader,

@@ -194,6 +194,13 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
 .recent-open strong { font-size: 14px; font-weight: 550; }
 /* Clip the start of long paths so same-named notes show their containing folder. */
 .recent-open small { direction: rtl; color: var(--subtle); font-size: 12px; }
+/* Shorten the surrounding path first so a matching parent stays in view. */
+.recent-open :is(strong, bdi):has(> mark) { display: flex; }
+.recent-open :is(strong, bdi) > span { overflow: hidden; text-overflow: ellipsis; }
+.recent-open mark {
+  flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  color: var(--ink); background: color-mix(in srgb, var(--accent) 22%, var(--paper)); border-radius: 3px;
+}
 .recent-remove { color: var(--subtle); }
 .welcome-screen footer, .welcome-screen footer span, .welcome-screen footer button { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .welcome-screen footer { grid-area: 3 / 1 / 4 / 3; color: var(--subtle); }
@@ -517,6 +524,11 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
 .editor-content ul[data-type="taskList"] { padding-left: 0; list-style: none; }
 .editor-content ul[data-type="taskList"] li { display: flex; gap: 8px; align-items: flex-start; }
 .editor-content ul[data-type="taskList"] li > div > p { margin: 0; }
+:is(.editor-content, .editor-content > .page-panel) > ul[data-type="taskList"] > li.short-task {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1lh;
+  overflow-clip-margin: 4px;
+}
 .editor-content ul[data-type="taskList"] li > label { flex: none; display: inline-flex; align-items: center; height: 1lh; }
 .editor-content ul[data-type="taskList"] input { cursor: pointer; }
 .editor-content .is-editor-empty:first-child::before { height: 0; float: left; color: var(--subtle); content: attr(data-placeholder); pointer-events: none; }

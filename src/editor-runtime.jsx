@@ -1,4 +1,7 @@
 import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { Schema } from '@tiptap/pm/model';
+import { EditorState } from '@tiptap/pm/state';
+import { history } from '@tiptap/pm/history';
 import { ListItem } from '@tiptap/extension-list';
 import { createContentComponent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -23,11 +26,25 @@ const WindowParagraph = windowedChild(ImageParagraph);
 const WindowListItem = windowedChild(ListItem);
 const WindowTableRow = windowedChild(TableRow);
 
+// prosemirror-history 1.5 caches the last edited state's plugin array,
+// which includes closures pointing back to the whole editor. Replace that
+// reference with the plugins of a tiny detached state on final teardown.
+// Never dispatch to a real editor or reuse a document's schema here.
+let emptyHistory;
+function releaseHistoryCache() {
+  emptyHistory ??= EditorState.create({
+    schema: new Schema({ nodes: { doc: { content: 'text*' }, text: {} } }),
+    plugins: [history()],
+  });
+  emptyHistory.apply(emptyHistory.tr.insertText(' '));
+}
+
 // Give React node views (formulas) their portal store before Tiptap creates
 // the view. The desktop editor can then attach the original DOM, without
 // EditorContent reinstalling every node view and discarding the first tree.
 function prepareRichView({ editor }) {
   editor.contentComponent = createContentComponent();
+  editor.on('destroy', releaseHistoryCache);
 }
 
 function RichContent({ editor, ...handlers }) {

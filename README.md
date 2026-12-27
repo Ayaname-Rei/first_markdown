@@ -7,8 +7,8 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 
 前往 [Releases](https://github.com/Ayaname-Rei/first_markdown/releases/latest) 下载以下任一文件：
 
-- `Inkspace-0.2.10-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
-- `Inkspace-0.2.10-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
+- `Inkspace-0.2.11-setup.exe`：推荐。以管理员权限安装后会注册 `.md` 和 `.markdown` 文件类型，可在 Windows 的“默认应用”中将 Inkspace 设为默认编辑器。
+- `Inkspace-0.2.11-portable.exe`：无需安装，下载后可直接运行；便携版不修改系统默认应用设置。
 
 当前发行版适用于 Windows 10/11 64 位系统。程序未进行代码签名，Windows SmartScreen 首次运行时可能显示发布者未知的提示；确认下载来源为本仓库后，可在“更多信息”中选择“仍要运行”。
 
@@ -37,7 +37,7 @@ Inkspace 是一款 Windows 桌面 Markdown 编辑器。它以本地文件或文�
 
 首页分别列出最近单独打开的文件和最近使用的文件夹。单击记录或按回车会重新读取磁盘内容。按 ↑、↓、Home 或 End 可在列表中移动。遇到同名文档，可查看名称下方的目录，或悬停查看完整路径。
 
-在首页按 `Ctrl+Shift+F` 聚焦最近记录搜索栏。输入名称或路径即可同时筛选文件和文件夹，多个关键词用空格分隔。按回车打开第一项，方向键选择其他结果，按 Esc 清空筛选。此快捷键跟随设置中的“搜索文件”自定义键位。
+在首页按 `Ctrl+Shift+F` 聚焦最近记录搜索栏。输入名称或路径即可同时筛选文件和文件夹，多个关键词用空格分隔。文件名和目录中的匹配文字会高亮，长路径会优先展示命中位置。按回车打开第一项，方向键选择其他结果，按 Esc 清空筛选。此快捷键跟随设置中的“搜索文件”自定义键位。
 
 两类记录各保留最近 8 条，路径以明文保存在本机应用数据目录的 `preferences.json` 中。首页不会在后台读取这些文件。点击记录旁的 × 可移除该条路径，原文件、文件夹和历史版本均保留。若文件已移动，请重新选择。
 
@@ -183,7 +183,7 @@ npm run desktop
 
 运行 `npm run benchmark` 可测量首页与文档启动耗时、打开和返回时的私有内存。详见[测试方法与结果](docs/PERFORMANCE.md)。
 
-构建后运行 `npm run test:idle` 可分别检查首次进入首页、从图表文档返回首页后的内存与后台活动。
+构建后运行 `npm run test:idle` 可检查首次进入首页、从图表文档返回首页后的内存与后台活动，并验证关闭大文件和编辑过的笔记后正文能被回收。
 
 运行 `npm run test:ui` 可构建应用并在临时工作区执行 Electron 界面回归测试。测试使用临时目录替代系统文件选择结果，实际读写文档及图片，检查内容保留、撤销、保存冲突、导航、查找、重启后恢复版本、图片尺寸、图表与代码渲染、快捷键冲突、独立备份、图谱、主题和导出。前两个长文测试默认各生成 4,200 段正文，虚拟滚动测试默认使用 12,000 段。这三项测试可用环境变量 `INKSPACE_BLOCKS` 调整段落数。
 
@@ -200,7 +200,7 @@ npm run desktop
 npm run dist:win
 ```
 
-生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.10-setup.exe` 和便携版 `Inkspace-0.2.10-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
+生成的文件位于 `release/`，包括安装版 `Inkspace-0.2.11-setup.exe` 和便携版 `Inkspace-0.2.11-portable.exe`。安装版会注册 Markdown 文件类型；Windows 会保留用户对默认应用的最终选择，可在应用菜单“文件 → 设置 Markdown 默认应用”中打开系统设置确认。该目录被 Git 忽略，正式发行文件应通过 GitHub Releases 分发。
 
 ## 第三方声明
 

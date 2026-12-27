@@ -1,6 +1,7 @@
 import { useShortcuts } from './shortcuts';
 import React, { useState } from 'react';
 import { filterOptions } from './ui-utils';
+import { findInText } from './find';
 import { useResolvedTheme } from './appearance';
 import { ArrowUpRight, FilePlus2, FileText, Folder, FolderOpen, Search, Moon, Settings2, ShieldCheck, Sun, X } from 'lucide-react';
 
@@ -40,6 +41,23 @@ function navigateRecents(event) {
   buttons[next[event.key]].focus();
 }
 
+// Match across the directory/name boundary before splitting the two lines.
+// Normalized slashes have the same offsets as the original Windows path.
+function highlightPath(path, matches, start, end) {
+  const pieces = [];
+  let cursor = start;
+  for (const { from, to } of matches) {
+    if (from >= end || to <= cursor) continue;
+    if (from > cursor) pieces.push(<span key={cursor}>{path.slice(cursor, from)}</span>);
+    const left = Math.max(cursor, from);
+    cursor = Math.min(to, end);
+    pieces.push(<mark key={left}>{path.slice(left, cursor)}</mark>);
+  }
+  if (!pieces.length) return path.slice(start, end);
+  if (cursor < end) pieces.push(<span key={cursor}>{path.slice(cursor, end)}</span>);
+  return pieces;
+}
+
 function RecentItems({ files = [], folders, onOpenFile, onOpenFolder, onForget, searchRef }) {
   const shortcuts = useShortcuts();
   const [filter, setFilter] = useState('file');
@@ -47,11 +65,13 @@ function RecentItems({ files = [], folders, onOpenFile, onOpenFolder, onForget, 
   if (!files.length && !folders.length) return null;
   const both = files.length > 0 && folders.length > 0;
   const showFiles = both ? filter === 'file' : files.length > 0;
-  const searching = Boolean(query.trim());
+  const search = query.trim().replaceAll('\\', '/');
+  const searching = Boolean(search);
+  const terms = searching ? [...new Set(search.split(/\s+/))] : [];
   const documents = files.map(path => ({ path, kind: 'file', label: path.replaceAll('\\', '/'), detail: '文件' }));
   const directories = folders.map(path => ({ path, kind: 'folder', label: path.replaceAll('\\', '/'), detail: '文件夹' }));
   const items = searching
-    ? filterOptions([...documents, ...directories], query.replaceAll('\\', '/'))
+    ? filterOptions([...documents, ...directories], search)
     : showFiles ? documents : directories;
   const open = ({ path, kind }) => kind === 'file' ? onOpenFile(path) : onOpenFolder(path);
   const label = searching ? '搜索结果' : showFiles ? '最近打开的文件' : '最近打开的文件夹';
@@ -102,13 +122,14 @@ function RecentItems({ files = [], folders, onOpenFile, onOpenFolder, onForget, 
         {items.map(item => {
           const { path, kind, detail } = item;
           const Icon = kind === 'file' ? FileText : Folder;
-          const start = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
-          const name = path.slice(start) || path;
+          const split = item.label.lastIndexOf('/') + 1;
+          const start = split === path.length ? 0 : split;
+          const matches = terms.flatMap(term => findInText(item.label, term)).sort((a, b) => a.from - b.from);
           return <li key={path}>
             <button type="button" className="recent-open" title={path} aria-label={'打开' + detail + ' ' + path} onClick={() => open(item)}>
               <Icon size={18} />
-              <span><strong>{name}</strong>
-                {name !== path && <small><bdi dir="ltr">{path.slice(0, start)}</bdi></small>}
+              <span><strong>{highlightPath(path, matches, start, path.length)}</strong>
+                {start > 0 && <small><bdi dir="ltr">{highlightPath(path, matches, 0, start)}</bdi></small>}
               </span>
             </button>
             <button type="button" className="top-icon recent-remove" aria-label={'从最近记录移除 ' + path}

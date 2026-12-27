@@ -8,7 +8,7 @@ const path = require('node:path');
 async function run() {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-home-')));
   const profile = path.join(temp, 'profile');
-  const folders = ['旅行', '阅读'].map(name => path.join(temp, name, '笔记'));
+  const folders = ['旅行', '阅读'].map(name => path.join(temp, '沿途记录'.repeat(9), name, '笔记'));
   const files = folders.map(folder => path.join(folder, '清单.md'));
   const notes = ['# 行李清单', '# 书单'];
   let app;
@@ -76,13 +76,25 @@ async function run() {
     await press('Enter');
     await query.fill('旅行/笔记');
     assert.equal(await entries.count(), 2);
+    assert.deepEqual(await entries.first().locator('small mark').allTextContents(), ['旅行' + path.sep + '笔记']);
+    assert.deepEqual(await entries.last().locator('small mark').allTextContents(), ['旅行' + path.sep]);
+    assert.deepEqual(await entries.last().locator('strong mark').allTextContents(), ['笔记']);
     await shot('home-filter');
     await press('ArrowUp');
     assert.equal(await focus(), folders[0]);
     await press('Escape');
     assert.equal(await query.inputValue(), '');
+    assert.equal(await entries.locator('mark').count(), 0);
+    await query.fill('inkspace-home-');
+    assert.ok(await entries.first().locator('small mark').evaluate(mark => {
+      const row = mark.closest('small').getBoundingClientRect();
+      const rect = mark.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= row.left - 1 && rect.right <= row.right + 1;
+    }), 'a matching ancestor should stay visible on long paths');
     await query.fill('阅读 清单.MD');
     assert.equal(await entries.count(), 1);
+    assert.deepEqual(await entries.locator('small mark').allTextContents(), ['阅读']);
+    assert.deepEqual(await entries.locator('strong mark').allTextContents(), ['清单.md']);
     await press('Enter');
     await back('书单');
 

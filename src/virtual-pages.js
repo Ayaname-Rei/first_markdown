@@ -224,7 +224,8 @@ export function connectPages(editor, viewport) {
     if (editor.isDestroyed || !layout().index.pages.length || !surface.isConnected) return;
     const y = viewport.getBoundingClientRect().top + 48;
     const index = locate(y);
-    if (Math.abs(index - layout().center) > 1) {
+    const { center } = layout();
+    if (Math.abs(index - center) > (center === 0 ? 0 : 1)) {
       const before = box(index).getBoundingClientRect().top;
       centerOn(index);
       const shift = box(index).getBoundingClientRect().top - before;
@@ -233,6 +234,13 @@ export function connectPages(editor, viewport) {
   }
   function resize() {
     if (editor.isDestroyed || !surface.clientWidth || !layout().index.pages.length) return;
+    // Read before changing the spacer heights. A tall window may need a
+    // third page before any scrolling. In that case use the wider window.
+    const atStart = layout().center === 0 && viewport.scrollTop === 0;
+    if (atStart && layout().index.pages.length > 3 &&
+        box(1).getBoundingClientRect().bottom < viewport.getBoundingClientRect().bottom + 80) {
+      centerOn(1);
+    }
     const style = getComputedStyle(surface);
     const key = [surface.clientWidth, style.font, style.lineHeight].join('/');
     if (key === storage.key) return;
@@ -241,9 +249,11 @@ export function connectPages(editor, viewport) {
     storage.line = parseFloat(style.lineHeight) / font || 1.85;
     storage.columns = Math.max(5, Math.floor(surface.clientWidth / font));
     layout().index.pages.forEach(({ node }, i) => {
-      if (!layout().shown.has(i)) box(i).style.height = spacerHeight(node, storage);
+      if (layout().shown.has(i)) return;
+      const height = spacerHeight(node, storage);
+      if (box(i).style.height !== height) box(i).style.height = height;
     });
-    sync();
+    if (!atStart) sync();
   }
   const controller = {
     sync,
@@ -299,6 +309,7 @@ export function connectPages(editor, viewport) {
   const observer = new ResizeObserver(resize);
   // ResizeObserver runs before paint, after the editor has its final width.
   observer.observe(surface);
+  observer.observe(viewport);
   return () => {
     controllers.delete(surface);
     observer.disconnect();

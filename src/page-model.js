@@ -106,7 +106,9 @@ export function livePages(count, center, selection) {
   function add(index, radius) {
     for (let i = Math.max(0, index - radius); i <= Math.min(count - 1, index + radius); i++) result.add(i);
   }
-  add(center, 2);
+  // The opening view has no preceding page. Mount the next page and
+  // expand the window as soon as the reader approaches it.
+  add(center, center === 0 ? 1 : 2);
   add(selection.$anchor.index(0), 1);
   add(selection.$head.index(0), 1);
   add(0, 0);

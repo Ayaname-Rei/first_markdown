@@ -70,7 +70,9 @@ test('medium notes keep a bounded initial view and the full editable block order
   const blocks = json.content.slice(0, pageThreshold);
   const note = schema.nodeFromJSON({ type: 'doc', content: packBlocks(blocks) });
   const first = livePages(note.childCount, 0, TextSelection.atStart(note));
-  assert.ok(first.has(0) && first.has(note.childCount - 1));
+  assert.deepEqual([...first], [0, 1, note.childCount - 1]);
+  const next = livePages(note.childCount, 1, TextSelection.atStart(note));
+  assert.ok(next.has(2) && next.has(3) && next.has(note.childCount - 1));
   assert.ok([...first].reduce((sum, i) => sum + note.child(i).childCount, 0) <= pageThreshold / 2);
   assert.deepEqual(flatBlocks(note).toJSON(), schema.nodeFromJSON({ type: 'doc', content: blocks }).content.toJSON());
 });

@@ -10,10 +10,12 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
 const runs = Number(process.env.INKSPACE_BENCH_RUNS || 7);
+const sections = Number(process.env.INKSPACE_BENCH_SECTIONS || 48);
+assert.ok(Number.isSafeInteger(sections) && sections > 0 && sections <= 500, 'Use 1–500 sections for rich editing');
 const idleMs = 1000;
 const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
 const title = '溪谷观察笔记';
-const note = '# ' + title + '\n\n' + Array.from({ length: 48 }, (_, i) =>
+const note = '# ' + title + '\n\n' + Array.from({ length: sections }, (_, i) =>
   '## 第 ' + (i + 1) + ' 天 · 样本记录\n\n' +
   '沿溪向北，记录两岸植被与水位变化。**样本 ' + (i + 1) + '** 的坐标和温度已归档，返程时沿原路检查标记点。\n\n' +
   '- [x] 整理当天的照片\n- [ ] 核对相机时间和路线图\n\n').join('');
@@ -122,7 +124,7 @@ async function run() {
     }
     const report = JSON.stringify({
       platform: process.platform, arch: process.arch, electron: require('electron/package.json').version,
-      entry: html.match(/src="([^"]+\.js)"/)?.[1], flags, noteBytes: Buffer.byteLength(note),
+      entry: html.match(/src="([^"]+\.js)"/)?.[1], flags, sections, noteBytes: Buffer.byteLength(note),
       idleMs, runs, warmUps: 1, median: medians(samples), samples,
     }, null, 2);
     // Electron may download its binary on first use and log to stdout.

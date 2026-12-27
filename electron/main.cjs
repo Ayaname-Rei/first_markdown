@@ -152,9 +152,7 @@ async function openVaultDialog() {
   });
 
   if (result.canceled || !result.filePaths[0]) return null;
-  const rootPath = await grantFolder(result.filePaths[0]);
-  await rememberRecent('recentVaults', rootPath);
-  return getVault(rootPath);
+  return enterVault(result.filePaths[0]);
 }
 
 async function openRecentVault(rootPath) {
@@ -163,9 +161,14 @@ async function openRecentVault(rootPath) {
   if (!recentVaults.includes(rootPath) || await fs.realpath(rootPath) !== rootPath) {
     throw new Error('请重新选择此文件夹。');
   }
+  return enterVault(rootPath);
+}
+
+async function enterVault(rootPath) {
   const root = await grantFolder(rootPath);
-  await rememberRecent('recentVaults', root);
-  return getVault(root);
+  // Directory enumeration and saving the shortcut are independent after authorization.
+  const [vault] = await Promise.all([getVault(root), rememberRecent('recentVaults', root)]);
+  return vault;
 }
 
 async function newDocumentDialog() {

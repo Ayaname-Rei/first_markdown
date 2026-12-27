@@ -43,6 +43,14 @@ export function windowedChild(extension) {
   return extension.extend({ addNodeView: () => childView });
 }
 
+// Only give single-line candidates an estimated height. Rich content,
+// longer notes and nested lists still need a full layout to scroll accurately.
+function shortTask(node) {
+  const paragraph = node.firstChild;
+  return node.childCount === 1 && paragraph.type.name === 'paragraph' && paragraph.childCount === 1 &&
+    paragraph.firstChild.isText && !paragraph.firstChild.marks.length && paragraph.content.size <= 18;
+}
+
 export const WindowTaskItem = TaskItem.extend({
   addNodeView() {
     const render = this.parent();
@@ -50,7 +58,12 @@ export const WindowTaskItem = TaskItem.extend({
       if (collapsed(props.innerDecorations)) return childView(props);
       const task = render(props);
       const update = task.update;
-      task.update = (node, outer, inner) => !collapsed(inner) && update(node, outer, inner);
+      task.dom.classList.toggle('short-task', shortTask(props.node));
+      task.update = (node, outer, inner) => {
+        if (collapsed(inner) || !update(node, outer, inner)) return false;
+        task.dom.classList.toggle('short-task', shortTask(node));
+        return true;
+      };
       return task;
     };
   },
