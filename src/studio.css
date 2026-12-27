@@ -249,6 +249,13 @@
   margin-top: 10px; padding: 6px 9px; border-radius: 6px; width: 100%; font-size: 13px;
   background: var(--paper); border: 1px solid var(--line-strong); color: var(--ink);
 }
+.table-shortcuts { display: flex; gap: 6px; margin: 0 0 10px; }
+.reading-bar .table-shortcuts button {
+  flex: 1; min-height: 28px; color: var(--accent); background: var(--accent-soft);
+  border: 1px solid transparent; font-size: 12px;
+}
+.reading-bar .table-shortcuts button:hover { border-color: var(--accent); }
+.editor-content .scroll-row { cursor: text; user-select: none; }
 .block-popover small { color: var(--subtle); }
 .block-popover:has([aria-invalid="true"]) small { color: var(--danger); }
 @media (max-width: 1110px) {

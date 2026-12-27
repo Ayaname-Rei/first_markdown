@@ -1,7 +1,7 @@
 import hljs from 'highlight.js/lib/core';
 import { registerLanguages, languageName } from './highlight.js';
 
-export const syntaxNames = ['key', 'name', 'string', 'number', 'comment'];
+export { syntaxNames, visitTokens } from './syntax-common.js';
 const scopes = [
   'keyword selector-tag meta doctag section',
   'title name built_in attr attribute type selector-class',
@@ -55,19 +55,4 @@ export function syntaxTokens(text, info) {
   const result = engine.highlight(text, { language, ignoreIllegals: true });
   if (result.errorRaised || result._emitter?.offset !== text.length) throw new Error('Incomplete code tokenization');
   return Uint32Array.from(result._emitter.data);
-}
-
-// Clip a token spanning a hidden region instead of retokenizing the visible
-// suffix without the preceding comment/string opener.
-export function visitTokens(data, start, end, visit) {
-  let left = 0;
-  let right = data.length / 3;
-  while (left < right) {
-    const mid = (left + right) >> 1;
-    if (data[mid * 3 + 1] <= start) left = mid + 1;
-    else right = mid;
-  }
-  for (let i = left * 3; i < data.length && data[i] < end; i += 3) {
-    visit(Math.max(data[i], start), Math.min(data[i + 1], end), data[i + 2]);
-  }
 }

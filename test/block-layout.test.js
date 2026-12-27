@@ -9,6 +9,7 @@ import { blockIndex, findBlocks, hiddenParts, partAt, positionFor, safeBoundary 
 import { packBlocks } from '../src/page-model.js';
 import { LongDocument, LayoutPage } from '../src/virtual-pages.js';
 import { NoteTable, richSnapshot } from '../src/rich-markdown.js';
+import { plainRow, visibleRows } from '../src/table-scroll.js';
 import { editTableSource } from '../src/table-source.js';
 
 const extensions = [StarterKit.configure({ document: false }), LongDocument, LayoutPage, NoteTable, TableRow, TableCell, TableHeader];
@@ -78,4 +79,18 @@ test('incremental table save preserves header syntax and escapes a newly typed p
   const saved = String(richSnapshot(next, manager, { doc, text }));
   assert.ok(saved.includes('\\|'));
   assert.ok(parse(saved).eq(next));
+});
+
+test('the scroll window stays inside the gap and is bounded by the viewport', () => {
+  assert.deepEqual(visibleRows(50, 100000, 40000, 800, 40), { first: 1045, last: 1075 });
+  assert.deepEqual(visibleRows(50, 105, -100, 800, 40), { first: 50, last: 73 });
+  assert.deepEqual(visibleRows(50, 105, 2000, 800, 40), { first: 95, last: 105 });
+  assert.equal(visibleRows(50, 105, 5000, 800, 40), null);
+});
+
+test('temporary cells preserve text and alignment and reject complex or wrapping content', () => {
+  const table = parse('| 编号 | 结果 |\n| ---: | :---: |\n| 1200 | 溪谷 1200 |\n| 2 | **复核** |\n| 3 | |').firstChild;
+  assert.deepEqual(plainRow(table.child(1), 8), [{ text: '1200', align: 'right' }, { text: '溪谷 1200', align: 'center' }]);
+  assert.equal(plainRow(table.child(1), 4), undefined);
+  for (const i of [0, 2, 3]) assert.equal(plainRow(table.child(i), 20), undefined);
 });

@@ -42,6 +42,10 @@ export function BlockJump({ editor }) {
   const total = info.count.toLocaleString('zh-CN');
   const target = info.heights ? name + '序号' : info.type === 'table' ? '表格行号' : info.lines ? '代码行号' : '段内字符位置';
   const table = info.type === 'table';
+  function go(number) {
+    setDraft(null);
+    jumpInBlock(editor, block, number, column);
+  }
   function close() {
     setDraft(null);
     trigger.current.focus();
@@ -63,9 +67,7 @@ export function BlockJump({ editor }) {
     </button>
     {open && <form className="paragraph-popover block-popover" onSubmit={event => {
       event.preventDefault();
-      if (!valid) return;
-      setDraft(null);
-      jumpInBlock(editor, block, +draft, column);
+      if (valid) go(+draft);
     }}>
       <header><strong>{info.heights ? '定位' + name : table ? '定位单元格' : info.lines ? '跳转到代码行' : '定位段内字符'}</strong>
         <button type="button" aria-label="关闭块内定位" onClick={close}><X size={15} /></button></header>
@@ -79,6 +81,11 @@ export function BlockJump({ editor }) {
       <label>第<input ref={input} inputMode="numeric" aria-label={target}
         value={draft} aria-invalid={!valid} onChange={e => setDraft(e.target.value.replace(/[^0-9]/g, ''))} />
         {unit}<button type="submit" disabled={!valid}>前往</button></label>
+      {table && <div className="table-shortcuts" role="group" aria-label="按所选列快速定位">
+        <button type="button" onClick={() => go(1)}>表头</button>
+        <button type="button" onClick={() => go(Math.ceil(info.count / 2))}>中间行</button>
+        <button type="button" onClick={() => go(info.count)}>末行</button>
+      </div>}
       <small aria-live="polite">{!valid ? '请输入 1 至 ' + total + ' 的整数。'
         : info.heights ? '共 ' + total + ' ' + unit + '，按出现顺序从 1 开始。' : table ? '共 ' + total + ' 行，表头为第 1 行。' : info.lines ? '共 ' + total + ' 行，围栏不计入行号。'
           : '共 ' + total + ' 个位置，按 UTF-16 计数。'}</small>

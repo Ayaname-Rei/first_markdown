@@ -5,8 +5,10 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { blockIndex, findBlocks, hiddenParts, partAt, positionFor } from './block-index.js';
 import { codePainter, scrollSyntax } from './code-paint.js';
 import { pageController } from './virtual-pages.js';
+import { tableScroll } from './table-scroll.js';
 
 const key = new PluginKey('blockLayout');
+const tableWindows = new WeakMap();
 
 export function blockLayout(editor) {
   return editor && !editor.isDestroyed ? key.getState(editor.state) : undefined;
@@ -269,23 +271,35 @@ export function jumpInBlock(editor, block, number, column) {
   pane.scrollTop += cursor.top - box.top - box.height * .32;
 }
 
-export function syncBlocks(editor, pane) {
+export function syncBlocks(editor, pane, scrolling = false) {
   const state = blockLayout(editor);
   if (!state?.blocks.length || editor.view.composing) return;
   const view = editor.view;
   scrollSyntax(view);
   const bounds = pane.getBoundingClientRect();
+  const preview = tableWindows.get(view);
+  if (preview?.active) {
+    if (!scrolling || preview.update(bounds)) return;
+    preview.clear();
+  }
   const shifts = new Map();
+  let target;
   for (const gap of view.dom.querySelectorAll('.block-gap')) {
     const rect = gap.getBoundingClientRect();
     if (!rect.height || rect.bottom < bounds.top - 440 || rect.top > bounds.bottom + 440) continue;
     const { start, end, block } = gap.dataset;
     const fraction = Math.max(0, Math.min(.999, (bounds.top + bounds.height / 2 - rect.top) / rect.height));
-    const heights = state.blocks.find(b => b.pos === +block)?.info.heights;
+    const entry = state.blocks.find(b => b.pos === +block);
+    if (scrolling && entry?.info.type === 'table') {
+      if (rect.top >= bounds.bottom || rect.bottom <= bounds.top) continue;
+      target = { gap, node: entry.node };
+    }
+    const heights = entry?.info.heights;
     shifts.set(+block, heights ? partAt(heights, heights[start] + (heights[end] - heights[start]) * fraction)
       : +start + Math.floor((end - start) * fraction));
   }
   if (!shifts.size) return;
+  if (target && shifts.size === 1 && preview?.startAt(target.gap, target.node, bounds)) return;
   // Wrapped cells can be taller than a collapsed row. Keep the visible row
   // in place as the set of rows above it changes.
   const row = document.elementFromPoint(bounds.left + bounds.width / 2,
@@ -300,7 +314,10 @@ export function syncBlocks(editor, pane) {
 
 export function watchBlocks(editor, pane) {
   if (!editor || editor.isDestroyed || !pane) return;
-  const surface = editor.view.dom;
+  const view = editor.view;
+  const surface = view.dom;
+  const preview = tableScroll(editor, pane, () => syncBlocks(editor, pane));
+  tableWindows.set(view, preview);
   const resize = new ResizeObserver(() => {
     if (!blockLayout(editor)?.blocks.length || !surface.clientWidth) return;
     const columns = Math.max(8, Math.floor(surface.clientWidth / parseFloat(getComputedStyle(surface).fontSize)));
@@ -308,5 +325,9 @@ export function watchBlocks(editor, pane) {
     syncBlocks(editor, pane);
   });
   resize.observe(surface);
-  return () => resize.disconnect();
+  return () => {
+    resize.disconnect();
+    preview.destroy();
+    tableWindows.delete(view);
+  };
 }

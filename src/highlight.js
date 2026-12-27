@@ -1,3 +1,4 @@
+import { languageName } from './syntax-common.js';
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
 import typescript from 'highlight.js/lib/languages/typescript';
@@ -28,10 +29,7 @@ export function registerLanguages(core) {
 // Token workers register their own instance with a custom emitter.
 let initialized = false;
 
-export function languageName(value) {
-  const name = value?.trim().split(/\s+/)[0].toLowerCase();
-  return /^[a-z0-9_#+.-]{1,40}$/.test(name || '') ? name : '';
-}
+export { languageName };
 
 export function highlightCode(text, info) {
   const language = languageName(info);

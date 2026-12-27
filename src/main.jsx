@@ -480,16 +480,24 @@ function App({ initialPreferences, startupError }) {
   // Leave startup and immediate opens alone. Low-memory mode loads on demand.
   useEffect(() => {
     if (vault || editorRuntime || preferences.fastOpen === false) return;
-    return warmOnVisibleHome(() => {
-      if (!vaultRef.current && !editorRuntime) prepareDocumentFont();
+    let cancelled = false;
+    let cancelIdle = warmOnVisibleHome(async () => {
+      if (vaultRef.current || editorRuntime) return;
+      await prepareDocumentFont();
+      // Drop transient resource buffers once, keeping the evaluated module
+      // and loaded FontFace. Do not interrupt a picker or a document open.
+      if (cancelled || vaultRef.current || openingRef.current) return;
+      cancelIdle = warmOnVisibleHome(() => {
+        if (!vaultRef.current && !openingRef.current) desktop.releasePageCache();
+      });
     });
+    return () => { cancelled = true; cancelIdle(); };
   }, [vault, preferences.fastOpen, preferences.font]);
 
   function prepareDocumentFont() {
-    if (!editorRuntime) void loadEditor().catch(() => {});
-    if (!vaultRef.current && preferences.font !== 'serif') {
-      document.fonts?.load('16px "Inkspace Sans"').catch(() => {});
-    }
+    const font = !vaultRef.current && preferences.font !== 'serif'
+      ? document.fonts?.load('16px "Inkspace Sans"') : undefined;
+    return Promise.allSettled([loadEditor(), font]);
   }
 
   // Keep the preferred editing mode independent of rich-text pagination.
@@ -661,7 +669,7 @@ function App({ initialPreferences, startupError }) {
 
   function trackReadingPosition(event) {
     const viewport = event.target;
-    if (mode === 'live' && viewport === contentRef.current) syncBlocks(editor, viewport);
+    if (mode === 'live' && viewport === contentRef.current) syncBlocks(editor, viewport, true);
     const pages = paged && mode === 'live' && viewport === contentRef.current && pageController(editor?.view.dom);
     if (pages) {
       pages.sync();

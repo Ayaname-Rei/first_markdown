@@ -1,4 +1,4 @@
-"""Regenerate the offline first-load face with python3 and fonttools."""
+"""Regenerate the offline first-load face with python3, fonttools and Brotli."""
 from pathlib import Path
 
 from fontTools import subset
@@ -30,4 +30,5 @@ renamed = {
 for entry in names.names:
     if entry.nameID in renamed:
         entry.string = renamed[entry.nameID].encode(entry.getEncoding())
-font.save(fonts / 'InkspaceSans.ttf')
+font.flavor = 'woff2'
+font.save(fonts / 'InkspaceSans.woff2')

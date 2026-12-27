@@ -4,14 +4,16 @@ import { nearViewport } from './near-viewport';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { blockIndex } from './block-index';
-import { colorRanges, languageName } from './highlight';
+import { languageName } from './syntax-common.js';
 import { displayDiagram } from './diagrams';
 
 const key = new PluginKey('codeColors');
 const ranges = new WeakMap();
+let colorRanges;
 
 function decorations(doc, edit) {
   const items = [];
+  let needsColors = false;
   doc.descendants((node, pos) => {
     if (node.isTextblock && node.type.name !== 'codeBlock') return false;
     if (node.type.name !== 'codeBlock') return;
@@ -43,6 +45,10 @@ function decorations(doc, edit) {
       }, stopEvent: () => true }));
     } else {
       if (blockIndex(node)) return false;
+      if (!colorRanges) {
+        needsColors = true;
+        return false;
+      }
       if (!ranges.has(node)) ranges.set(node, colorRanges(node.textContent, language));
       for (const { from, to, name } of ranges.get(node)) {
         items.push(Decoration.inline(pos + 1 + from, pos + 1 + to, { class: name }));
@@ -50,7 +56,26 @@ function decorations(doc, edit) {
     }
     return false;
   });
-  return DecorationSet.create(doc, items);
+  return { needsColors, decorations: DecorationSet.create(doc, items) };
+}
+
+// Avoid keeping the language grammars on the home screen. A large block
+// uses its own worker and a Mermaid diagram does not need these grammars.
+function watchColors(view) {
+  let loading = false, disposed = false;
+  function update() {
+    if (loading || !key.getState(view.state)?.needsColors) return;
+    loading = true;
+    import('./highlight.js').then(module => {
+      loading = false;
+      colorRanges = module.colorRanges;
+      if (!disposed && key.getState(view.state)?.needsColors) {
+        view.dispatch(view.state.tr.setMeta(key, true).setMeta('addToHistory', false));
+      }
+    }, () => { loading = false; });
+  }
+  update();
+  return { update, destroy() { disposed = true; } };
 }
 
 // Tiptap's default serializer always writes three backticks, which can
@@ -84,6 +109,7 @@ export const CodeFeatures = CodeBlock.extend({
       state: {
         init: (_, state) => render(state.doc),
         apply(tr, previous) {
+          if (tr.getMeta(key)) return render(tr.doc);
           if (!tr.docChanged) return previous;
           // A plain edit inside a single prose block can only shift code
           // positions. Remap the existing decorations without retokenizing.
@@ -92,13 +118,14 @@ export const CodeFeatures = CodeBlock.extend({
             const from = tr.before.resolve(step.from);
             if (from.parent.isTextblock && !from.parent.type.spec.code && step.to <= from.end()
               && (!step.slice.size || (step.slice.content.childCount === 1 && step.slice.content.firstChild.isText))) {
-              return previous.map(tr.mapping, tr.doc);
+              return { ...previous, decorations: previous.decorations.map(tr.mapping, tr.doc) };
             }
           }
           return render(tr.doc);
         },
       },
-      props: { decorations: (state) => key.getState(state) },
+      view: watchColors,
+      props: { decorations: (state) => key.getState(state).decorations },
     })];
   },
 });

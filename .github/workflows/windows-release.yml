@@ -26,7 +26,7 @@ jobs:
         run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
       - run: npm ci
       - run: npm run build
-      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs test/index-scheduler.test.js test/graph-layout.test.js
+      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs test/index-scheduler.test.js test/graph-layout.test.js test/block-layout.test.js
       - run: node scripts/editor-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/welcome-smoke.cjs
@@ -64,7 +64,7 @@ jobs:
         run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
       - run: npm ci
       - run: npm run build
-      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs test/index-scheduler.test.js test/graph-layout.test.js
+      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs test/index-scheduler.test.js test/graph-layout.test.js test/block-layout.test.js
       - run: node scripts/editor-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/welcome-smoke.cjs
@@ -160,6 +160,7 @@ jobs:
           node scripts/workspace-benchmark.cjs previous . | tee workspace.jsonl
           INKSPACE_WORKSPACE_LARGE=1 node scripts/workspace-benchmark.cjs previous . | tee large-workspace.jsonl
           node scripts/search-benchmark.cjs previous . | tee search.jsonl
+          node scripts/table-scroll.cjs previous . | tee table.jsonl
           node scripts/dense-graph.cjs previous . | tee dense.jsonl
           INKSPACE_WORKSPACE_SEARCH=1 node scripts/workspace-benchmark.cjs previous . | tee stress.jsonl
           {
@@ -186,5 +187,6 @@ jobs:
             large-workspace.jsonl
             search.jsonl
             dense.jsonl
+            table.jsonl
             stress.jsonl
           retention-days: 14

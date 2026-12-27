@@ -1,0 +1,133 @@
+// Compare identical scroll bursts on the same machine. Only the candidate
+// has transient rows, so exercise click-through and quick jumps separately.
+const { _electron: electron } = require('playwright-core');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+
+const count = Number(process.env.INKSPACE_TABLE_ROWS || 4200);
+const original = ['# 溪谷记录', '', '| 编号 | 样地 | 记录 | 状态 |', '| --- | --- | --- | --- |',
+  ...Array.from({ length: count }, (_, i) =>
+    '| ' + (i + 1) + ' | 溪谷 ' + (i + 1) + ' | 水温正常 | 已核验 |'), '', '## 结束', ''].join('\r\n');
+
+async function measure(el) {
+  const pane = el.closest('.document-content');
+  const box = pane.getBoundingClientRect();
+  const center = () => document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  const frame = () => new Promise(requestAnimationFrame);
+  const intervals = [];
+  let transactions = 0, missed = 0, previews = 0, edits = 0, settles = 0;
+  const record = ({ transaction }) => {
+    transactions++;
+    if (transaction.docChanged) edits++;
+  };
+  el.editor.on('transaction', record);
+  for (const ratio of [0, .46, .84]) {
+    const base = Math.round((pane.scrollHeight - pane.clientHeight) * ratio);
+    pane.scrollTop = base;
+    await frame(); await frame(); await frame();
+    let then = performance.now();
+    for (let i = 1; i <= 30; i++) {
+      pane.scrollTop = base + i * 180;
+      await frame();
+      const now = performance.now();
+      intervals.push(Math.round(now - then));
+      then = now;
+      const hit = center()?.closest('td');
+      if (!hit || !hit.textContent || !el.contains(hit)) missed++;
+      if (hit?.closest('.scroll-row')) previews++;
+    }
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await frame();
+    if (center()?.closest('td')?.isContentEditable && !el.querySelector('.scroll-row')) settles++;
+  }
+  el.editor.off('transaction', record);
+  intervals.sort((a, b) => a - b);
+  return { medianMs: intervals[45], p95Ms: intervals[85], slow: intervals.filter(ms => ms > 50).length,
+    frames: intervals.length, transactions, previews, edits, missed, settles, cells: el.querySelectorAll('td').length };
+}
+
+async function editDuringScroll(page, editor, file) {
+  const point = await editor.evaluate(async el => {
+    const pane = el.closest('.document-content');
+    pane.scrollTop = Math.round(pane.scrollHeight * .25);
+    await new Promise(requestAnimationFrame);
+    const box = pane.getBoundingClientRect();
+    const row = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2).closest('.scroll-row');
+    if (!row) return null;
+    const target = row.cells[1];
+    const rect = target.getBoundingClientRect();
+    return { x: rect.left + 18, y: rect.top + rect.height / 2, value: target.textContent };
+  });
+  assert.ok(point, 'expected a temporary cell at the pointer');
+  await page.mouse.click(point.x, point.y);
+  const selected = await editor.evaluate(el => el.editor.state.selection.$head.parent.textContent);
+  assert.equal(selected, point.value, 'click must select the same cell after mounting');
+  await page.keyboard.press('Home');
+  await page.keyboard.insertText('校订');
+  async function save() {
+    await page.keyboard.press('Control+s');
+    await page.locator('.save-indicator.saved').waitFor();
+    return fs.readFile(file, 'utf8');
+  }
+  const value = point.value + ' |';
+  assert.ok(await save() === original.replace(value, '校订' + value), 'exact CRLF save after a fast click');
+  await page.keyboard.press('Control+z');
+  assert.ok(await save() === original, 'exact undo after a fast click');
+  const click = name => page.getByRole('button', { name, exact: true }).first().click();
+  for (const [name, text] of [['末行', '溪谷 ' + count], ['表头', '样地'], ['中间行', '溪谷 ' + Math.floor(count / 2)]]) {
+    await click('块内定位');
+    await page.getByLabel('选择表格列').selectOption('1');
+    await click(name);
+    await page.waitForFunction(text => {
+      const el = document.querySelector('.editor-content');
+      const { state, view } = el.editor;
+      const { $head } = state.selection;
+      const pane = el.closest('.document-content').getBoundingClientRect();
+      const caret = view.coordsAtPos($head.pos);
+      return $head.parent.textContent === text && caret.top >= pane.top && caret.bottom <= pane.bottom;
+    }, text, { timeout: 5000 });
+  }
+}
+
+async function run(root) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-rows-'));
+  const file = path.join(dir, '溪谷记录.md');
+  const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
+  let app;
+  try {
+    await fs.writeFile(file, original);
+    app = await electron.launch({ executablePath: require('electron'),
+      args: [...flags, '--user-data-dir=' + path.join(dir, 'profile'), path.resolve(root), file] });
+    const page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(45000);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320, 840));
+    await page.locator('.cm-content').waitFor();
+    await page.getByRole('button', { name: '编辑', exact: true }).first().click();
+    const editor = page.locator('.editor-content');
+    await editor.locator('.window-table').first().waitFor();
+    await page.waitForTimeout(450);
+    const result = await editor.evaluate(measure);
+    console.log('Table measurements', JSON.stringify({ root, count, ...result }));
+    if (path.resolve(root) === path.resolve(__dirname, '..')) {
+      assert.ok(result.previews > 0);
+      assert.ok(result.cells < 1000);
+      assert.equal(result.missed, 0);
+      assert.equal(result.edits, 0);
+      assert.equal(result.settles, 3);
+      await editDuringScroll(page, editor, file);
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    if (app) await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    await app?.close().catch(() => {});
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+(async () => {
+  for (const root of process.argv.length > 2 ? process.argv.slice(2) : ['.']) await run(root);
+})().catch(error => { console.error(error); process.exitCode = 1; });

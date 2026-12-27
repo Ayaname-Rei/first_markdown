@@ -1,7 +1,7 @@
 {
   "name": "inkspace-md",
   "private": true,
-  "version": "0.2.12",
+  "version": "0.2.13",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "dist:win": "npm run build && electron-builder --win nsis portable",
     "test": "node --test",
-    "test:ui": "npm run build && node scripts/editor-smoke.cjs && node scripts/document-safety.cjs && node scripts/features-smoke.cjs && node scripts/studio-smoke.cjs && node scripts/large-file.cjs && node scripts/rendering-smoke.cjs && node scripts/virtual-scroll.cjs && node scripts/block-layout.cjs && node scripts/nested-layout.cjs && node scripts/welcome-smoke.cjs && node scripts/workspace-smoke.cjs && node scripts/live-search-smoke.cjs && node scripts/index-smoke.cjs && node scripts/dense-graph.cjs",
+    "test:ui": "npm run build && node scripts/editor-smoke.cjs && node scripts/document-safety.cjs && node scripts/features-smoke.cjs && node scripts/studio-smoke.cjs && node scripts/large-file.cjs && node scripts/rendering-smoke.cjs && node scripts/virtual-scroll.cjs && node scripts/block-layout.cjs && node scripts/table-scroll.cjs && node scripts/nested-layout.cjs && node scripts/welcome-smoke.cjs && node scripts/workspace-smoke.cjs && node scripts/live-search-smoke.cjs && node scripts/index-smoke.cjs && node scripts/dense-graph.cjs",
     "test:idle": "node scripts/home-idle.cjs && node scripts/home-retention.cjs",
     "benchmark:workspace": "npm run build && node scripts/workspace-benchmark.cjs",
     "benchmark": "npm run build && node scripts/benchmark.cjs"

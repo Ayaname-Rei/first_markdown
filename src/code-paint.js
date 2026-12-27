@@ -1,5 +1,4 @@
-import { languageName } from './highlight.js';
-import { syntaxNames, visitTokens } from './syntax-tokens.js';
+import { languageName, syntaxNames, visitTokens } from './syntax-common.js';
 import { syntaxService, maxSyntaxSize } from './syntax-service.js';
 
 const clients = new WeakMap();

@@ -19,7 +19,7 @@ import { BlockLayout, windowedChild, WindowTaskItem, blockLayout, syncBlocks, wa
 import { ReadingBar } from './reading-bar';
 import { readPosition, restorePosition } from './reading-position';
 
-export { languageName } from './highlight';
+export { languageName } from './syntax-common.js';
 export { syntaxStatus, toggleSyntax } from './code-paint';
 
 const WindowParagraph = windowedChild(ImageParagraph);

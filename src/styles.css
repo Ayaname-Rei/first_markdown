@@ -3,7 +3,7 @@
 /* Common glyphs in one read. Rarer characters fall through to unicode-range files. */
 @font-face {
   font-family: "Inkspace Sans";
-  src: url("./assets/fonts/InkspaceSans.ttf") format("truetype");
+  src: url("./assets/fonts/InkspaceSans.woff2") format("woff2");
   font-display: swap;
   font-style: normal;
   font-weight: 100 900;
