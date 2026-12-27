@@ -12,6 +12,18 @@ contextBridge.exposeInMainWorld('inkspace', {
   clearHistory: (root, note) => ipcRenderer.invoke('history:clear', root, note),
   readImage: (root, note, href) => ipcRenderer.invoke('image:read', root, note, href),
   storeImage: (root, note, bytes) => ipcRenderer.invoke('image:store', root, note, bytes),
+  probeDocument: (root, note, revision) => ipcRenderer.invoke('vault:probe', root, note, revision),
+  watchWorkspace: (root, file, directories) => ipcRenderer.invoke('vault:watch', root, file, directories),
+  leaveWorkspace: () => ipcRenderer.send('vault:leave'),
+  onWorkspaceChange: (callback) => {
+    const listener = (_event, batch) => callback(batch);
+    ipcRenderer.on('vault:changed', listener);
+    return () => ipcRenderer.removeListener('vault:changed', listener);
+  },
+  readIndexed: (root, note) => ipcRenderer.invoke('search:read', root, note),
+  filterIndex: (root, notes, term) => ipcRenderer.invoke('search:filter', root, notes, term),
+  indexStats: () => ipcRenderer.invoke('search:stats'),
+  clearIndex: () => ipcRenderer.invoke('search:clear'),
   selectVault: () => ipcRenderer.invoke('vault:select'),
   newDocument: () => ipcRenderer.invoke('document:new'),
   selectDocument: (read) => ipcRenderer.invoke('document:select', read === true),

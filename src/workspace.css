@@ -64,3 +64,19 @@
 .match-snippet { color: var(--subtle); }
 .note-image { display: inline-block; max-width: 100%; line-height: 1; vertical-align: middle; }
 .note-image img { max-width: 100%; height: auto; max-height: 68vh; border-radius: 8px; }
+
+/* Keep the live state next to the directory controls even in narrow sidebars. */
+.tree-tools .live-badge {
+  display: inline-flex; align-items: center; gap: 5px; width: auto; height: 23px;
+  padding: 0 7px; margin-right: 2px; font-size: 11px; color: var(--muted); border-radius: 7px;
+}
+.tree-tools > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.live-badge i { width: 6px; height: 6px; border-radius: 50%; background: var(--subtle); }
+.live-badge.live i { background: #419477; }
+.live-badge.partial i { background: var(--warning); }
+.live-badge:hover { background: var(--panel-raised); color: var(--ink); }
+.conflict-strip span { flex: 1; }
+.conflict-strip button { padding: 3px 5px; white-space: nowrap; border-radius: 5px; }
+.conflict-strip button:hover { background: var(--accent-soft); }
+.index-hint { margin-left: auto; color: var(--muted); }
+.match-snippet mark { color: var(--accent); background: var(--accent-soft); border-radius: 3px; font-weight: 600; }

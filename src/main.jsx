@@ -1,13 +1,6 @@
 import React, { lazy, Suspense, useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ListItem } from '@tiptap/extension-list';
-import { createContentComponent, useEditor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import { Markdown } from '@tiptap/markdown';
-import Placeholder from '@tiptap/extension-placeholder';
-import Highlight from '@tiptap/extension-highlight';
 import { Brand, ThemeButton, WelcomeScreen } from './welcome';
-import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import {
   AlignLeft,
   Archive,
@@ -71,13 +64,10 @@ import {
 import { useDocumentMetrics, usePreviewText } from './use-document-metrics';
 import { normalizeViewOverrides, readDocumentView, writeDocumentView } from './document-session';
 import { countWords, isLargeNote, preserveLineEndings } from './markdown-meta';
-import { NoteTasks, NoteTable, ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits } from './rich-markdown';
-import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import './styles.css';
 import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog } from './dialogs';
 
 
-import { FindBar } from './find-bar';
 import { TableDialog, TableTools } from './table-tools';
 import './writing-tools.css';
 import { RevisionDialog } from './revisions';
@@ -85,21 +75,13 @@ import './workspace.css';
 import './features.css';
 import './studio.css';
 import { useAppearance } from './appearance';
-import { CodeFeatures } from './code-blocks';
 import { DiagramDialog } from './diagram-dialog';
 import { clearDiagrams, fillDiagrams } from './diagrams';
-import { languageName } from './highlight';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
 import { emptyNavigation, remapNavigation, visitDocument } from './document-navigation';
-import { mayNeedPages } from './page-model';
-import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
 import { blockIndex, partAt } from './block-index';
-import { syntaxStatus, toggleSyntax } from './code-paint';
-import { BlockLayout, windowedChild, WindowTaskItem, blockLayout, syncBlocks, watchBlocks } from './block-layout';
 import { savePayload } from './save-patch';
-import { ReadingBar } from './reading-bar';
-import { readPosition, restorePosition } from './reading-position';
 import { ImageSizeDialog } from './image-size.jsx';
 import { sizedReference } from './image-size.js';
 import { clearImages, fillImages } from './images';
@@ -107,9 +89,17 @@ import { DocumentTabs, TabActions, SelectionTools, Inspector } from './workspace
 import { LinkPanel, KnowledgeGraph } from './knowledge';
 import { VaultTree } from './vault-tree';
 import { workspace } from './workspace';
+import { useWorkspaceWatch } from './use-workspace-watch';
 import { useLinks } from './use-links';
 import { markdownTarget } from './wiki';
 import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
+
+// Keep Tiptap and the pagination engine out of an idle home screen.
+// Start the import alongside the native dialog and join it before committing the document.
+let editorRuntime;
+function loadEditor() {
+  return editorRuntime || import('./editor-runtime').then(module => (editorRuntime = module));
+}
 
 const MarkdownPreview = lazy(() => import('./markdown-preview'));
 const SourcePane = lazy(() => import('./source-pane'));
@@ -337,47 +327,6 @@ function imageContext(vault, note) {
   };
 }
 
-const WindowParagraph = windowedChild(ImageParagraph);
-const WindowListItem = windowedChild(ListItem);
-const WindowTableRow = windowedChild(TableRow);
-
-// Give React node views (formulas) their portal store before Tiptap creates
-// the view. The desktop editor can then attach the original DOM, without
-// EditorContent reinstalling every node view and discarding the first tree.
-function prepareRichView({ editor }) {
-  editor.contentComponent = createContentComponent();
-}
-
-function RichContent({ editor, ...handlers }) {
-  const container = useRef(null);
-  const store = editor.contentComponent;
-  const portals = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  useLayoutEffect(() => {
-    const { dom } = editor.view;
-    container.current.append(dom);
-    editor.view.updateRoot();
-    editor.isEditorContentInitialized = true;
-    return () => {
-      editor.isEditorContentInitialized = false;
-      dom.remove();
-    };
-  }, [editor]);
-  return <div ref={container} {...handlers}>{Object.values(portals)}</div>;
-}
-
-// Mount Tiptap only for a real rich-text session. A source-only or empty
-// workspace should not allocate an editor, its plugins or an undo history.
-function RichSession({ options, session, onReady }) {
-  // The session key owns content. Avoid reapplying the original Markdown
-  // string to the already-parsed editor on every toolbar or outline update.
-  const editor = useEditor(options, [options.extensions]);
-  useLayoutEffect(() => {
-    onReady({ editor, session });
-    return () => onReady(null);
-  }, [editor, session, onReady]);
-  return null;
-}
-
 // The tree can contain thousands of rows. Keep handlers stable while always
 // dispatching through the most recently committed workspace state.
 function useTreeActions(actions) {
@@ -389,6 +338,13 @@ function useTreeActions(actions) {
 }
 
 function App({ initialPreferences, startupError }) {
+  const {
+    RichContent, RichSession, prepareRichView, WindowParagraph, WindowListItem, WindowTableRow,
+    NoteTasks, NoteTable, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits,
+    InlineMath, BlockMath, FormulaDialog, StarterKit, Markdown, Placeholder, Highlight, TableHeader, TableCell,
+    CodeFeatures, FindBar, LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController, mayNeedPages,
+    BlockLayout, WindowTaskItem, blockLayout, syncBlocks, watchBlocks, ReadingBar, readPosition, restorePosition,
+  } = editorRuntime || {};
   const [preferences, setPreferences] = useState(initialPreferences);
   useAppearance(preferences);
   const shortcuts = useMemo(() => bindingsFor(preferences.shortcuts), [preferences.shortcuts]);
@@ -510,6 +466,7 @@ function App({ initialPreferences, startupError }) {
 
   // Overlap font I/O with the native picker, never schedule it on an idle home screen.
   function prepareDocumentFont() {
+    if (!editorRuntime) void loadEditor().catch(() => {});
     if (!vaultRef.current && preferences.font !== 'serif') {
       document.fonts?.load('16px "Inkspace Sans"').catch(() => {});
     }
@@ -610,7 +567,7 @@ function App({ initialPreferences, startupError }) {
   }, [editor, mode, paged]);
 
   useLayoutEffect(() => {
-    if (mode === 'live') return watchBlocks(editor, contentRef.current);
+    if (mode === 'live' && editor) return watchBlocks(editor, contentRef.current);
   }, [editor, mode]);
 
   captureRef.current = () => {
@@ -670,6 +627,8 @@ function App({ initialPreferences, startupError }) {
     setSourceSelection('');
     richBaseline.current = null;
     if (!activeDocument) {
+      setConflict(null);
+      setRevisionView(null);
       clearDiagrams();
       clearImages();
       diskRef.current = null;
@@ -884,10 +843,76 @@ function App({ initialPreferences, startupError }) {
     return () => window.removeEventListener('keydown', handleShortcut, true);
   });
 
+  const watchStatus = useWorkspaceWatch(desktop, vault, tree, preferences.watchEnabled !== false, async (batch, alive) => {
+    const current = vaultRef.current;
+    if (!current) return;
+    const note = documentRef.current?.relativePath;
+    const paths = new Set(batch.paths);
+    const affected = path => batch.unknown || paths.has(path) || batch.paths.some(dir => path.startsWith(dir + '/'));
+    if (note && affected(note)) {
+      const changed = await checkDisk(current);
+      if (!alive()) return;
+      // Our own atomic saves also generate rename events. No directory
+      // rebuild is necessary when the acknowledged bytes still match.
+      if (changed === false && !batch.unknown && paths.size === 1 && paths.has(note) && (current.singleFile || activePageNode)) return;
+    }
+    if (current.singleFile || !alive()) return;
+    const folder = vaultRef.current;
+    folder.cache.invalidate(affected);
+    if (!batch.structure) return folder.catalog.notify();
+    if (!batch.unknown && batch.paths.every(path => /\.(md|markdown)$/i.test(path))) {
+      const parents = new Set(batch.paths.map(parentPath));
+      if (await folder.catalog.refreshFiles(parents).catch(() => false)) return;
+    }
+    if (alive()) await refreshVault({ local: true, passive: true });
+  });
+
+  async function checkDisk(folder) {
+    const disk = diskRef.current;
+    const note = documentRef.current?.relativePath;
+    if (!folder || !disk || !note) return;
+    await saveChainRef.current;
+    if (disk !== diskRef.current || note !== documentRef.current?.relativePath) return;
+    const revision = disk.revision;
+    const latest = await desktop.probeDocument(folder.rootPath, note, revision).catch(() => null);
+    const current = documentRef.current;
+    if (disk !== diskRef.current || current?.relativePath !== note || revision !== disk.revision) return;
+    if (latest?.revision === disk.revision) {
+      if (disk.conflict) {
+        disk.conflict = disk.prompted = false;
+        setConflict(null);
+        setRevisionView(null);
+        setSaveState(current.dirty ? 'pending' : 'saved');
+        if (current.dirty) queueSave(folder.rootPath, note, current.content, current.viewOverrides);
+      }
+      return false;
+    }
+    const first = !disk.conflict;
+    disk.conflict = true;
+    clearTimeout(saveTimerRef.current);
+    setConflict({ disk: latest?.content });
+    setSaveState('conflict');
+    if (first && current.dirty && !document.querySelector('dialog[open]')) {
+      disk.prompted = true;
+      setRevisionView('conflict');
+    }
+    return true;
+  }
+
+  async function refreshFromDisk() {
+    const folder = vaultRef.current;
+    await checkDisk(folder);
+    if (folder === vaultRef.current) await refreshVault();
+  }
+
   function queueSave(rootPath, relativePath, content, viewOverrides = {}) {
     window.clearTimeout(saveTimerRef.current);
     if (diskRef.current?.conflict) {
       setSaveState('conflict');
+      if (!diskRef.current.prompted) {
+        diskRef.current.prompted = true;
+        setRevisionView('conflict');
+      }
       return;
     }
     saveTimerRef.current = window.setTimeout(() => persistDocument(rootPath, relativePath, content, viewOverrides), 650);
@@ -908,7 +933,7 @@ function App({ initialPreferences, startupError }) {
         const payload = savePayload(disk.content, nextText);
         const result = await desktop.writeDocument(rootPath, relativePath, payload, disk.revision);
         if (result.conflict) {
-          disk.conflict = true;
+          disk.conflict = disk.prompted = true;
           window.clearTimeout(saveTimerRef.current);
           const latest = await desktop.readDocument(rootPath, relativePath).catch(() => null);
           setConflict({ disk: latest?.content });
@@ -959,7 +984,7 @@ function App({ initialPreferences, startupError }) {
 
   // Local mutations retain cached reads of untouched notes. A user refresh
   // explicitly invalidates them so external edits are picked up as well.
-  async function refreshVault({ local = false, include, remap } = {}) {
+  async function refreshVault({ local = false, include, remap, passive = false } = {}) {
     const current = vaultRef.current;
     if (!current || current.singleFile) return;
     try {
@@ -977,7 +1002,7 @@ function App({ initialPreferences, startupError }) {
       if (!local) current.cache.clear();
       vaultRef.current = next;
       setVault(next);
-      setIssue(null);
+      if (!passive) setIssue(null);
       setNodeMenu(null);
     } catch (error) {
       setToast(fileErrorMessage(error));
@@ -995,6 +1020,8 @@ function App({ initialPreferences, startupError }) {
     pendingHeading.current = null;
     linkSelectionRef.current = null;
     positions.current.clear();
+    setSource(null);
+    setSourceSelection('');
     pendingPosition.current = null;
     setTabs([]);
     setNavigation(emptyNavigation);
@@ -1080,7 +1107,10 @@ function App({ initialPreferences, startupError }) {
     let reading = true;
     try {
       // A switch from a live note must read after flushing pending edits.
-      const payload = (!previous && initialRead) || await desktop.readDocument(sourceVault.rootPath, relativePath);
+      const [payload] = await Promise.all([
+        (!previous && initialRead) || desktop.readDocument(sourceVault.rootPath, relativePath),
+        loadEditor(),
+      ]);
       reading = false;
       // Keep the old document paired with its own folder until the read succeeds.
       if (request !== requestRef.current || documentRef.current !== previous) return false;
@@ -1556,7 +1586,7 @@ function App({ initialPreferences, startupError }) {
     if (block) {
       const pos = $from.parent === block ? $from.before() : from;
       const end = pos + block.nodeSize;
-      if (languageName(block.attrs.language) === 'mermaid') {
+      if (editorRuntime.languageName(block.attrs.language) === 'mermaid') {
         setDiagramDraft({ from: pos, to: end, text: block.textContent });
       } else setDiagramDraft({ from: end, to: end });
     } else setDiagramDraft({ from: slash ? from - slashQuery.length - 1 : from, to });
@@ -1870,12 +1900,16 @@ function App({ initialPreferences, startupError }) {
                 <IconButton icon={Network} label="知识图谱" hint={'知识图谱 (' + shortcuts.知识图谱 + ')'} onClick={() => setGraphOpen(true)} />
                 <IconButton icon={Search} label="搜索文件" hint={'搜索文件 (' + shortcuts.搜索文件 + ')'} onClick={() => setSearchOpen(true)} />
                 <IconButton icon={FolderPlus} label="新建文件夹" onClick={() => openNameDialog('new-folder', selectedFolder)} />
-                <IconButton icon={RefreshCw} label="刷新文件夹" onClick={refreshVault} />
+                <IconButton icon={RefreshCw} label="刷新文件夹" onClick={refreshFromDisk} />
               </>}
             </div>
             {!vault.singleFile && <div className="tree-tools">
               <span role="status">{listing.scanning ? '正在读取目录…' : listing.failed ? listing.failed + ' 个目录未读取'
                 : searchQuery.trim() ? '筛选结果' : '页面'}</span>
+              <button type="button" className={'live-badge ' + watchStatus} onClick={() => setSettingsOpen('search')}
+                title="管理文件监听与搜索索引" aria-label="文件监听与搜索设置">
+                <i />{{ live: '监听中', partial: '监听受限', off: '手动刷新', starting: '连接中' }[watchStatus]}
+              </button>
               <IconButton icon={LocateFixed} label="定位当前文档" disabled={!activeDocument}
                 onClick={() => {
                   setSearchQuery('');
@@ -1957,7 +1991,11 @@ function App({ initialPreferences, startupError }) {
                 <section className={classNames('document-shell', inspectorOpen && !focusMode && 'inspector-visible')} key={activeDocument.session}>
                   <div className="writing-area">
                     {conflict && <div className="conflict-strip" role="alert"><FileWarning size={16} />
-                      外部文件已修改，自动保存已暂停<button onClick={() => setRevisionView('conflict')}>查看差异</button>
+                      <span>{conflict.disk == null ? '文件已移动或无法读取，请另存副本' : activeDocument.dirty
+                        ? '外部文件已修改，自动保存已暂停' : '磁盘文件已更新，当前内容已保留'}</span>
+                      {!activeDocument.dirty && conflict.disk != null && <button type="button"
+                        onClick={() => reloadFromDisk().catch(error => setToast(error.message))}>载入更新</button>}
+                      <button onClick={() => setRevisionView('conflict')}>查看差异</button>
                     </div>}
                     {mode === 'live' && !focusMode && <EditorToolbar editor={editor} onTable={() => setTableDialog('new')} tick={editorTick} onAddFormula={() => setFormulaDialog({ type: 'inlineMath' })} onAddLink={openLinkDialog}
                       onImage={() => vault.singleFile ? setToast('请通过「打开文件夹」管理图片附件。') : imageInput.current.click()}
@@ -2068,7 +2106,7 @@ function App({ initialPreferences, startupError }) {
       {pageChoices && <Picker files heading="选择同名页面" items={pageChoices.map((item) => ({
         label: fileStem(item.name), detail: item.relativePath, icon: FileText,
       }))} onOpenFile={openDocument} onClose={() => setPageChoices(null)} />}
-      {searchOpen && <SearchOverlay recent={navigation.recent} tree={tree} cache={vault?.cache} listing={listing} rootPath={vault?.rootPath} active={activeDocument}
+      {searchOpen && <SearchOverlay indexEnabled={preferences.searchEnabled !== false} recent={navigation.recent} tree={tree} cache={vault?.cache} listing={listing} rootPath={vault?.rootPath} active={activeDocument}
         onOpenFile={(path, searchTerm) => openDocument(path, vaultRef.current, { searchTerm })} onClose={() => setSearchOpen(false)} />}
       {commandOpen && <Picker items={commandItems} onClose={() => setCommandOpen(false)} />}
       {settingsOpen && <SettingsDialog preferences={preferences} onChange={updatePreferences} initial={settingsOpen}
@@ -2086,7 +2124,7 @@ function App({ initialPreferences, startupError }) {
       {revisionView && activeDocument && <RevisionDialog conflict={conflict}
         path={activeDocument.relativePath} draft={writeDocumentView(activeMarkdown, activeDocument.viewOverrides, activeDocument)}
         root={vault.rootPath} enabled={preferences.historyEnabled !== false}
-        onClose={() => setRevisionView(null)} onCopy={saveRevisionCopy} onReload={reloadFromDisk} />}
+        onClose={() => { if (diskRef.current?.conflict) diskRef.current.prompted = true; setRevisionView(null); }} onCopy={saveRevisionCopy} onReload={reloadFromDisk} />}
       {toast && <div className='toast' role='status'>{toast}</div>}
     </div>
     </ShortcutContext.Provider>
@@ -2149,8 +2187,8 @@ function SyntaxControl({ editor }) {
   if (editor.isDestroyed) return null;
   const node = currentCodeBlock(editor);
   const info = node && blockIndex(node);
-  if (!info || languageName(node.attrs.language) === 'mermaid') return null;
-  const state = syntaxStatus(editor.view, node);
+  if (!info || editorRuntime.languageName(node.attrs.language) === 'mermaid') return null;
+  const state = editorRuntime.syntaxStatus(editor.view, node);
   const [label, title] = syntaxLabels[state];
   const line = partAt(info.lines, editor.state.selection.$from.parentOffset) + 1;
   const enabled = state === 'ready' || state === 'loading';
@@ -2158,7 +2196,7 @@ function SyntaxControl({ editor }) {
     <span className="code-line">第 {line.toLocaleString('zh-CN')} 行</span>
     <button type="button" className="syntax-toggle" title={title} aria-label="后台语法高亮"
       disabled={state === 'plain' || state === 'limit'} aria-pressed={enabled} data-state={state}
-      onMouseDown={e => e.preventDefault()} onClick={() => toggleSyntax(editor.view, node)}>
+      onMouseDown={e => e.preventDefault()} onClick={() => editorRuntime.toggleSyntax(editor.view, node)}>
       {state === 'ready' ? <CircleCheck size={13} /> : <RefreshCw size={13} />}{label}
     </button>
   </>;
@@ -2187,7 +2225,7 @@ function EditorToolbar({ editor, tick, onTable, onAddFormula, onAddLink, onImage
   const quote = { label: '引用', icon: Quote, active: editor.isActive('blockquote'), action: () => editor.chain().focus().toggleBlockquote().run() };
   const code = { label: '代码块', icon: SquareCode, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() };
   const rule = { label: '分隔线', icon: Minus, active: false, action: () => editor.chain().focus().setHorizontalRule().run() };
-  const diagram = { label: '插入图表', icon: Workflow, action: onDiagram, active: languageName(activeCodeLanguage) === 'mermaid', disabled: editor.isActive('table') };
+  const diagram = { label: '插入图表', icon: Workflow, action: onDiagram, active: editorRuntime.languageName(activeCodeLanguage) === 'mermaid', disabled: editor.isActive('table') };
   const image = { label: '插入图片', icon: ImagePlus, action: onImage };
   const table = { label: '插入表格', icon: Table2, active: editor.isActive('table'), action: onTable, disabled: editor.isActive('table') };
   const groups = [

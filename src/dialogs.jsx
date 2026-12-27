@@ -8,6 +8,8 @@ import { Modal, ModalHeading } from './modal';
 import { fileErrorMessage, filterOptions, flattenFiles, nameError, normalizeLink } from './ui-utils';
 import './dialogs.css';
 import { useResolvedTheme } from './appearance';
+import { SearchSettings } from './search-settings';
+import { searchNotes } from './search-notes';
 import { presets } from './palette';
 import { ThemeStudio } from './theme-studio';
 import { BackupSettings } from './backup-settings';
@@ -17,7 +19,7 @@ const themes = [['light', '浅色', Sun], ['dark', '深色', Moon], ['system', '
 const fonts = [['sans', '无衬线'], ['serif', '衬线'], ['display', '书法标题']];
 const sizes = [['compact', '小号'], ['normal', '标准'], ['large', '大号']];
 const widths = [['narrow', '窄'], ['standard', '标准'], ['wide', '宽']];
-const sections = [['外观与排版', Palette], ['快捷键', Keyboard], ['本地文件', HardDrive], ['自动备份', Archive], ['自定义主题', Palette]];
+const sections = [['外观与排版', Palette], ['快捷键', Keyboard], ['本地文件', HardDrive], ['自动备份', Archive], ['自定义主题', Palette], ['监听与搜索', Search]];
 
 function AppearanceOptions({ view, onChange, compact = false }) {
   return [
@@ -97,7 +99,7 @@ function ThemeOptions({ preferences, onChange }) {
 }
 
 export function SettingsDialog({ preferences, onChange, onClose, onDefaults, initial, document, onBackup, onRestore }) {
-  const [section, setSection] = useState(initial === 'backup' ? 3 : initial === 'theme' ? 4 : 0);
+  const [section, setSection] = useState(initial === 'search' ? 5 : initial === 'backup' ? 3 : initial === 'theme' ? 4 : 0);
   return (
     <Modal className="settings-dialog" title="设置" onClose={onClose}>
       <aside>
@@ -121,6 +123,7 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults, ini
           <AppearanceOptions view={preferences} onChange={onChange} />
           <p>已单独设置样式的文档会保留自己的排版。</p>
         </>}
+        {section === 5 && <SearchSettings preferences={preferences} onChange={onChange} />}
         {section === 4 && <ThemeStudio preferences={preferences} onChange={onChange} />}
         {section === 3 && <BackupSettings preferences={preferences} onChange={onChange}
           document={document} onBackup={onBackup} onRestore={onRestore} />}
@@ -149,7 +152,7 @@ export function SettingsDialog({ preferences, onChange, onClose, onDefaults, ini
   );
 }
 
-export function SearchOverlay({ tree, rootPath, cache, listing, active, recent, onOpenFile, onClose }) {
+export function SearchOverlay({ indexEnabled, tree, rootPath, cache, listing, active, recent, onOpenFile, onClose }) {
   const files = useMemo(() => flattenFiles(tree).map((file) => ({
     label: file.name.replace(/\.(md|markdown)$/i, ''), detail: file.relativePath, icon: FileText,
   })), [tree]);
@@ -164,10 +167,10 @@ export function SearchOverlay({ tree, rootPath, cache, listing, active, recent, 
     });
     return [...first.values()].filter(Boolean).concat(rest);
   }, [files, recent, active?.relativePath]);
-  return <Picker items={ordered} files rootPath={rootPath} cache={cache} listing={listing} active={active} onOpenFile={onOpenFile} onClose={onClose} />;
+  return <Picker indexEnabled={indexEnabled} items={ordered} files rootPath={rootPath} cache={cache} listing={listing} active={active} onOpenFile={onOpenFile} onClose={onClose} />;
 }
 
-export function Picker({ items, files, heading, rootPath, cache, listing, active, onOpenFile, onClose }) {
+export function Picker({ indexEnabled, items, files, heading, rootPath, cache, listing, active, onOpenFile, onClose }) {
   const shortcuts = useShortcuts();
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -182,48 +185,21 @@ export function Picker({ items, files, heading, rootPath, cache, listing, active
     if (!fullText || !term || listing?.scanning) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
-      const rows = [];
-      let failed = 0;
       const lower = term.toLowerCase();
       const previous = previousScan.current;
       // A longer literal cannot match a document excluded by a completed scan.
       const candidates = previous && previous.items === items && previous.active === active
         && previous.cache === cache && lower.includes(previous.term) ? previous.hits : items;
-      const hits = [];
-      let lastPaint = -Infinity;
-      for (let i = 0; i < candidates.length && !cancelled; i += 6) {
-        const batch = await Promise.all(candidates.slice(i, i + 6).map(async (file) => {
-          try {
-            const text = active?.relativePath === file.detail ? String(active.content)
-              : cache ? await cache.read(file.detail) : (await window.inkspace.readDocument(rootPath, file.detail)).content;
-            const offset = text.toLowerCase().indexOf(lower);
-            if (offset < 0) return;
-            let line = 1;
-            for (let at = text.indexOf('\n'); at >= 0 && at < offset; at = text.indexOf('\n', at + 1)) line++;
-            const snippet = text.slice(Math.max(0, offset - 24), offset + term.length + 48).replace(/\s+/g, ' ');
-            return { file, snippet, line };
-          } catch { failed++; }
-        }));
-        if (cancelled) return;
-        for (const hit of batch) {
-          if (!hit) continue;
-          hits.push(hit.file);
-          rows.push({ ...hit.file, snippet: hit.snippet, line: hit.line });
-        }
-        if (performance.now() - lastPaint >= 75) {
-          lastPaint = performance.now();
-          setScan({ term, rows: rows.slice(), progress: Math.min(i + 6, candidates.length), total: candidates.length });
-        }
-        // Cache hits resolve as microtasks. Yield to input even with a warm cache.
-        if (i % 120 === 114) await new Promise(resolve => setTimeout(resolve, 0));
+      const scan = await searchNotes({ candidates, term, active, cache, rootPath,
+        filter: indexEnabled && window.inkspace.filterIndex, cancelled: () => cancelled, progress: setScan });
+      if (!cancelled && scan) {
+        const { hits, ...result } = scan;
+        previousScan.current = result.failed ? null : { items, active, cache, term: lower, hits };
+        setScan(result);
       }
-      if (!cancelled) {
-        previousScan.current = failed ? null : { items, active, cache, term: lower, hits };
-        setScan({ term, rows, done: true, failed });
-      }
-    }, 160);
+    }, 135);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [items, term, fullText, active, rootPath, cache, listing?.scanning]);
+  }, [items, term, fullText, active, rootPath, cache, listing?.scanning, indexEnabled]);
   const selected = Math.min(index, matches.length - 1);
   const list = useRef(null);
   const input = useRef(null);
@@ -290,14 +266,14 @@ export function Picker({ items, files, heading, rootPath, cache, listing, active
       <div className={files ? 'search-result-list' : 'command-list'} role="listbox" id="picker-results" ref={list} aria-label={title}
         onScroll={windowed ? (event) => setScroll(event.currentTarget.scrollTop) : undefined}>
         {start > 0 && <div aria-hidden="true" style={{ height: start * rowHeight }} />}
-        {matches.slice(start, end).map(({ label, detail, icon: ItemIcon, snippet, line, recent }, offset) => {
+        {matches.slice(start, end).map(({ label, detail, icon: ItemIcon, before, match, after, line, recent }, offset) => {
           const i = start + offset;
           const showRecent = recent && !term && !fullText;
           return <button key={files ? detail : label} aria-posinset={i + 1} aria-setsize={matches.length}
             style={windowed ? { height: rowHeight } : undefined} type="button" role="option" id={'choice-' + i} aria-selected={i === selected}
             tabIndex={-1} onMouseMove={() => setIndex(i)} onClick={() => choose(matches[i])} title={detail}>
             {showRecent ? <History size={18} /> : <ItemIcon size={18} />}<span><strong>{label}</strong><small>{detail}{line ? ' · 第 ' + line + ' 行' : ''}</small>
-              {snippet && <small className="match-snippet">{snippet}</small>}</span>
+              {match && <small className="match-snippet">{before}<mark>{match}</mark>{after}</small>}</span>
             {showRecent && <small className="recent-label">最近</small>}
             {!files && shortcuts[label] && <kbd>{shortcuts[label]}</kbd>}
           </button>;
@@ -308,7 +284,13 @@ export function Picker({ items, files, heading, rootPath, cache, listing, active
         <strong>{pending ? '正在搜索…' : fullText && !term ? '输入关键词，搜索此文件夹内的 Markdown 原文' : items.length ? '没有匹配的' + (files ? '文档' : '命令') : '文件夹中还没有文档'}</strong>
         {query && <button type="button" onClick={() => { update(''); input.current.focus(); }}>清空关键词</button>}
       </div>}
-      <footer><kbd>↑</kbd><kbd>↓</kbd>选择<kbd><CornerDownLeft size={13} /></kbd>{fullText ? '在源码中定位' : files ? '打开' : '执行'}</footer>
+      <footer><kbd>↑</kbd><kbd>↓</kbd>选择<kbd><CornerDownLeft size={13} /></kbd>{fullText ? '在源码中定位' : files ? '打开' : '执行'}
+        {fullText && <span className="index-hint" title="匹配结果均已核对笔记原文">
+          {pending ? '正在核对原文' : !indexEnabled ? '持久化索引已关闭' : !term ? '本地全文索引'
+            : scan.unavailable ? '索引不可用 · 逐篇搜索' : scan.reused ? '索引排除 ' + scan.reused + ' 篇'
+            : scan.warm ? '复用 ' + scan.warm + ' 篇缓存' : '已核对原文'}
+        </span>}
+      </footer>
     </Modal>
   );
 }

@@ -129,22 +129,31 @@ async function writeChosenFile(destination, contents) {
   if (!await replaceDocument(destination, contents, stats)) throw new Error('目标文件已变更，请重新选择。');
 }
 
-async function readDocument(root, relativePath) {
+function sameStamp(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+}
+
+async function readDocument(root, relativePath, index) {
   const file = await resolveInVault(root, relativePath, { document: true });
   const handle = await fs.open(file, 'r');
   try {
-    const stats = await handle.stat();
+    const stats = await handle.stat({ bigint: Boolean(index) });
     if (!stats.isFile()) throw new Error('请选择 Markdown 文件。');
+    const before = index && stats.size <= 256 * 1024 ? stats : null;
     const bytes = await handle.readFile();
     if (!isUtf8(bytes)) throw new Error('此文件不是有效的 UTF-8 文本，请转换编码后再打开。');
     const content = bytes.toString('utf8');
-    return { content, revision: revision(bytes), modifiedAt: stats.mtimeMs, size: stats.size };
+    if (before) {
+      const after = await handle.stat({ bigint: true });
+      if (before.size === BigInt(bytes.length) && sameStamp(before, after)) index(file, content, after);
+    }
+    return { content, revision: revision(bytes), modifiedAt: index ? Number(stats.mtimeNs) / 1e6 : stats.mtimeMs, size: Number(stats.size) };
   } finally {
     await handle.close();
   }
 }
 
-async function writeDocument(root, relativePath, content, expectedRevision, saveHistory, saveBackup) {
+async function writeDocument(root, relativePath, content, expectedRevision, saveHistory, saveBackup, acknowledge) {
   let handle;
   try {
     const file = await resolveInVault(root, relativePath, { document: true });
@@ -178,6 +187,13 @@ async function writeDocument(root, relativePath, content, expectedRevision, save
     }
     const result = { revision: revision(bytes), modifiedAt: saved.mtimeMs, size: saved.size,
       incremental: typeof content !== 'string', written: end - start };
+    if (acknowledge && handle) {
+      // Use the exact handle written above, not a path that could have been replaced.
+      const stat = await handle.stat({ bigint: true }).catch(() => null);
+      if (stat && Number(stat.mtimeNs) / 1e6 === saved.mtimeMs && Number(stat.ctimeNs) / 1e6 === saved.ctimeMs) {
+        acknowledge(stat, result.revision);
+      }
+    }
     if (saveHistory) {
       try {
         if (!saveHistory(file, disk)) result.historyIssue = '原文超过 4 MB，未记录此版本。';
@@ -297,5 +313,5 @@ async function deleteNode(root, relativePath, trashItem) {
 module.exports = {
   isMarkdownPath, isGrantedDocument, authorizedPath, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
   resolveInVault, readDocument, writeDocument, writeChosenFile, createDocument, createFolder, shouldSkipDirectory,
-  renameNode, deleteNode,
+  renameNode, deleteNode, sameStamp,
 };

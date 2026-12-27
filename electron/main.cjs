@@ -7,14 +7,28 @@ const { pathToFileURL } = require('node:url');
 const {
   isMarkdownPath, isGrantedDocument, authorizedPath, writeChosenFile, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
   resolveInVault, readDocument, writeDocument, createDocument, createFolder,
-  renameNode, deleteNode,
+  renameNode, deleteNode, sameStamp,
 } = require('./vault.cjs');
 const { storeImage, readImage } = require('./images.cjs');
 const { backupStore, retention } = require('./backups.cjs');
 const { openHistory } = require('./history.cjs');
+let searchDb;
+let searchEnabled = true;
+const index = () => searchDb ??= require('./search-index.cjs').searchIndex(path.join(app.getPath('userData'), 'search-v1.sqlite'));
+const live = require('./live-watch.cjs').liveWatch(batch => {
+  if (rendererReady && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('vault:changed', batch);
+});
+function stopWorkspace() {
+  live.close();
+  searchDb?.close();
+  historyDb?.close();
+  historyDb = null;
+  lastWrite = null;
+}
+app.on('will-quit', stopWorkspace);
 let historyDb;
 const getHistory = () => historyDb ??= openHistory(path.join(app.getPath('userData'), 'history.sqlite'));
-app.on('will-quit', () => historyDb?.close());
+let lastWrite;
 
 const { listDirectory } = require('./directory.cjs');
 const MAX_EXPORT_TEXT_LENGTH = 5 * 1024 * 1024;
@@ -84,6 +98,7 @@ function sanitizePreferences(value) {
   const paletteId = [...presets, ...palettes].some((p) => p.id === source.paletteId) ? source.paletteId : '';
   const backupParent = typeof source.backupParent === 'string' && path.isAbsolute(source.backupParent) ? source.backupParent : '';
   return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults, recentFiles, shortcuts, historyEnabled: source.historyEnabled !== false,
+    searchEnabled: source.searchEnabled !== false, watchEnabled: source.watchEnabled !== false,
     paletteId, palettes, backupParent, backupEnabled: source.backupEnabled === true, backupKeep: retention(source.backupKeep) };
 }
 
@@ -430,7 +445,9 @@ function createWindow() {
 
   closeApproved = false;
   mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.webContents.on('render-process-gone', stopWorkspace);
   mainWindow.webContents.on('did-start-loading', () => {
+    stopWorkspace();
     rendererReady = false;
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -444,6 +461,7 @@ function createWindow() {
     mainWindow.webContents.send('inkspace:request-close');
   });
   mainWindow.on('closed', () => {
+    stopWorkspace();
     mainWindow = null;
     rendererReady = false;
   });
@@ -461,7 +479,9 @@ app.on('open-file', (event, filePath) => {
 });
 
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
-  nativeTheme.themeSource = (await getPreferences()).theme;
+  const initial = await getPreferences();
+  searchEnabled = initial.searchEnabled !== false;
+  nativeTheme.themeSource = initial.theme;
   if (process.platform === 'win32') app.setAppUserModelId('com.inkspace.local');
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   session.defaultSession.webRequest.onBeforeRequest(
@@ -472,6 +492,27 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
 
   ipcMain.handle('image:read', (_event, root, note, href) => readImage(root, note, href));
   ipcMain.handle('image:store', (_event, root, note, bytes) => storeImage(root, note, bytes));
+  // Atomic replacements and incremental autosaves both emit native events.
+  // Skip re-reading a large acknowledged write only if the open handle stamp
+  // still matches the named file. This fast path is never used to permit a save.
+  ipcMain.handle('vault:probe', async (_event, root, note, revision) => {
+    const last = lastWrite;
+    if (last?.root === root && last.note === note && last.revision === revision) {
+      const file = await resolveInVault(root, note, { document: true });
+      const current = await fs.lstat(file, { bigint: true });
+      if (current.isFile() && sameStamp(last.stat, current)) return { revision };
+    }
+    const payload = await readDocument(root, note);
+    return payload.revision === revision ? { revision } : payload;
+  });
+  ipcMain.handle('vault:watch', (_event, root, file, directories) => live.sync(root, file, directories));
+  ipcMain.on('vault:leave', stopWorkspace);
+  ipcMain.handle('search:read', (_event, root, note) =>
+    readDocument(assertRoot(root), note, searchEnabled ? index().writer() : null));
+  ipcMain.handle('search:filter', (_event, root, notes, term) =>
+    searchEnabled ? index().filter(root, notes, term) : { excluded: [], disabled: true });
+  ipcMain.handle('search:stats', () => index().stats());
+  ipcMain.handle('search:clear', () => index().clear());
   ipcMain.handle('vault:select', openVaultDialog);
   ipcMain.handle('vault:open-recent', (_event, rootPath) => openRecentVault(rootPath));
   ipcMain.handle('vault:list', (_event, rootPath) => getVault(rootPath));
@@ -527,7 +568,8 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     const settings = await getPreferences();
     return writeDocument(root, note, content, revision,
       settings.historyEnabled === false ? null : (file, bytes) => getHistory().save(file, bytes),
-      settings.backupEnabled ? (file, bytes) => backups(settings).save(file, bytes) : null);
+      settings.backupEnabled ? (file, bytes) => backups(settings).save(file, bytes) : null,
+      (stat, revision) => { lastWrite = { root, note, revision, stat }; });
   });
   ipcMain.handle('document:save-as', (_event, rootPath, relativePath, content, copyOnly) => saveDocumentAs(rootPath, relativePath, content, copyOnly));
   ipcMain.handle('vault:create-document', (_event, rootPath, folderPath, name, parentRelativePath, template) => createDocument(rootPath, folderPath, name, parentRelativePath, template));
@@ -572,6 +614,10 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('preferences:save', async (_event, changes) => {
     const { recentVaults, recentFiles, backupParent, ...display } = changes;
     const saved = await savePreferences(display);
+    if (display.searchEnabled !== undefined) {
+      searchEnabled = saved.searchEnabled;
+      if (!searchEnabled) searchDb?.close();
+    }
     if (display.theme) nativeTheme.themeSource = saved.theme;
     return saved;
   });

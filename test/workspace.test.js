@@ -115,3 +115,22 @@ test('a delayed search read cannot resurrect old text after editing or closing',
   resolve({ content: 'fresh' });
   assert.equal(await fresh, 'fresh');
 });
+
+test('native file changes reload only the affected parent and preserve other loaded branches', async () => {
+  const child = name => ({ name, relativePath: name, kind: 'folder', directory: name });
+  const reads = [];
+  const catalog = createCatalog({ children: [child('a'), child('b')] }, async dir => {
+    reads.push(dir);
+    return { children: [{ kind: 'file', name: dir + reads.length + '.md' }] };
+  });
+  await catalog.all();
+  const before = catalog.snapshot().tree.children[1].children[0];
+  assert.ok(await catalog.refreshFiles(['a']));
+  assert.deepEqual(reads, ['a', 'b', 'a']);
+  const [a, b] = catalog.snapshot().tree.children;
+  assert.equal(a.children[0].name, 'a3.md');
+  assert.equal(b.children[0], before);
+  assert.equal(await catalog.refreshFiles(['']), false);
+  catalog.dispose();
+  assert.equal(await catalog.refreshFiles(['b']), false);
+});

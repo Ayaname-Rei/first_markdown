@@ -26,7 +26,7 @@ export function createCatalog(root, read) {
       }
       return { ...node, children: branches.get(path).map(attach) };
     }
-    const tree = { ...root, children: root.children.map(attach) };
+    const tree = { ...root, children: branches.get('').map(attach) };
     snapshot = { tree, complete: !missing, failed: failures.size, scanning: Boolean(scanning) };
     listeners.forEach(fn => fn());
   }
@@ -58,7 +58,7 @@ export function createCatalog(root, read) {
         if (directory && (!wanted || wanted.has(directory))) queue.push(directory);
       }
     }
-    enqueue(root.children);
+    enqueue(branches.get(''));
     for (let i = 0; !closed && i < queue.length;) {
       const batch = queue.slice(i, i + 4);
       await Promise.all(batch.map(fetchBranch));
@@ -70,6 +70,30 @@ export function createCatalog(root, read) {
   return {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     snapshot: () => snapshot,
+    notify: publish,
+    // For file-only rename batches, read just their parents. A changed
+    // directory topology requires a full restore of known branches instead.
+    async refreshFiles(dirs) {
+      if (scanning) await scanning;
+      if (closed) return false;
+      const updates = [];
+      let delta = 0;
+      const folders = children => children.filter(n => n.directory).map(n => n.directory).sort();
+      for (const dir of dirs) {
+        const old = branches.get(dir);
+        if (!old) return false;
+        const { children } = await read(dir);
+        if (closed || branches.get(dir) !== old ||
+            JSON.stringify(folders(children)) !== JSON.stringify(folders(old))) return false;
+        delta += countEntries(children) - countEntries(old);
+        updates.push([dir, children]);
+      }
+      if (size + delta > maxEntries) return false;
+      size += delta;
+      for (const [dir, children] of updates) branches.set(dir, children);
+      publish();
+      return true;
+    },
     loaded: () => new Set(branches.keys()),
     async expand(path) {
       if (closed || branches.has(path)) return;
@@ -129,6 +153,7 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
   }
   return {
     links, remember, forget,
+    has: path => texts.has(path),
     invalidate(matches) {
       for (const path of new Set([...links.keys(), ...pending.keys(), ...texts.keys()])) {
         if (matches(path)) forget(path);
@@ -161,7 +186,7 @@ export function workspace(info, desktop, cache) {
   const catalog = createCatalog(tree, path => desktop.listDirectory(rootPath, path));
   return {
     rootPath, catalog,
-    cache: cache || workspaceCache(path => desktop.readDocument(rootPath, path)),
+    cache: cache || workspaceCache(path => (desktop.readIndexed || desktop.readDocument)(rootPath, path)),
     get tree() { return catalog.snapshot().tree; },
   };
 }

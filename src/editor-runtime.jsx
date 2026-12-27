@@ -1,0 +1,69 @@
+import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { ListItem } from '@tiptap/extension-list';
+import { createContentComponent, useEditor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import { Markdown } from '@tiptap/markdown';
+import Placeholder from '@tiptap/extension-placeholder';
+import Highlight from '@tiptap/extension-highlight';
+import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { NoteTasks, NoteTable, ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits } from './rich-markdown';
+import { BlockMath, InlineMath, FormulaDialog } from './live-math';
+import { FindBar } from './find-bar';
+import { CodeFeatures } from './code-blocks';
+import { mayNeedPages } from './page-model';
+import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
+import { BlockLayout, windowedChild, WindowTaskItem, blockLayout, syncBlocks, watchBlocks } from './block-layout';
+import { ReadingBar } from './reading-bar';
+import { readPosition, restorePosition } from './reading-position';
+
+export { languageName } from './highlight';
+export { syntaxStatus, toggleSyntax } from './code-paint';
+
+const WindowParagraph = windowedChild(ImageParagraph);
+const WindowListItem = windowedChild(ListItem);
+const WindowTableRow = windowedChild(TableRow);
+
+// Give React node views (formulas) their portal store before Tiptap creates
+// the view. The desktop editor can then attach the original DOM, without
+// EditorContent reinstalling every node view and discarding the first tree.
+function prepareRichView({ editor }) {
+  editor.contentComponent = createContentComponent();
+}
+
+function RichContent({ editor, ...handlers }) {
+  const container = useRef(null);
+  const store = editor.contentComponent;
+  const portals = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  useLayoutEffect(() => {
+    const { dom } = editor.view;
+    container.current.append(dom);
+    editor.view.updateRoot();
+    editor.isEditorContentInitialized = true;
+    return () => {
+      editor.isEditorContentInitialized = false;
+      dom.remove();
+    };
+  }, [editor]);
+  return <div ref={container} {...handlers}>{Object.values(portals)}</div>;
+}
+
+// Mount Tiptap only for a real rich-text session. A source-only or empty
+// workspace should not allocate an editor, its plugins or an undo history.
+function RichSession({ options, session, onReady }) {
+  // The session key owns content. Avoid reapplying the original Markdown
+  // string to the already-parsed editor on every toolbar or outline update.
+  const editor = useEditor(options, [options.extensions]);
+  useLayoutEffect(() => {
+    onReady({ editor, session });
+    return () => onReady(null);
+  }, [editor, session, onReady]);
+  return null;
+}
+
+export {
+  RichContent, RichSession, prepareRichView, WindowParagraph, WindowListItem, WindowTableRow,
+  NoteTasks, NoteTable, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits,
+  InlineMath, BlockMath, FormulaDialog, StarterKit, Markdown, Placeholder, Highlight, TableHeader, TableCell,
+  CodeFeatures, FindBar, LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController, mayNeedPages,
+  BlockLayout, WindowTaskItem, blockLayout, syncBlocks, watchBlocks, ReadingBar, readPosition, restorePosition,
+};
