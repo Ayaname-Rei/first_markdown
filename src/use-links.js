@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 import { flattenFiles } from './ui-utils.js';
 import { buildNetwork, networkBuilder } from './wiki.js';
 
@@ -40,12 +40,13 @@ export function createLinkIndex(folder, setResult) {
       snapshot = apply(changes);
       changes.clear();
     }
-    setResult({ folder, ...snapshot, pending: pending > 0, processed: paths.length - pending, failed: errors.size });
+    const next = { folder, ...snapshot, pending: pending > 0, processed: paths.length - pending, failed: errors.size };
+    startTransition(() => setResult(next));
   }
   function refresh(urgent = false) {
     if (disposed || (timer && !urgent)) return;
     clearTimeout(timer);
-    timer = setTimeout(publish, !urgent && pending && large ? 450 : 120);
+    timer = setTimeout(publish, !urgent && pending && large ? 800 : 120);
   }
   function schedule(delay) {
     wake = setTimeout(() => {
@@ -59,7 +60,7 @@ export function createLinkIndex(folder, setResult) {
   function pump() {
     if (disposed || paused || wake) return;
     while (cursor < queue.length && running < 3) {
-      if (large && !allowance) { schedule(12); return; }
+      if (large && !allowance) { schedule(0); return; }
       allowance--;
       const path = queue[cursor++];
       if (revisions.has(path)) {

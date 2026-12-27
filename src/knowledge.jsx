@@ -62,7 +62,21 @@ const degree = (node) => node.incoming.length + node.outgoing.length;
 
 // A deterministic small force layout. Only simulate the visible subset, and
 // keep positions stable while highlighting nodes or panning.
-function layout(nodes, edges, current) {
+function createLayout() {
+  // Network snapshots share unchanged nodes. If the same pages (and their
+  // edges) are visible, out-of-view indexing cannot affect the simulation.
+  let last, center, drawing;
+  return (nodes, current) => {
+    if (center !== current || last?.length !== nodes.length || nodes.some((node, i) => node !== last[i])) {
+      drawing = layout(nodes, current);
+      last = nodes;
+      center = current;
+    }
+    return drawing;
+  };
+}
+
+function layout(nodes, current) {
   const points = nodes.map((node, i) => {
     const angle = i * 2.399963;
     const radius = i === 0 && node.path === current ? 0 : 80 + 110 * Math.sqrt(i / nodes.length);
@@ -70,7 +84,12 @@ function layout(nodes, edges, current) {
       r: node.path === current ? 16 : Math.min(14, 6 + Math.sqrt(degree(node)) * 2.5) };
   });
   const byPath = new Map(points.map((p) => [p.path, p]));
-  const lines = edges.filter(([a, b]) => byPath.has(a) && byPath.has(b)).map(([a,b]) => [byPath.get(a), byPath.get(b)]);
+  const lines = [];
+  for (const source of points) {
+    for (const target of source.outgoing) {
+      if (byPath.has(target)) lines.push([source, byPath.get(target)]);
+    }
+  }
   for (let t = 0; t < 110; t++) {
     const step = (1 - t / 115) * .8;
     for (const p of points) {
@@ -134,6 +153,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const drag = useRef(null);
   const center = local ? selected : active;
+  const draw = useMemo(createLayout, []);
   const { points, lines, total } = useMemo(() => {
     const node = network.nodes.get(center);
     const neighbors = new Set([center, ...node?.incoming || [], ...node?.outgoing || []]);
@@ -143,8 +163,8 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
       (!query || entry.path.toLowerCase().includes(query)));
     matches.sort((a, b) => Number(b.path === center) - Number(a.path === center) ||
       Number(neighbors.has(b.path)) - Number(neighbors.has(a.path)) || degree(b) - degree(a));
-    return { ...layout(matches.slice(0, maxShown), network.edges, center), total: matches.length };
-  }, [network.nodes, network.edges, center, local, isolates, term]);
+    return { ...draw(matches.slice(0, maxShown), center), total: matches.length };
+  }, [network.nodes, draw, center, local, isolates, term]);
   const labels = useMemo(() => placeLabels(points, selected, zoom), [points, selected, zoom]);
   const chosen = network.nodes.get(selected);
   const near = new Set([selected, ...chosen?.incoming || [], ...chosen?.outgoing || []]);
