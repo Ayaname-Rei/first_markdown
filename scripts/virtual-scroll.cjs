@@ -150,12 +150,18 @@ async function run() {
       await page.locator('.save-indicator.saved').first().waitFor();
       assert.ok(await fs.readFile(file, 'utf8') === draft, 'undo middle edit after navigation');
       console.log('Passed paragraph jumps, find across hidden pages and exact save.');
-      await jump(30);
-      await page.keyboard.press('Backspace');
-      await page.waitForFunction(() => {
-        const text = document.querySelector('.editor-content').editor.state.selection.$from.parent.textContent;
-        return text.includes('样本 29 的') && text.includes('样本 30 的');
+      // Resolve the boundary from the real first page, since its size may
+      // differ from that of an interior page.
+      const boundary = await editor.evaluate(el => {
+        const first = el.editor.state.doc.firstChild;
+        return first.content.content.filter(n => n.type.name === 'paragraph').length + 1;
       });
+      await jump(boundary);
+      await page.keyboard.press('Backspace');
+      await page.waitForFunction(n => {
+        const text = document.querySelector('.editor-content').editor.state.selection.$from.parent.textContent;
+        return text.includes('样本 ' + (n - 1) + ' 的') && text.includes('样本 ' + n + ' 的');
+      }, boundary);
       await page.keyboard.press('Control+z');
       await page.keyboard.press('Control+s');
       await page.locator('.save-indicator.saved').first().waitFor();

@@ -21,7 +21,8 @@ test('page boundaries do not change block order, Markdown or multi-page clipboar
   doc.check();
   assert.ok(isPaged(doc) && !isPaged(plain));
   assert.ok(flatBlocks(doc).eq(plain.content));
-  assert.equal(doc.childCount, Math.ceil(json.content.length / pageSize));
+  assert.ok(doc.childCount <= Math.ceil(json.content.length / pageSize) + 3);
+  assert.equal(doc.child(2).childCount, pageSize);
   const range = TextSelection.create(doc, 2, doc.content.size - 2);
   const copy = unwrapSlice(range.content());
   assert.ok(copy.eq(TextSelection.create(plain, 1, plain.content.size - 1).content()));
@@ -73,6 +74,16 @@ test('medium notes keep a bounded initial view and the full editable block order
   assert.deepEqual([...first], [0, 1, note.childCount - 1]);
   const next = livePages(note.childCount, 1, TextSelection.atStart(note));
   assert.ok(next.has(2) && next.has(3) && next.has(note.childCount - 1));
-  assert.ok([...first].reduce((sum, i) => sum + note.child(i).childCount, 0) <= pageThreshold / 2);
+  assert.ok([...first].reduce((sum, i) => sum + note.child(i).childCount, 0) <= 24);
   assert.deepEqual(flatBlocks(note).toJSON(), schema.nodeFromJSON({ type: 'doc', content: blocks }).content.toJSON());
+});
+
+test('the first paint bounds both ends without losing a partial interior page', () => {
+  for (let n = pageThreshold; n < 2 * pageThreshold + pageSize; n++) {
+    const blocks = json.content.slice(0, n);
+    const pages = packBlocks(blocks);
+    assert.ok(pages.every(p => p.content.length > 0 && p.content.length <= pageSize));
+    assert.equal(pages[0].content.length + pages[1].content.length + pages.at(-1).content.length, 24);
+    assert.deepEqual(pages.flatMap(p => p.content), blocks);
+  }
 });

@@ -19,11 +19,16 @@ export function mayNeedPages(source) {
 // Only group whole top-level blocks. Lists, tables, code and atoms stay intact.
 export function packBlocks(content) {
   const pages = [];
-  // For medium notes, keep the first window smaller than the document
-  // even with the two neighbours and last page needed for navigation.
+  // The opening view includes two leading pages and the final page for
+  // keyboard navigation. Keep these small even when the note is very long.
+  // Interior pages still amortize scroll updates across full-sized groups.
+  const edge = pageSize / 4;
   const size = content.length < 2 * pageThreshold ? pageSize / 2 : pageSize;
-  for (let i = 0; i < content.length; i += size) {
-    pages.push({ type: pageType, content: content.slice(i, i + size) });
+  for (let i = 0; i < content.length;) {
+    const remaining = content.length - i;
+    const count = i < 2 * edge || remaining <= edge ? edge : Math.min(size, remaining - edge);
+    pages.push({ type: pageType, content: content.slice(i, i + count) });
+    i += count;
   }
   return pages;
 }

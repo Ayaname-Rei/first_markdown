@@ -29,7 +29,7 @@ jobs:
       - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs test/index-scheduler.test.js test/graph-layout.test.js test/block-layout.test.js
       - run: node scripts/editor-smoke.cjs
         timeout-minutes: 3
-      - run: node scripts/welcome-smoke.cjs
+      - run: node scripts/virtual-scroll.cjs\n        timeout-minutes: 3\n      - run: node scripts/welcome-smoke.cjs
         timeout-minutes: 2
       - run: node scripts/workspace-smoke.cjs
         timeout-minutes: 3
@@ -67,7 +67,7 @@ jobs:
       - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs test/index-scheduler.test.js test/graph-layout.test.js test/block-layout.test.js
       - run: node scripts/editor-smoke.cjs
         timeout-minutes: 3
-      - run: node scripts/welcome-smoke.cjs
+      - run: node scripts/virtual-scroll.cjs\n        timeout-minutes: 3\n      - run: node scripts/welcome-smoke.cjs
         timeout-minutes: 2
       - run: node scripts/workspace-smoke.cjs
         timeout-minutes: 3
