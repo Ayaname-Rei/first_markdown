@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { grantFolder } from '../electron/vault.cjs';
 import { directorySnapshot, listDirectory } from '../electron/directory.cjs';
-import { createCatalog, rowWindow, treeRows, workspaceCache, unpackDirectory } from '../src/workspace.js';
+import { createCatalog, rowWindow, treeRows, treeRowIndex, workspaceCache, unpackDirectory } from '../src/workspace.js';
 
 const dir = directory => ({ kind: 'folder', directory, relativePath: directory });
 const file = relativePath => ({ kind: 'file', relativePath });
@@ -148,4 +148,62 @@ test('compact directory snapshots round-trip Unicode, child pages, case and nest
     assert.equal(typeof snapshot, 'string');
     assert.deepEqual(unpackDirectory(snapshot), await listDirectory(root, folder));
   }
+});
+
+test('a large collapsed tree only needs the root and slices just the requested rows', async () => {
+  const nodes = Array.from({ length: 9998 }, (_, i) => file(i + '.md'));
+  const tree = root(dir('folder'), ...nodes);
+  const catalog = createCatalog(tree, async () => root(file('folder/child.md')));
+  const shallow = catalog.snapshot().tree;
+  assert.equal(shallow.children, tree.children);
+  assert.equal(catalog.snapshot().complete, false);
+  const collapsed = new Set(['']);
+  const index = treeRowIndex(shallow, collapsed, false);
+  assert.equal(index.length, 9999);
+  assert.equal(index.indexOfPath('9997.md'), 9998);
+  assert.deepEqual(index.slice(9997, 9999), [
+    { node: nodes[9996], depth: 0, open: false },
+    { node: nodes[9997], depth: 0, open: false },
+  ]);
+  await catalog.expand('folder');
+  assert.equal(catalog.snapshot().complete, true);
+  const expanded = catalog.snapshot().tree;
+  for (const [open, filter] of [[collapsed, false], [new Set(['', 'folder']), false], [collapsed, true]]) {
+    const rows = treeRows(expanded, open, filter);
+    const view = treeRowIndex(expanded, open, filter);
+    assert.equal(view.length, rows.length);
+    assert.equal(view.indexOfPath('folder/child.md'), rows.findIndex(r => r.node.relativePath === 'folder/child.md'));
+    assert.deepEqual(view.slice(0, 6), rows.slice(0, 6));
+  }
+});
+
+test('flat snapshots are fresh on reopen and gain and lose subpages without a cached tree', async t => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-flat-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const dir = await grantFolder(tmp);
+  await fs.writeFile(path.join(dir, 'Note.markdown'), '# A');
+  await fs.writeFile(path.join(dir, 'draft.txt'), 'B');
+  const entries = async () => JSON.parse(await directorySnapshot(dir))[2];
+  assert.deepEqual(await entries(), ['Note.markdown']);
+  await fs.mkdir(path.join(dir, 'note'));
+  assert.deepEqual(await entries(), [['Note.markdown', 'note']]);
+  await fs.rmdir(path.join(dir, 'note'));
+  await fs.rename(path.join(dir, 'Note.markdown'), path.join(dir, '归档.md'));
+  assert.deepEqual(await entries(), ['归档.md']);
+});
+
+test('a moved recent folder cannot grant access to the new junction target', async t => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-recent-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const root = await fs.realpath(tmp);
+  const recent = path.join(root, 'notes');
+  const other = path.join(root, 'other');
+  await fs.mkdir(recent);
+  await fs.mkdir(other);
+  assert.equal(await grantFolder(recent, { recent: true }), recent);
+  await fs.rename(recent, path.join(root, 'moved'));
+  await fs.symlink(other, recent, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(grantFolder(recent, { recent: true }), /重新选择/);
+  await assert.rejects(directorySnapshot(other), /请先打开/);
+  await assert.rejects(directorySnapshot(recent), /位置已更改/);
 });

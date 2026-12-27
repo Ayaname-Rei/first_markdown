@@ -128,6 +128,23 @@ async function run() {
     await heading('已修复').waitFor();
     await click('返回首页');
 
+    // A folder with an empty first branch still offers a direct way to
+    // locate a note elsewhere without scanning all branches on initial open.
+    const nested = path.join(temp, '分卷笔记');
+    await fs.mkdir(path.join(nested, '01'), { recursive: true });
+    await fs.mkdir(path.join(nested, '02'));
+    await fs.writeFile(path.join(nested, '02', '远行.md'), '# 远行');
+    await app.evaluate(({ dialog }, dir) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    }, nested);
+    await click('打开文件夹');
+    await button('查找其他页面').waitFor();
+    await shot('workspace-browse');
+    await click('查找其他页面');
+    await page.getByRole('option').filter({ hasText: '远行' }).click();
+    await heading('远行').waitFor();
+    await click('返回首页');
+
     // A large flat folder must not mount thousands of rows or auto-index its bodies.
     const flat = path.join(temp, '工作日志');
     await fs.mkdir(flat);
@@ -161,6 +178,17 @@ async function run() {
     await click('返回首页');
     await page.locator('.welcome-screen').waitFor();
     assert.equal(await rows.count(), 0);
+    // Recent opens must see both a new first file and changes to its body.
+    const fresh = path.join(flat, '00 新增.md');
+    await fs.writeFile(fresh, '# 新增记录');
+    await page.locator('.recent-open').filter({ hasText: '工作日志' }).click();
+    await heading('新增记录').waitFor();
+    await click('返回首页');
+    await fs.writeFile(fresh, '# 返回后更新');
+    await page.locator('.recent-open').filter({ hasText: '工作日志' }).click();
+    await heading('返回后更新').waitFor();
+    await click('返回首页');
+    await page.locator('.welcome-screen').waitFor();
     assert.deepEqual(errors, []);
     console.log('Passed bad first note, lazy folders, subpages, nested links, search, retry and 1,500-row navigation.');
   } catch (error) {

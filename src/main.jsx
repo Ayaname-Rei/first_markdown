@@ -2131,7 +2131,12 @@ function App({ initialPreferences, startupError }) {
                   <button type="button" onClick={() => openDocument(issue.path)}>重新读取</button>
                   {!preferences.sidebarOpen && <button type="button" onClick={toggleSidebar}>展开侧栏</button>}
                 </section> : <p>{tree.children.length ? '在侧栏选择页面，或新建一篇文档。' : '这里还没有 Markdown 文档。新建一篇，开始记录吧。'}</p>}
-                <button className="new-note" type="button" onClick={newNote}><Plus size={16} />新建文档</button>
+                <div className="workspace-actions">
+                  <button className="new-note" type="button" onClick={newNote}><Plus size={16} />新建文档</button>
+                  {tree.children.length > 0 && <button className="browse-notes" type="button" onClick={() => setSearchOpen(true)}>
+                    <Search size={16} />查找其他页面
+                  </button>}
+                </div>
               </div>
             )}
           </main>

@@ -1,5 +1,6 @@
 // node scripts/workspace-benchmark.cjs previous . outputs one JSON line per version.
-// Same 1,500-file workspace, fresh profiles, one picker open + three recent opens.
+// Use the same notes in fresh profiles. The first open uses the folder picker.
+// INKSPACE_WORKSPACE_LARGE=1 exercises 10,000 files with 11 recent opens.
 const { _electron: electron } = require('playwright-core');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -10,6 +11,10 @@ const { memorySample } = require('./benchmark.cjs');
 
 // Optional stress run includes an indexed search before every return to home.
 const stress = process.env.INKSPACE_WORKSPACE_SEARCH === '1';
+const large = process.env.INKSPACE_WORKSPACE_LARGE === '1';
+assert.ok(!stress || !large, 'Run large-folder and search benchmarks separately');
+const files = large ? 10000 : 1500;
+const rounds = large ? 12 : stress ? 20 : 4;
 
 async function measure(root, profile, folder) {
   const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
@@ -26,7 +31,7 @@ async function measure(root, profile, folder) {
       return app.getVersion();
     }, folder);
     const cdp = await page.context().newCDPSession(page);
-    const report = { version, platform: process.platform, files: 1500, samples: [] };
+    const report = { version, platform: process.platform, files, samples: [] };
     async function sample(stage, readyMs) {
       const { privateMiB, rendererPrivateMiB } = await memorySample(app);
       const { nodes, jsEventListeners } = await cdp.send('Memory.getDOMCounters');
@@ -36,7 +41,7 @@ async function measure(root, profile, folder) {
     }
     await wait(1000);
     await sample('home');
-    for (let i = 0; i < (stress ? 20 : 4); i++) {
+    for (let i = 0; i < rounds; i++) {
       const readyMs = await page.evaluate(async index => {
         const button = document.querySelector(index ? '.recent-open' : '.open-folder');
         const start = performance.now();
@@ -72,8 +77,10 @@ async function measure(root, profile, folder) {
       await sample('idle' + seconds);
     }
     assert.deepEqual(errors, []);
-    if (stress) assert.ok(report.samples.filter(s => /^(back|idle)/.test(s.stage)).every(s => !s.rows && !s.workers));
-    console.log(stress ? 'Stress measurements' : 'Workspace measurements', JSON.stringify(report));
+    assert.ok(report.samples.filter(s => /^(back|idle)/.test(s.stage)).every(s => !s.rows && !s.workers));
+    assert.ok(report.samples.filter(s => s.stage.startsWith('open')).every(s => s.rows > 0 && s.rows < 100));
+    const label = large ? 'Large workspace' : stress ? 'Stress' : 'Workspace';
+    console.log(label + ' measurements', JSON.stringify(report));
   } finally { await app.close(); }
 }
 
@@ -82,9 +89,9 @@ async function run() {
   try {
     const folder = path.join(temp, 'notes');
     await fs.mkdir(folder);
-    for (let i = 0; i < 1500; i += 30) {
-      await Promise.all(Array.from({ length: 30 }, (_, j) =>
-        fs.writeFile(path.join(folder, String(i + j).padStart(4, '0') + '.md'), '# Workspace\n\n项目记录\n' +
+    for (let i = 0; i < files; i += 30) {
+      await Promise.all(Array.from({ length: Math.min(30, files - i) }, (_, j) =>
+        fs.writeFile(path.join(folder, (large ? '考察记录 ' : '') + String(i + j).padStart(4, '0') + '.md'), '# Workspace\n\n项目记录\n' +
           (stress ? ((i + j) % 100 === 2 ? '野花' : '云海') : ''))));
     }
     const roots = process.argv.length > 2 ? process.argv.slice(2) : ['.'];

@@ -3,11 +3,11 @@ const path = require('node:path');
 const { resolveInVault, shouldSkipDirectory, isMarkdownPath } = require('./vault.cjs');
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base' });
-const compare = (a, b) => collator.compare(a.name, b.name);
+const compare = collator.compare;
 
 // The renderer only receives names and relative paths for one directory.
 // Re-check every component at expansion time, even for a previously seen path.
-async function listDirectory(root, directory = '') {
+async function scanDirectory(root, directory) {
   if (typeof directory !== 'string' || directory.split('/').some(shouldSkipDirectory)) {
     throw new Error('请选择可见的文件夹。');
   }
@@ -15,40 +15,50 @@ async function listDirectory(root, directory = '') {
   const entries = await fs.readdir(absolute, { withFileTypes: true });
   const folders = [];
   const files = [];
-  const pages = new Map();
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
     const { name } = entry;
-    const relativePath = directory ? directory + '/' + name : name;
-    if (entry.isDirectory() && !shouldSkipDirectory(name)) {
-      folders.push({ kind: 'folder', name, relativePath, directory: relativePath });
-    } else if (entry.isFile() && isMarkdownPath(name)) {
-      const file = { kind: 'file', name, relativePath };
-      files.push(file);
-      pages.set(path.basename(name, path.extname(name)).toLocaleLowerCase(), file);
-    }
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory() && !shouldSkipDirectory(name)) folders.push(name);
+    else if (entry.isFile() && isMarkdownPath(name)) files.push(name);
     if (folders.length + files.length > 10000) throw new Error('目录和文档超过 10,000 项。');
   }
 
-  // A page and its same-stem directory share a row. Keep the actual directory
-  // spelling for Linux and for children of .markdown documents.
+  // In a flat folder the sorted names already are the complete wire format.
+  // Only build a lookup for page directories if there are folders to match.
+  const name = path.basename(absolute);
+  if (!folders.length) return { name, files: files.sort(compare), folders };
+  const pages = new Map();
+  for (const file of files) pages.set(path.basename(file, path.extname(file)).toLocaleLowerCase(), file);
+  const paired = new Map();
   const standalone = folders.sort(compare).filter(folder => {
-    const page = pages.get(folder.name.toLocaleLowerCase());
-    if (!page || page.directory) return true;
-    page.directory = folder.relativePath;
+    const page = pages.get(folder.toLocaleLowerCase());
+    if (!page || paired.has(page)) return true;
+    paired.set(page, folder);
     return false;
   });
-  return { kind: 'folder', name: path.basename(absolute), relativePath: directory,
-    children: [...standalone, ...files.sort(compare)] };
+  return { name, files: files.sort(compare), folders: standalone, paired };
 }
 
-// A single string crosses the isolated worlds instead of thousands of
-// cloned and frozen objects. Preserve the actual case of child directories.
+async function listDirectory(root, directory = '') {
+  const { name, files, folders, paired } = await scanDirectory(root, directory);
+  const prefix = directory ? directory + '/' : '';
+  const children = folders.map(name => ({ kind: 'folder', name, relativePath: prefix + name, directory: prefix + name }));
+  for (const file of files) {
+    const node = { kind: 'file', name: file, relativePath: prefix + file };
+    if (paired?.has(file)) node.directory = prefix + paired.get(file);
+    children.push(node);
+  }
+  return { kind: 'folder', name, relativePath: directory, children };
+}
+
+// A single string crosses the isolated worlds. Keep the actual directory
+// spelling for Linux and for children of .markdown documents.
 async function directorySnapshot(root, directory = '') {
-  const branch = await listDirectory(root, directory);
-  const entries = branch.children.map(item => item.kind === 'folder' ? [item.name] :
-    item.directory ? [item.name, path.basename(item.directory)] : item.name);
-  return JSON.stringify([branch.name, directory, entries]);
+  const { name, files, folders, paired } = await scanDirectory(root, directory);
+  if (!paired) return JSON.stringify([name, directory, files]);
+  const entries = folders.map(folder => [folder]);
+  for (const file of files) entries.push(paired.has(file) ? [file, paired.get(file)] : file);
+  return JSON.stringify([name, directory, entries]);
 }
 
 module.exports = { listDirectory, directorySnapshot };

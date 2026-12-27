@@ -152,20 +152,21 @@ async function openVaultDialog() {
   });
 
   if (result.canceled || !result.filePaths[0]) return null;
-  return enterVault(result.filePaths[0]);
+  return rememberAndList(await grantFolder(result.filePaths[0]));
 }
 
 async function openRecentVault(rootPath) {
   await preferenceWrites;
   const { recentVaults } = await getPreferences();
-  if (!recentVaults.includes(rootPath) || await fs.realpath(rootPath) !== rootPath) {
-    throw new Error('请重新选择此文件夹。');
-  }
-  return enterVault(rootPath);
+  if (!recentVaults.includes(rootPath)) throw new Error('请重新选择此文件夹。');
+  // Validate the canonical path at the point of granting access. A recent
+  // folder must never silently grant access to the target of a new junction.
+  const root = await grantFolder(rootPath, { recent: true });
+  if (recentVaults[0] === root) return getVault(root);
+  return rememberAndList(root);
 }
 
-async function enterVault(rootPath) {
-  const root = await grantFolder(rootPath);
+async function rememberAndList(root) {
   // Directory enumeration and saving the shortcut are independent after authorization.
   const [vault] = await Promise.all([getVault(root), rememberRecent('recentVaults', root)]);
   return vault;

@@ -32,8 +32,9 @@ function assertRoot(root) {
   return root;
 }
 
-async function grantFolder(folder) {
+async function grantFolder(folder, { recent = false } = {}) {
   const root = await fs.realpath(folder);
+  if (recent && root !== folder) throw new Error('请重新选择此文件夹。');
   if (!(await fs.stat(root)).isDirectory()) throw new Error('所选位置不是文件夹。');
   folders.add(root);
   return root;

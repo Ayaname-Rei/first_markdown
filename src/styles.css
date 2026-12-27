@@ -282,7 +282,10 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
 .empty-workspace { flex: 1; overflow: auto; font-size: 14px; }
 .empty-workspace h2, .empty-workspace p { margin: 0; max-width: min(440px, 80%); text-align: center; overflow-wrap: anywhere; }
 .empty-workspace h2 { color: var(--ink); font: 650 25px var(--font-serif); }
-.empty-workspace .new-note { padding: 0 24px; margin-top: 10px; min-height: 42px; font-size: 14px; }
+.workspace-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 10px; }
+.workspace-actions button { display: inline-flex; align-items: center; gap: 8px; padding: 0 20px; min-height: 42px; border-radius: 9px; font-size: 14px; }
+.workspace-actions .browse-notes { border: 1px solid var(--line-strong); color: var(--ink); }
+.workspace-actions .browse-notes:hover { background: var(--panel-raised); }
 .empty-illustration { width: 152px; height: 116px; position: relative; margin-bottom: 6px; color: var(--accent); }
 .empty-illustration::before {
   content: ""; position: absolute; inset: 10px 0 0; background: var(--accent-soft);

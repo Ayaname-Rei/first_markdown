@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, FilePlus2, FileText, FileWarning, Folder, FolderOpen, FolderPlus,
   FolderSearch, LoaderCircle, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import { rowWindow, treeRows } from './workspace';
+import { rowWindow, treeRowIndex } from './workspace';
 import { fileStem, fileErrorMessage } from './ui-utils';
 
 const rowHeight = 38;
@@ -9,7 +9,7 @@ const rowHeight = 38;
 export const VaultTree = React.memo(function VaultTree({ node, expandedFolders, query, activePath,
   selectedFolder, nodeMenu, onToggleFolder, onOpenFile, onOpenMenu, onCreateFile, onCreateFolder,
   onCreateSubpage, onRename, onDelete, onReveal, issue, locate, scanning }) {
-  const rows = useMemo(() => treeRows(node, expandedFolders, query), [node, expandedFolders, query]);
+  const rows = useMemo(() => treeRowIndex(node, expandedFolders, query), [node, expandedFolders, query]);
   const scroll = useRef(null);
   const mounted = useRef(false);
   const nextFocus = useRef(null);
@@ -17,7 +17,9 @@ export const VaultTree = React.memo(function VaultTree({ node, expandedFolders, 
   const { first, end } = rowWindow(rows.length, viewport.top, viewport.height, rowHeight);
 
   function measure() {
-    const { scrollTop: top, clientHeight: height } = scroll.current;
+    // Scrolling by pixels within a row leaves the rendered range unchanged.
+    const { scrollTop, clientHeight: height } = scroll.current;
+    const top = Math.floor(scrollTop / rowHeight) * rowHeight;
     setViewport(old => old.top === top && old.height === height ? old : { top, height });
   }
   useLayoutEffect(() => {
@@ -32,7 +34,7 @@ export const VaultTree = React.memo(function VaultTree({ node, expandedFolders, 
     else if (y + rowHeight > box.scrollTop + box.clientHeight) box.scrollTop = y + rowHeight - box.clientHeight;
     measure();
   }
-  const activeIndex = useMemo(() => rows.findIndex(row => row.node.relativePath === activePath), [rows, activePath]);
+  const activeIndex = useMemo(() => rows.indexOfPath(activePath), [rows, activePath]);
   useLayoutEffect(() => {
     // A new scroller is already at the top. Let ResizeObserver measure
     // after the editor mounts instead of forcing layout of the empty shell.

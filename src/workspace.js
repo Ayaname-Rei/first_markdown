@@ -17,17 +17,22 @@ export function createCatalog(root, read) {
 
   function publish() {
     if (closed) return;
-    let missing = 0;
+    let missing = false;
     function attach(node) {
       const path = node.directory;
       if (!path) return node;
       if (!branches.has(path)) {
-        missing++;
+        missing = true;
         return failures.has(path) ? { ...node, error: failures.get(path) } : node;
       }
       return { ...node, children: branches.get(path).map(attach) };
     }
-    const tree = { ...header, children: branches.get('').map(attach) };
+    // Root entries are immutable. Until a subfolder is expanded or reports
+    // an error, a second array of the same entries would add no information.
+    const root = branches.get('');
+    const shallow = branches.size === 1 && !failures.size;
+    if (shallow) missing = root.some(node => node.directory);
+    const tree = { ...header, children: shallow ? root : root.map(attach) };
     snapshot = { tree, complete: !missing, failed: failures.size, scanning: Boolean(scanning) };
     listeners.forEach(fn => fn());
   }
@@ -247,6 +252,25 @@ export function treeRows(tree, expanded, filter) {
   }
   visit(tree.children, 0);
   return rows;
+}
+
+// On opening or collapsing the tree every visible item is at the root.
+// Keep the source array and materialize row metadata only for the viewport.
+export function treeRowIndex(tree, expanded, filter) {
+  if (!filter && expanded.size === 1 && expanded.has('')) {
+    const nodes = tree.children;
+    return {
+      length: nodes.length,
+      indexOfPath: path => nodes.findIndex(node => node.relativePath === path),
+      slice: (first, end) => nodes.slice(first, end).map(node => ({ node, depth: 0, open: false })),
+    };
+  }
+  const rows = treeRows(tree, expanded, filter);
+  return {
+    length: rows.length,
+    indexOfPath: path => rows.findIndex(row => row.node.relativePath === path),
+    slice: (first, end) => rows.slice(first, end),
+  };
 }
 
 export function rowWindow(length, offset, height, rowHeight = 38) {
