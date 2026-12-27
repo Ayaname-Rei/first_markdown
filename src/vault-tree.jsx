@@ -11,6 +11,7 @@ export const VaultTree = React.memo(function VaultTree({ node, expandedFolders, 
   onCreateSubpage, onRename, onDelete, onReveal, issue, locate, scanning }) {
   const rows = useMemo(() => treeRows(node, expandedFolders, query), [node, expandedFolders, query]);
   const scroll = useRef(null);
+  const mounted = useRef(false);
   const nextFocus = useRef(null);
   const [viewport, setViewport] = useState({ top: 0, height: 500 });
   const { first, end } = rowWindow(rows.length, viewport.top, viewport.height, rowHeight);
@@ -33,6 +34,12 @@ export const VaultTree = React.memo(function VaultTree({ node, expandedFolders, 
   }
   const activeIndex = useMemo(() => rows.findIndex(row => row.node.relativePath === activePath), [rows, activePath]);
   useLayoutEffect(() => {
+    // A new scroller is already at the top. Let ResizeObserver measure
+    // after the editor mounts instead of forcing layout of the empty shell.
+    if (!mounted.current) {
+      mounted.current = true;
+      if (query || activeIndex <= 0) return;
+    }
     if (query || activeIndex < 0) {
       scroll.current.scrollTop = 0;
       measure();

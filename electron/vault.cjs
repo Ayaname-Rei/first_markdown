@@ -78,16 +78,28 @@ function authorizedPath(root, relativePath, { document = false, allowRoot = fals
 }
 
 async function resolveInVault(root, relativePath = '', options) {
+  return (await inspectPath(root, relativePath, options)).target;
+}
+
+// Index freshness checks need the final lstat with nanosecond timestamps.
+// Reuse the same check that rejects symlinks instead of statting twice.
+async function inspectPath(root, relativePath, options, precise = false) {
   const target = authorizedPath(root, relativePath, options);
   // A junction or symlink may have appeared since the tree scan.
   const parts = relativePath === '' ? [] : relativePath.split('/');
   if (await fs.realpath(root) !== root) throw new Error('文件夹位置已更改，请重新打开。');
   let current = root;
+  let stat;
   for (const part of parts) {
     current = path.join(current, part);
-    if ((await fs.lstat(current)).isSymbolicLink()) throw new Error('不能操作符号链接或目录联接。');
+    stat = await fs.lstat(current, { bigint: precise && current === target });
+    if (stat.isSymbolicLink()) throw new Error('不能操作符号链接或目录联接。');
   }
-  return target;
+  return { target, stat };
+}
+
+async function documentStat(root, relativePath) {
+  return (await inspectPath(root, relativePath, { document: true }, true)).stat;
 }
 
 function unchanged(current, original) {
@@ -133,7 +145,7 @@ function sameStamp(a, b) {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
-async function readDocument(root, relativePath, index) {
+async function readDocument(root, relativePath, index, { contentOnly = false } = {}) {
   const file = await resolveInVault(root, relativePath, { document: true });
   const handle = await fs.open(file, 'r');
   try {
@@ -147,6 +159,7 @@ async function readDocument(root, relativePath, index) {
       const after = await handle.stat({ bigint: true });
       if (before.size === BigInt(bytes.length) && sameStamp(before, after)) index(file, content, after);
     }
+    if (contentOnly) return { content };
     return { content, revision: revision(bytes), modifiedAt: index ? Number(stats.mtimeNs) / 1e6 : stats.mtimeMs, size: Number(stats.size) };
   } finally {
     await handle.close();
@@ -312,6 +325,6 @@ async function deleteNode(root, relativePath, trashItem) {
 
 module.exports = {
   isMarkdownPath, isGrantedDocument, authorizedPath, safeLeafName, assertRoot, grantFolder, prepareDocumentOpen,
-  resolveInVault, readDocument, writeDocument, writeChosenFile, createDocument, createFolder, shouldSkipDirectory,
+  resolveInVault, documentStat, readDocument, writeDocument, writeChosenFile, createDocument, createFolder, shouldSkipDirectory,
   renameNode, deleteNode, sameStamp,
 };

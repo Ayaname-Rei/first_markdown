@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { flattenFiles } from './ui-utils.js';
-import { buildNetwork } from './wiki.js';
+import { buildNetwork, networkBuilder } from './wiki.js';
 
 const empty = { ...buildNetwork([], new Map()), pending: true, failed: 0 };
 
@@ -20,19 +20,56 @@ export function createLinkIndex(folder, setResult) {
     if (!saved?.has(path)) queue.push(path);
     else if (saved.get(path).length) records.set(path, saved.get(path));
   }
+  const large = paths.length > 500;
   const revisions = new Map();
   const errors = new Set();
   const jobs = new Map();
-  let worker, idle, timer, draft;
+  const changes = new Map(records);
+  let worker, idle, timer, draft, wake, apply, snapshot;
   let disposed = false;
+  let paused = false;
+  let running = 0;
   let cursor = 0;
   let pending = queue.length;
-  function refresh() {
-    if (timer || disposed) return;
-    timer = setTimeout(() => {
-      timer = null;
-      setResult({ folder, ...buildNetwork(paths, records), pending: pending > 0, processed: paths.length - pending, failed: errors.size });
-    }, pending && paths.length > 500 ? 450 : 120);
+  let allowance = 48;
+  function publish() {
+    timer = null;
+    if (disposed) return;
+    if (!apply) apply = networkBuilder(paths);
+    if (!snapshot || changes.size) {
+      snapshot = apply(changes);
+      changes.clear();
+    }
+    setResult({ folder, ...snapshot, pending: pending > 0, processed: paths.length - pending, failed: errors.size });
+  }
+  function refresh(urgent = false) {
+    if (disposed || (timer && !urgent)) return;
+    clearTimeout(timer);
+    timer = setTimeout(publish, !urgent && pending && large ? 450 : 120);
+  }
+  function schedule(delay) {
+    wake = setTimeout(() => {
+      wake = null;
+      allowance = 48;
+      pump();
+    }, delay);
+  }
+  // Limit outstanding reads AND worker messages. Yield between batches even
+  // if a fully cached workspace returns every read in the same microtask turn.
+  function pump() {
+    if (disposed || paused || wake) return;
+    while (cursor < queue.length && running < 3) {
+      if (large && !allowance) { schedule(12); return; }
+      allowance--;
+      const path = queue[cursor++];
+      if (revisions.has(path)) {
+        pending--;
+        if (!pending) refresh(true);
+        continue;
+      }
+      running++;
+      void scan(path);
+    }
   }
   function finish({ path, links, revision, scanning, failed }) {
     if (disposed) return;
@@ -46,12 +83,19 @@ export function createLinkIndex(folder, setResult) {
       } else {
         if (scanning) saved?.set(path, links);
         changed = errors.delete(path) || !sameLinks(records.get(path), links);
+        if (changed) changes.set(path, links);
         if (links.length) records.set(path, links);
         else records.delete(path);
       }
     }
-    if (scanning) { pending--; void scan(); }
-    if (changed || (scanning && pending % 100 === 0)) refresh();
+    if (scanning) {
+      pending--;
+      running--;
+      pump();
+      if (!pending || paused) refresh(true);
+      else if (changed || pending % 100 === 0) refresh();
+    } else if (changed) refresh(true);
+    if (paused && !jobs.size) stopWorker();
   }
   function stopWorker() {
     clearTimeout(idle);
@@ -87,13 +131,10 @@ export function createLinkIndex(folder, setResult) {
       finish({ ...job, failed: true });
     }
   }
-  async function scan() {
-    if (disposed || cursor === queue.length) return;
-    const path = queue[cursor++];
-    if (revisions.has(path)) { pending--; if (!pending) refresh(); queueMicrotask(scan); return; }
+  async function scan(path) {
     revisions.set(path, 0);
     try {
-      const content = folder.cache ? await folder.cache.read(path)
+      const content = folder.cache ? await folder.cache.read(path, { transient: large })
         : (await window.inkspace.readDocument(folder.rootPath, path)).content;
       if (disposed) return;
       // A slow read may have been superseded by a newer draft.
@@ -101,9 +142,19 @@ export function createLinkIndex(folder, setResult) {
       else send(path, content, 0, true);
     } catch { finish({ path, revision: 0, scanning: true, failed: true }); }
   }
-  refresh();
-  const start = setTimeout(() => { for (let i = 0; i < 3; i++) void scan(); }, 250);
+  refresh(true);
+  if (pending) schedule(250);
   return {
+    pause(value) {
+      if (disposed || value === paused) return;
+      paused = value;
+      if (paused) {
+        clearTimeout(wake);
+        wake = null;
+        if (!jobs.size) stopWorker();
+        if (pending) refresh(true);
+      } else if (pending) schedule(80);
+    },
     push(path, text) {
       if (disposed || draft?.path === path && draft.text === text) return;
       draft = { path, text };
@@ -114,7 +165,7 @@ export function createLinkIndex(folder, setResult) {
     clearDraft() { draft = null; },
     dispose() {
       disposed = true;
-      clearTimeout(start);
+      clearTimeout(wake);
       clearTimeout(timer);
       stopWorker();
       jobs.clear();
@@ -123,7 +174,7 @@ export function createLinkIndex(folder, setResult) {
   };
 }
 
-export function useLinks(vault, active) {
+export function useLinks(vault, active, paused, searching) {
   const [result, setResult] = useState(empty);
   const index = useRef(null);
   const push = useRef(null);
@@ -137,6 +188,20 @@ export function useLinks(vault, active) {
       index.current = push.current = null;
     };
   }, [folder]);
+
+  useEffect(() => {
+    const task = index.current;
+    if (!task) return;
+    let typing = Boolean(active?.dirty);
+    const sync = () => task.pause(paused || searching || document.hidden || typing);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    const timer = typing && setTimeout(() => { typing = false; sync(); }, 600);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      clearTimeout(timer);
+    };
+  }, [folder, paused, searching, active?.dirty, active?.content]);
 
   useEffect(() => { index.current?.clearDraft(); }, [active?.relativePath]);
   useEffect(() => {

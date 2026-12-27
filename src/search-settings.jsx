@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Database, Radio, Trash2 } from 'lucide-react';
+import { Database, Zap, Radio, Trash2 } from 'lucide-react';
 
 export function SearchSettings({ preferences, onChange }) {
   const [stats, setStats] = useState(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const fast = preferences.fastOpen !== false;
   const watching = preferences.watchEnabled !== false;
   const enabled = preferences.searchEnabled !== false;
   useEffect(() => {
@@ -44,6 +45,12 @@ export function SearchSettings({ preferences, onChange }) {
           <Trash2 size={14} />清除索引</button>
       </div>
       <div role="status">{message}</div>
+    </div>
+    <div className="sync-option">
+      <div><Zap size={18} /><h3>快速打开文档</h3>
+        <button role="switch" aria-label="快速打开文档" type="button" aria-checked={fast}
+          onClick={() => onChange({ fastOpen: !fast })}><i /></button></div>
+      <p>首页空闲时预加载编辑器代码和常用字体，不读取笔记。关闭后下次启动按需加载，减少首页内存占用。</p>
     </div>
   </div>;
 }

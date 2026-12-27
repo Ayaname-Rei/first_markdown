@@ -1,8 +1,7 @@
 // A per-document character/bigram Bloom filter rules out impossible matches,
 // including one-character CJK queries. Always verify positives against the text.
-const fs = require('node:fs/promises');
 const { createHash } = require('node:crypto');
-const { assertRoot, authorizedPath, resolveInVault } = require('./vault.cjs');
+const { assertRoot, authorizedPath, documentStat } = require('./vault.cjs');
 const MAX_NOTE = 256 * 1024;
 const MAX_BYTES = 32 * 1024 * 1024;
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -151,8 +150,7 @@ function searchIndex(filename, budget = MAX_BYTES) {
             if (!row || !row.bits.length || possible(row.bits, lower)) return;
             // Verify identity and freshness even across restarts or missed notifications.
             try {
-              const file = await resolveInVault(root, note, { document: true });
-              const current = await fs.lstat(file, { bigint: true });
+              const current = await documentStat(root, note);
               if (!current.isFile() || stamp(current) !== row.stamp || digest(row.bits) !== row.checksum) return;
               reused++;
               excluded.push(note);

@@ -51,7 +51,7 @@
 .graph-point:is(:focus-visible,:hover) .halo { opacity: .35; }
 .graph-point text { fill: var(--ink); font: 500 14px var(--font-ui); stroke: var(--paper); stroke-width: 5px; paint-order: stroke; stroke-linejoin: round; }
 .graph-point.selected text { fill: var(--accent); font-weight: 700; font-size: 16px; }
-.graph-zoom { position: absolute; bottom: 14px; left: 14px; gap: 3px; padding: 4px; background: var(--paper-raised); border-radius: 8px; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.graph-zoom { gap: 3px; padding: 3px; background: var(--paper-raised); border-radius: 8px; border: 1px solid var(--line); }
 .graph-zoom span { min-width: 45px; text-align: center; font-size: 12px; }
 .graph-zoom button, .graph-bar > button { justify-content: center; width: 27px; height: 27px; border-radius: 5px; }
 .graph-zoom button:hover, .graph-bar > button:hover { background: var(--accent-soft); color: var(--accent); }
@@ -63,6 +63,16 @@
 .graph-details .related { padding-top: 12px; border-top: 1px solid var(--line-strong); }
 .graph-dialog footer { margin: 13px 26px 18px; color: var(--subtle); font-size: 12px; }
 .graph-dialog footer span { margin-left: auto; }
+.link-progress { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.link-panel .link-progress { margin: 8px 0 14px; }
+.graph-dialog .link-progress { margin-left: auto; width: min(320px, 50%); }
+.link-progress > div { flex: 1; min-width: 0; }
+.link-progress small { display: block; font-size: 12px; font-variant-numeric: tabular-nums; }
+.link-progress progress { display: block; width: 100%; height: 4px; margin-top: 5px; border: 0; appearance: none; }
+.link-progress progress::-webkit-progress-bar { background: var(--line); border-radius: 4px; }
+.link-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; }
+.link-progress button { display: flex; align-items: center; gap: 4px; padding: 5px 7px; border-radius: 6px; font-size: 12px; background: var(--accent-soft); color: var(--accent); }
+.link-progress button:hover { box-shadow: inset 0 0 0 1px var(--accent); }
 
 .backup-rule, .backup-rule label, .backup-location strong, .backup-location div, .backup-settings button,
 .backup-list > div, .backup-empty, .theme-studio button, .palette-list, .starter-list, .palette-name,

@@ -13,12 +13,14 @@ export async function searchNotes({ candidates, term, active, cache, rootPath, f
       if (offset < 0) return;
       let line = 1;
       for (let at = text.indexOf('\n'); at >= 0 && at < offset; at = text.indexOf('\n', at + 1)) line++;
-      return {
-        file, line,
+      const snippet = {
         before: text.slice(Math.max(0, offset - 24), offset).replace(/\s+/g, ' '),
         match: text.slice(offset, offset + Math.min(120, term.length)).replace(/\s+/g, ' '),
         after: text.slice(offset + term.length, offset + term.length + 48).replace(/\s+/g, ' '),
       };
+      // Long substrings in V8 can keep their entire backing document alive
+      // as long as a result is displayed, even after the read cache evicts it.
+      return { file, ...(text.length > 4096 ? structuredClone(snippet) : snippet), line };
     } catch { failed++; }
   }
   for (let i = 0; i < candidates.length && !cancelled(); i += 96) {

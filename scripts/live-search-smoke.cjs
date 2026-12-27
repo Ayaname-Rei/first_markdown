@@ -33,8 +33,8 @@ async function run() {
     page.setDefaultTimeout(15000);
     page.on('pageerror', e => errors.push(e.message));
     await page.locator('.welcome-screen').waitFor();
-    assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
-      .filter(entry => entry.name.includes('/editor-runtime-')).length), 0);
+    assert.equal(await page.locator('.editor-content, .cm-content').count(), 0);
+    assert.equal(page.workers().length, 0);
     await app.evaluate(({ dialog, BrowserWindow }, dir) => {
       BrowserWindow.getAllWindows()[0].setContentSize(1180, 760);
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });

@@ -23,8 +23,7 @@ export function ReadingBar({ contentRef, headings, current, jump, mode, editor }
     resize.observe(root);
     resize.observe(body);
     root.addEventListener('scroll', measure, { passive: true });
-    status();
-    measure();
+    status(); // ResizeObserver supplies the initial measurement.
     return () => {
       resize.disconnect();
       changes.disconnect();

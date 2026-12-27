@@ -23,8 +23,10 @@ export function markdownTarget(from, href) {
 const key = (value) => value.normalize('NFC').toLowerCase();
 const stem = (value) => key(value).replace(/\.(md|markdown)$/i, '');
 
-export function buildNetwork(paths, records) {
-  const nodes = new Map();
+// Paths stay fixed for the lifetime of a catalog snapshot. Resolve only
+// changed sources, copying affected nodes so old React snapshots stay valid.
+export function networkBuilder(paths) {
+  let nodes = new Map();
   const byName = new Map();
   const byPath = new Map();
   const exact = new Map();
@@ -38,22 +40,49 @@ export function buildNetwork(paths, records) {
     add(byPath, stem(path), path);
     add(exact, key(path), path);
   }
-  const edges = [];
-  for (const node of nodes.values()) {
-    const seen = new Set();
-    for (const { wiki, target } of records.get(node.path) || []) {
-      const candidates = wiki ? (target.includes('/') ? byPath : byName).get(stem(target).replace(/^\//, '')) : exact.get(key(target));
-      if (candidates?.length !== 1) {
-        node.unresolved.push({ target, wiki, ambiguous: Boolean(candidates?.length) });
-        continue;
-      }
-      const dest = candidates[0];
-      if (dest === node.path || seen.has(dest)) continue;
-      seen.add(dest);
-      node.outgoing.push(dest);
-      nodes.get(dest).incoming.push(node.path);
-      edges.push([node.path, dest]);
+  let edges = [];
+  return function apply(changes) {
+    if (!changes.size) return { nodes, edges, byName };
+    const next = new Map(nodes);
+    const incoming = new Map();
+    const additions = [];
+    let removals = false;
+    function affected(dest) {
+      if (!incoming.has(dest)) incoming.set(dest, []);
+      return incoming.get(dest);
     }
-  }
-  return { nodes, edges, byName };
+    for (const [path, links] of changes) {
+      const previous = nodes.get(path);
+      if (!previous) continue;
+      if (previous.outgoing.length) removals = true;
+      for (const dest of previous.outgoing) affected(dest);
+      const seen = new Set();
+      const unresolved = [];
+      for (const { wiki, target } of links) {
+        const candidates = wiki ? (target.includes('/') ? byPath : byName).get(stem(target).replace(/^\//, '')) : exact.get(key(target));
+        if (candidates?.length !== 1) {
+          unresolved.push({ target, wiki, ambiguous: Boolean(candidates?.length) });
+          continue;
+        }
+        const dest = candidates[0];
+        if (dest === path || seen.has(dest)) continue;
+        seen.add(dest);
+        affected(dest).push(path);
+        additions.push([path, dest]);
+      }
+      next.set(path, { ...previous, outgoing: [...seen], unresolved });
+    }
+    for (const [dest, added] of incoming) {
+      const node = next.get(dest);
+      const keep = removals ? node.incoming.filter(path => !changes.has(path)) : node.incoming;
+      next.set(dest, { ...node, incoming: keep.concat(added) });
+    }
+    edges = (removals ? edges.filter(([from]) => !changes.has(from)) : edges).concat(additions);
+    nodes = next;
+    return { nodes, edges, byName };
+  };
+}
+
+export function buildNetwork(paths, records) {
+  return networkBuilder(paths)(records);
 }

@@ -60,6 +60,19 @@ test('persistent index verifies byte identity metadata after a restart and ignor
   await assert.rejects(index.filter(path.join(root, 'unknown'), [note], '词'));
 });
 
+test('background reads omit editor revisions but still index nested documents and check freshness', async t => {
+  const { root, index } = await setup(t);
+  const note = 'nested/note.md';
+  await fs.mkdir(path.join(root, 'nested'));
+  await fs.writeFile(path.join(root, note), '北风');
+  const payload = await readDocument(root, note, index.writer(), { contentOnly: true });
+  assert.deepEqual(payload, { content: '北风' });
+  assert.deepEqual((await index.filter(root, [note], '南')).excluded, [note]);
+  await fs.writeFile(path.join(root, note), '南风吹');
+  assert.deepEqual((await index.filter(root, [note], '南')).excluded, []);
+  assert.ok((await readDocument(root, note)).revision);
+});
+
 test('clearing cancels old writers, large notes bypass disk storage, corrupt databases fall back safely', async t => {
   const { root, file, index } = await setup(t);
   const note = 'notes.md';

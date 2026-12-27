@@ -94,11 +94,13 @@ import { useLinks } from './use-links';
 import { markdownTarget } from './wiki';
 import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
 
-// Keep Tiptap and the pagination engine out of an idle home screen.
-// Start the import alongside the native dialog and join it before committing the document.
-let editorRuntime;
+// A picker, a recent item and the one-shot idle warmup share one import.
+// Keep failures retryable. No editor instance, worker or file read on home.
+let editorRuntime, editorLoading;
 function loadEditor() {
-  return editorRuntime || import('./editor-runtime').then(module => (editorRuntime = module));
+  return editorRuntime || (editorLoading ??= import('./editor-runtime')
+    .then(module => (editorRuntime = module))
+    .finally(() => { editorLoading = null; }));
 }
 
 const MarkdownPreview = lazy(() => import('./markdown-preview'));
@@ -355,6 +357,7 @@ function App({ initialPreferences, startupError }) {
   const tree = listing?.tree || vault?.tree;
   const [issue, setIssue] = useState(null);
   const [locate, setLocate] = useState(0);
+  const [indexPaused, setIndexPaused] = useState(false);
   const [indexRequested, setIndexRequested] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [wikiPicker, setWikiPicker] = useState(false);
@@ -446,12 +449,14 @@ function App({ initialPreferences, startupError }) {
   }, [catalog, catalogNeeded, graphOpen]);
   // A large workspace should not read thousands of files just to display its first page.
   const autoIndex = useMemo(() => listing?.complete && flattenFiles(tree).length <= 128, [tree, listing?.complete]);
+  // Opening or closing the graph must not restart an already requested scan.
+  const indexWanted = indexRequested || graphOpen || autoIndex;
   const indexFolder = useMemo(() => {
-    if (!catalog || (!indexRequested && !graphOpen && !autoIndex)) return null;
+    if (!catalog || !indexWanted) return null;
     if (!listing.complete && (!listing.failed || listing.scanning)) return null;
     return { rootPath: vault.rootPath, tree, cache: vault.cache };
-  }, [vault, tree, catalog, autoIndex, indexRequested, graphOpen, listing]);
-  const { network, push: updateLinks } = useLinks(indexFolder, activeDocument);
+  }, [vault, tree, catalog, indexWanted, listing]);
+  const { network, push: updateLinks } = useLinks(indexFolder, activeDocument, indexPaused, searchOpen);
   useEffect(() => {
     const path = activePageNode?.directory;
     if (!path || activePageNode.children || activePageNode.error) return;
@@ -464,7 +469,21 @@ function App({ initialPreferences, startupError }) {
     [slashQuery],
   );
 
-  // Overlap font I/O with the native picker, never schedule it on an idle home screen.
+  // Leave startup and immediate opens alone. Low-memory mode loads on demand.
+  useEffect(() => {
+    if (vault || editorRuntime || preferences.fastOpen === false) return;
+    let idle;
+    const frame = requestAnimationFrame(() => {
+      idle = requestIdleCallback(() => {
+        if (!document.hidden && !vaultRef.current && !editorRuntime) prepareDocumentFont();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (idle != null) cancelIdleCallback(idle);
+    };
+  }, [vault, preferences.fastOpen, preferences.font]);
+
   function prepareDocumentFont() {
     if (!editorRuntime) void loadEditor().catch(() => {});
     if (!vaultRef.current && preferences.font !== 'serif') {
@@ -1015,6 +1034,7 @@ function App({ initialPreferences, startupError }) {
     vaultRef.current?.catalog?.dispose();
     vaultRef.current?.cache?.clear();
     setIndexRequested(false);
+    setIndexPaused(false);
     setIssue(null);
     setToast('');
     pendingHeading.current = null;
@@ -2056,7 +2076,7 @@ function App({ initialPreferences, startupError }) {
                     </div>
                   </div>
                   {inspectorOpen && !focusMode && <Inspector key={activeDocument.session} headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument}>
-                    {!vault.singleFile && <LinkPanel network={network}
+                    {!vault.singleFile && <LinkPanel network={network} paused={indexPaused} onPause={setIndexPaused}
                       onIndex={!indexRequested && !autoIndex ? () => setIndexRequested(true) : null} path={activeDocument.relativePath} onOpen={navigatePage}
                       onGraph={() => setGraphOpen(true)} onMissing={handleUnresolved}
                       onInsert={mode !== 'preview' && (() => setWikiPicker(true))} />}
@@ -2097,7 +2117,7 @@ function App({ initialPreferences, startupError }) {
         </>
       )}
 
-      {graphOpen && vault && <KnowledgeGraph network={network} active={activeDocument?.relativePath || network.nodes.keys().next().value}
+      {graphOpen && vault && <KnowledgeGraph network={network} paused={indexPaused} onPause={setIndexPaused} active={activeDocument?.relativePath || network.nodes.keys().next().value}
         onOpen={navigatePage} onRefresh={refreshVault} onClose={() => setGraphOpen(false)} />}
       {wikiPicker && activeDocument && <Picker files heading="插入双链" items={flattenFiles(vault.tree)
         .filter((item) => item.relativePath !== activeDocument.relativePath && !/[\[\]|#]/.test(item.relativePath))

@@ -134,6 +134,27 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
   const pending = new Map();
   const links = new Map();
   let size = 0;
+  let expiry, lastUse;
+  const lifetime = 60_000;
+  // One timer per workspace, never one per document. Link targets have a
+  // separate lifetime and remain usable after a search cache eviction.
+  function expire() {
+    const remaining = lastUse + lifetime - Date.now();
+    if (remaining > 0) {
+      expiry = setTimeout(expire, Math.min(remaining, lifetime));
+      expiry.unref?.();
+      return;
+    }
+    expiry = null;
+    texts.clear();
+    size = 0;
+  }
+  function touch() {
+    lastUse = Date.now();
+    if (expiry) return;
+    expiry = setTimeout(expire, lifetime);
+    expiry.unref?.();
+  }
   function forget(path) {
     size -= texts.get(path)?.length || 0;
     texts.delete(path);
@@ -150,6 +171,7 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
     }
     texts.set(path, text);
     size += text.length;
+    touch();
   }
   return {
     links, remember, forget,
@@ -159,8 +181,9 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
         if (matches(path)) forget(path);
       }
     },
-    read(path) {
+    read(path, { transient = false } = {}) {
       if (texts.has(path)) {
+        if (!transient) touch();
         const hit = texts.get(path);
         texts.delete(path);
         texts.set(path, hit);
@@ -168,7 +191,7 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
       }
       if (!pending.has(path)) {
         const job = read(path).then(({ content }) => {
-          if (pending.get(path) === job) remember(path, content);
+          if (!transient && pending.get(path) === job) remember(path, content);
           return content;
         }).finally(() => {
           if (pending.get(path) === job) pending.delete(path);
@@ -177,7 +200,14 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
       }
       return pending.get(path);
     },
-    clear() { texts.clear(); pending.clear(); links.clear(); size = 0; },
+    clear() {
+      clearTimeout(expiry);
+      expiry = null;
+      texts.clear();
+      pending.clear();
+      links.clear();
+      size = 0;
+    },
   };
 }
 

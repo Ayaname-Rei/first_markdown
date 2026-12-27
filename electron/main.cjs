@@ -98,6 +98,7 @@ function sanitizePreferences(value) {
   const paletteId = [...presets, ...palettes].some((p) => p.id === source.paletteId) ? source.paletteId : '';
   const backupParent = typeof source.backupParent === 'string' && path.isAbsolute(source.backupParent) ? source.backupParent : '';
   return { theme, font, textSize, lineWidth, sidebarOpen, recentVaults, recentFiles, shortcuts, historyEnabled: source.historyEnabled !== false,
+    fastOpen: source.fastOpen !== false,
     searchEnabled: source.searchEnabled !== false, watchEnabled: source.watchEnabled !== false,
     paletteId, palettes, backupParent, backupEnabled: source.backupEnabled === true, backupKeep: retention(source.backupKeep) };
 }
@@ -508,7 +509,7 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('vault:watch', (_event, root, file, directories) => live.sync(root, file, directories));
   ipcMain.on('vault:leave', stopWorkspace);
   ipcMain.handle('search:read', (_event, root, note) =>
-    readDocument(assertRoot(root), note, searchEnabled ? index().writer() : null));
+    readDocument(assertRoot(root), note, searchEnabled ? index().writer() : null, { contentOnly: true }));
   ipcMain.handle('search:filter', (_event, root, notes, term) =>
     searchEnabled ? index().filter(root, notes, term) : { excluded: [], disabled: true });
   ipcMain.handle('search:stats', () => index().stats());

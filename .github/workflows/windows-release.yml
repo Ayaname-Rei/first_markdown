@@ -26,7 +26,7 @@ jobs:
         run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
       - run: npm ci
       - run: npm run build
-      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs
+      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs test/index-scheduler.test.js
       - run: node scripts/editor-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/welcome-smoke.cjs
@@ -34,6 +34,8 @@ jobs:
       - run: node scripts/workspace-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/live-search-smoke.cjs
+        timeout-minutes: 3
+      - run: node scripts/index-smoke.cjs
         timeout-minutes: 3
       - name: Check idle home before and after a diagram document
         run: npm run test:idle
@@ -60,7 +62,7 @@ jobs:
         run: node --test --test-name-pattern="opening a file|autosave|full saves|external change|deleted note" test/vault.test.cjs
       - run: npm ci
       - run: npm run build
-      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs
+      - run: node --test test/resource-lifetime.test.js test/tokenizer.test.js test/document-session.test.js test/workspace.test.js test/live-search.test.cjs test/index-scheduler.test.js
       - run: node scripts/editor-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/welcome-smoke.cjs
@@ -68,6 +70,8 @@ jobs:
       - run: node scripts/workspace-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/live-search-smoke.cjs
+        timeout-minutes: 3
+      - run: node scripts/index-smoke.cjs
         timeout-minutes: 3
       - name: Check idle home before and after a diagram document
         run: npm run test:idle
