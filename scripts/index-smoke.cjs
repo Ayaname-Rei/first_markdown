@@ -29,21 +29,20 @@ async function run() {
     page.setDefaultTimeout(30000);
     page.on('pageerror', e => errors.push(e.message));
     await page.locator('.welcome-screen').waitFor();
-    const cdp = await page.context().newCDPSession(page);
-    let loaded = false;
-    cdp.on('Debugger.scriptParsed', ({ url }) => { if (url.includes('/editor-runtime-')) loaded = true; });
-    await cdp.send('Debugger.enable');
-    for (let i = 0; i < (fast ? 60 : 10) && !loaded; i++) await wait(100);
-    assert.equal(loaded, fast, 'fast-open preference determines idle module loading');
+    await page.waitForFunction(() => !document.hidden);
+    const ready = () => performance.getEntriesByName('inkspace-editor-ready', 'mark').length;
+    if (fast) await page.waitForFunction(ready, null, { timeout: 10000 });
+    else await wait(1500);
+    assert.equal(await page.evaluate(ready), fast ? 1 : 0, 'only fast-open may load the runtime on home');
     assert.equal(page.workers().length, 0);
     assert.equal(await page.locator('.editor-content, .cm-content').count(), 0);
-    await cdp.detach();
     await app.evaluate(({ dialog, BrowserWindow }, dir) => {
       BrowserWindow.getAllWindows()[0].setContentSize(1280, 800);
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
     }, folder);
     await click('打开文件夹');
     await page.locator('.editor-content h1').getByText(name(0), { exact: true }).waitFor();
+    assert.equal(await page.evaluate(ready), 1, 'the picker and idle load share one import');
   }
   try {
     await fs.mkdir(folder);

@@ -91,6 +91,7 @@ import { VaultTree } from './vault-tree';
 import { workspace } from './workspace';
 import { useWorkspaceWatch } from './use-workspace-watch';
 import { useLinks } from './use-links';
+import { warmOnVisibleHome } from './home-warmup';
 import { markdownTarget } from './wiki';
 import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
 
@@ -99,7 +100,10 @@ import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } f
 let editorRuntime, editorLoading;
 function loadEditor() {
   return editorRuntime || (editorLoading ??= import('./editor-runtime')
-    .then(module => (editorRuntime = module))
+    .then(module => {
+      performance.mark('inkspace-editor-ready');
+      return (editorRuntime = module);
+    })
     .finally(() => { editorLoading = null; }));
 }
 
@@ -472,16 +476,9 @@ function App({ initialPreferences, startupError }) {
   // Leave startup and immediate opens alone. Low-memory mode loads on demand.
   useEffect(() => {
     if (vault || editorRuntime || preferences.fastOpen === false) return;
-    let idle;
-    const frame = requestAnimationFrame(() => {
-      idle = requestIdleCallback(() => {
-        if (!document.hidden && !vaultRef.current && !editorRuntime) prepareDocumentFont();
-      });
+    return warmOnVisibleHome(() => {
+      if (!vaultRef.current && !editorRuntime) prepareDocumentFont();
     });
-    return () => {
-      cancelAnimationFrame(frame);
-      if (idle != null) cancelIdleCallback(idle);
-    };
   }, [vault, preferences.fastOpen, preferences.font]);
 
   function prepareDocumentFont() {

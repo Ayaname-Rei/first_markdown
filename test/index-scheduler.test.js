@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { warmOnVisibleHome } from '../src/home-warmup.js';
 import { createLinkIndex } from '../src/use-links.js';
 import { workspaceCache } from '../src/workspace.js';
 import { buildNetwork, networkBuilder } from '../src/wiki.js';
@@ -104,4 +105,39 @@ test('incremental graph patches keep incoming and outgoing edges consistent acro
   assert.deepEqual(second, buildNetwork(paths, new Map([...initial, ...edits])));
   assert.deepEqual(second.nodes.get('2.md').incoming, ['0.md']);
   assert.equal(second.nodes.get('4.md'), first.nodes.get('4.md'));
+});
+
+test('home waits for visibility, retries interrupted idle work once and cancels when leaving', () => {
+  const document = new EventTarget();
+  let frame, idle, runs = 0;
+  const host = {
+    document,
+    requestAnimationFrame(fn) { frame = fn; return 0; },
+    cancelAnimationFrame() { frame = null; },
+    requestIdleCallback(fn) { idle = fn; return 0; },
+    cancelIdleCallback() { idle = null; },
+  };
+  function hidden(value) {
+    document.hidden = value;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
+  hidden(true);
+  warmOnVisibleHome(() => runs++, host);
+  assert.equal(frame, undefined);
+  hidden(false);
+  frame();
+  hidden(true);
+  assert.equal(idle, null);
+  hidden(false);
+  frame();
+  idle();
+  frame = null;
+  hidden(true);
+  hidden(false);
+  assert.equal(frame, null);
+  const leave = warmOnVisibleHome(() => runs++, host);
+  frame();
+  leave();
+  assert.equal(idle, null);
+  assert.equal(runs, 1);
 });
