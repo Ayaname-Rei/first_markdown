@@ -48,7 +48,32 @@ async function run() {
     assert.doesNotMatch(await alert.innerText(), /remote method|vault:/);
     assert.equal(await page.locator('.tree-warning').count(), 1);
     await shot('read-issue');
+    // Hold one real read until a replacement directory snapshot is visible.
+    // A refresh must not cancel navigation in the same workspace.
+    await app.evaluate(() => {
+      const io = process.getBuiltinModule('fs/promises');
+      const original = io.open;
+      let notify;
+      globalThis.readStarted = new Promise(resolve => { notify = resolve; });
+      const gate = new Promise(resolve => { globalThis.releaseRead = resolve; });
+      io.open = async function(file, ...args) {
+        if (String(file).endsWith('01 观察.md') && args[0] === 'r') {
+          io.open = original;
+          notify();
+          await gate;
+        }
+        return original.call(this, file, ...args);
+      };
+    });
     await file('01 观察').click();
+    await app.evaluate(() => Promise.race([
+      globalThis.readStarted,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('No document read')), 10000)),
+    ]));
+    await fs.mkdir(local('新增目录'));
+    await click('刷新文件夹');
+    await file('新增目录').waitFor();
+    await app.evaluate(() => globalThis.releaseRead());
     await heading('观察').waitFor();
     assert.deepEqual(await fs.readFile(local('00 旧笔记.md')), invalid);
 

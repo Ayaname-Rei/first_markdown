@@ -226,11 +226,11 @@ export function unpackDirectory(snapshot) {
   return { kind: 'folder', name, relativePath, children };
 }
 
-export function workspace({ rootPath, tree }, desktop, cache) {
+export function workspace({ rootPath, tree }, desktop, cache, session = Symbol()) {
   const catalog = createCatalog(unpackDirectory(tree), async path =>
     unpackDirectory(await desktop.listDirectory(rootPath, path)));
   return {
-    rootPath, catalog,
+    rootPath, catalog, session,
     cache: cache || workspaceCache(path => (desktop.readIndexed || desktop.readDocument)(rootPath, path)),
     get tree() { return catalog.snapshot().tree; },
   };

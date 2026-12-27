@@ -1007,7 +1007,7 @@ function App({ initialPreferences, startupError }) {
     try {
       const info = await desktop.listVault(current.rootPath);
       if (vaultRef.current !== current) return;
-      const next = workspace(info, desktop, local ? current.cache : undefined);
+      const next = workspace(info, desktop, local ? current.cache : undefined, current.session);
       refreshRef.current?.dispose();
       refreshRef.current = next.catalog;
       const known = current.catalog.loaded();
@@ -1134,6 +1134,10 @@ function App({ initialPreferences, startupError }) {
     if (!savedCopy && !(await flushPendingDocument())) return false;
     if (request !== requestRef.current) return false;
     const previous = documentRef.current;
+    // A directory refresh replaces the catalog (and sometimes its cache),
+    // but navigation still belongs to this session until the user leaves.
+    const stillCurrent = () => request === requestRef.current && documentRef.current === previous &&
+      (!inWorkspace || sourceVault === vaultRef.current || (sourceVault.session && sourceVault.session === vaultRef.current?.session));
     let reading = true;
     try {
       // A switch from a live note must read after flushing pending edits.
@@ -1143,10 +1147,11 @@ function App({ initialPreferences, startupError }) {
       ]);
       reading = false;
       // Keep the old document paired with its own folder until the read succeeds.
-      if (request !== requestRef.current || documentRef.current !== previous) return false;
-      if (inWorkspace && sourceVault !== vaultRef.current) return false;
-      if (sourceVault !== vaultRef.current) resetWorkspace(sourceVault);
-      else captureRef.current?.();
+      if (!stillCurrent()) return false;
+      if (inWorkspace) {
+        sourceVault = vaultRef.current;
+        captureRef.current?.();
+      } else resetWorkspace(sourceVault);
       pendingPosition.current = searchTerm ? null : positions.current.get(relativePath);
       if (searchTerm) {
         nextFind.current = { seed: searchTerm, replace: false };
@@ -1190,8 +1195,8 @@ function App({ initialPreferences, startupError }) {
     } catch (error) {
       // Only a failed initial read can enter a workspace without a document.
       // A failed save or a new keystroke must leave the original draft intact.
-      if (request !== requestRef.current || documentRef.current !== previous) return false;
-      if (reading && !sourceVault.singleFile && (entering || vaultRef.current === sourceVault)) {
+      if (!stillCurrent()) return false;
+      if (reading && !sourceVault.singleFile && (entering || inWorkspace)) {
         if (entering) {
           resetWorkspace(sourceVault);
           setExpandedFolders(expandAncestors(relativePath));
