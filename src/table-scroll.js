@@ -1,9 +1,7 @@
 import { lineHeightForGap, rowAtHeight, rowDistance, rowPadding } from './table-metrics.js';
 
-// Table rows folded by the editor still own a non-editable, empty <tr>.
-// While scrolling, fill just the visible ones without dispatching a full
-// ProseMirror transaction for every change of the window. Editing always
-// uses the real cell views. Never put document HTML into these placeholders.
+// Scroll a small, isolated preview inside the existing gap. Editing always
+// uses real ProseMirror cells. Never put document HTML or URLs in the preview.
 export function visibleRows(start, end, top, height, pitch) {
   const first = Math.max(start, start + Math.floor(top / pitch) - 5);
   const last = Math.min(end, start + Math.ceil((top + height) / pitch) + 5);
@@ -41,19 +39,20 @@ export function formattedRow(row) {
   for (let i = 0; i < row.childCount; i++) {
     const cell = row.child(i);
     const p = cell.firstChild;
-    if (cell.type.name !== 'tableCell' || cell.attrs.colspan !== 1 || cell.attrs.rowspan !== 1 ||
-        cell.attrs.colwidth || cell.childCount !== 1 || p.type.name !== 'paragraph' ||
+    if (cell.type.name !== 'tableCell' || cell.childCount !== 1 || p.type.name !== 'paragraph' ||
         p.content.size > 4096 || p.childCount > 128) return;
     for (const part of p.content.content) {
-      if ((!part.isText && part.type.name !== 'hardBreak') || part.marks.some(mark => !tags.has(mark.type.name))) return;
+      if ((!part.isText && !['hardBreak', 'imageReference', 'inlineMath', 'markdownLiteral'].includes(part.type.name)) || part.marks.some(mark => !tags.has(mark.type.name))) return;
     }
-    cells.push({ parts: p.content.content, align: cell.attrs.align });
+    cells.push({ parts: p.content.content, align: cell.attrs.align, colspan: cell.attrs.colspan, rowspan: cell.attrs.rowspan });
   }
   return cells;
 }
 
-function paintCell(tr, { text, parts, align }) {
+function paintCell(tr, { text, parts, align, colspan, rowspan }) {
   const td = tr.insertCell();
+  if (colspan > 1) td.colSpan = colspan;
+  if (rowspan > 1) td.rowSpan = rowspan;
   if (align) td.style.textAlign = align;
   const p = td.appendChild(document.createElement('p'));
   if (!parts) {
@@ -67,7 +66,14 @@ function paintCell(tr, { text, parts, align }) {
     }
     let parent = p;
     for (const mark of part.marks) parent = parent.appendChild(document.createElement(tags.get(mark.type.name)));
-    parent.appendChild(document.createTextNode(part.text));
+    if (part.isText) parent.appendChild(document.createTextNode(part.text));
+    else {
+      const label = parent.appendChild(document.createElement('span'));
+      label.className = part.type.name === 'imageReference' ? 'scroll-atom scroll-image' : 'scroll-atom';
+      const { alt, formula, raw } = part.attrs;
+      label.textContent = (part.type.name === 'imageReference' ? '图片 · ' + (alt || '未命名') :
+        part.type.name === 'inlineMath' ? 'ƒ  ' + formula : raw).slice(0, 96);
+    }
   }
   if (!parts.length || parts.at(-1).type.name === 'hardBreak') {
     p.appendChild(document.createElement('br')).className = 'ProseMirror-trailingBreak';
@@ -76,20 +82,11 @@ function paintCell(tr, { text, parts, align }) {
 
 export function tableScroll(editor, pane, sync) {
   const surface = editor.view.dom;
-  const painted = new Map();
   let gap, timer, frame;
-
-  function restore(i) {
-    const { tr, className, height } = painted.get(i);
-    tr.replaceChildren();
-    tr.className = className;
-    tr.style.height = height;
-    painted.delete(i);
-  }
   function clear() {
     if (!gap) return;
     clearTimeout(timer);
-    for (const i of painted.keys()) restore(i);
+    gap.host.remove();
     gap = null;
   }
   function settle(event) {
@@ -99,7 +96,7 @@ export function tableScroll(editor, pane, sync) {
     const hit = event?.target?.closest?.('.scroll-row') ||
       document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)?.closest('.scroll-row');
     const pin = hit && table.contains(hit)
-      ? { table, block, index: hit.rowIndex, top: hit.getBoundingClientRect().top } : null;
+      ? { table, block, index: Number(hit.dataset.row), top: hit.getBoundingClientRect().top } : null;
     clear();
     if (!editor.isDestroyed && surface.isConnected) sync(pin);
   }
@@ -113,66 +110,77 @@ export function tableScroll(editor, pane, sync) {
     if (!anchor.isConnected || pane.clientWidth !== gap.paneWidth) return false;
     const top = bounds.top - anchor.getBoundingClientRect().top;
     const distance = (a, b) => rowDistance(lines, a, b, lineHeight);
-    if (top > distance(start, end) || top + bounds.height < 0) return false;
+    const height = distance(start, end);
+    if (top > height || top + bounds.height < 0) return false;
+    // A fully visible viewport inside the same folded region cannot cross
+    // a heading or a page boundary. Avoid rescanning thousands of siblings.
+    const inside = top > 0 && top + bounds.height < height;
+    gap.sameSection = inside && gap.inside;
+    gap.inside = inside;
     const range = uniform ? visibleRows(start, end, top, bounds.height, lineHeight + rowPadding) : {
       first: Math.max(start, rowAtHeight(lines, start, end, lineHeight, top) - 5),
       last: Math.min(end, rowAtHeight(lines, start, end, lineHeight, top + bounds.height) + 6),
     };
     if (!range) return false;
-    const { first, last } = range;
-    const next = new Map();
-    if (first === gap.first && last === gap.last) {
+    const { boundaries, body, window } = gap;
+    if (range.first >= gap.first && range.last <= gap.last) {
       schedule();
       return true;
     }
-    if (first > start) next.set(start, distance(start, first));
-    if (last < end) next.set(end - 1, distance(last, end));
+
+    // Leave several screens of headroom for fast wheel/trackpad bursts.
+    // Bound the extra work by both columns and rows for wide tables.
+    const spare = Math.min(uniform ? 24 : 9, Math.floor(112 / gap.columns));
+    let first = Math.max(start, range.first - spare);
+    let last = Math.min(end, range.last + spare);
+    first = boundaries?.get(first)?.[0] ?? first;
+    last = boundaries?.get(last)?.[1] ?? last;
+    if (last - first > 192) return false;
+
+    // Keep overlapping rows attached. Updating the outer table's spacers
+    // here would force a layout of every row on every scroll event.
+    while (body.firstChild && +body.firstChild.dataset.row < first) body.firstChild.remove();
+    while (body.lastChild && +body.lastChild.dataset.row >= last) body.lastChild.remove();
+    const before = body.firstChild;
+    const overlap = before ? +before.dataset.row : last;
     for (let i = first; i < last; i++) {
-      const cells = painted.get(i)?.cells || plainRow(node.child(i), width) || formattedRow(node.child(i));
+      if (i >= overlap && i < gap.last) continue;
+      const row = node.child(i);
+      const cells = plainRow(row, width) || formattedRow(row);
       if (!cells) return false;
-      next.set(i, cells);
+      const tr = document.createElement('tr');
+      tr.dataset.row = i;
+      tr.className = 'scroll-row';
+      if (!uniform) tr.style.height = distance(i, i + 1) + 'px';
+      for (const cell of cells) paintCell(tr, cell);
+      body.insertBefore(tr, i < overlap ? before : null);
     }
-    const rows = anchor.parentElement.children;
-    for (const i of painted.keys()) if (!next.has(i)) restore(i);
-    for (const [i, value] of next) {
-      const spacer = typeof value === 'number';
-      let saved = painted.get(i);
-      if (saved && Boolean(saved.cells) === spacer) {
-        restore(i);
-        saved = null;
-      }
-      if (!saved) {
-        const tr = rows[i];
-        if (!tr?.classList.contains('folded-row')) return false;
-        saved = { tr, className: tr.className, height: tr.style.height };
-        painted.set(i, saved);
-      }
-      const { tr } = saved;
-      if (spacer) {
-        tr.className = 'folded-row block-gap row-gap';
-        tr.style.height = value + 'px';
-      } else if (!saved.cells) {
-        saved.cells = value;
-        tr.className = 'scroll-row';
-        tr.style.height = '';
-        for (const cell of value) paintCell(tr, cell);
-      }
-    }
+    window.style.transform = 'translateY(' + distance(start, first) + 'px)';
     gap.first = first;
     gap.last = last;
     schedule();
     return true;
   }
-  function startAt(anchor, { node, pos, lines }, bounds) {
+  function startAt(anchor, { node, pos, lines, info }, bounds) {
     const start = Number(anchor.dataset.start), end = Number(anchor.dataset.end);
     const rect = anchor.getBoundingClientRect();
     const table = anchor.closest('table');
     if (end - start < 32 || !table || table.rows.length !== node.childCount) return false;
     const lineHeight = lineHeightForGap(lines, start, end, rect.height);
-    const width = (table.clientWidth / node.firstChild.childCount - 22) / parseFloat(getComputedStyle(table).fontSize);
+    const width = (table.clientWidth / info.columns - 22) / parseFloat(getComputedStyle(table).fontSize);
     if (!(lineHeight > 0 && width >= 1)) return false;
     const uniform = lines[end] - lines[start] === end - start;
-    gap = { anchor, node, table, block: pos, start, end, lines, lineHeight, uniform, width, paneWidth: pane.clientWidth };
+    const host = document.createElement('td');
+    host.className = 'scroll-host';
+    host.colSpan = info.columns;
+    const window = host.appendChild(document.createElement('div'));
+    const preview = window.appendChild(document.createElement('table'));
+    const widths = table.querySelector(':scope > colgroup');
+    if (widths) preview.appendChild(widths.cloneNode(true));
+    const body = preview.createTBody();
+    gap = { anchor, node, table, block: pos, start, end, lines, lineHeight, uniform, width,
+      paneWidth: pane.clientWidth, columns: info.columns, boundaries: info.boundaries, host, window, body };
+    anchor.appendChild(host);
     if (update(bounds)) return true;
     clear();
     return false;
@@ -193,6 +201,7 @@ export function tableScroll(editor, pane, sync) {
   return {
     startAt, update, clear,
     get active() { return Boolean(gap); },
+    get sameSection() { return gap?.sameSection; },
     destroy() {
       clear();
       cancelAnimationFrame(frame);

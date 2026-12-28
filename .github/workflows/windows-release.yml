@@ -6,6 +6,11 @@ on:
     branches: [main]
     paths: ['scripts/benchmark.cjs']
   workflow_dispatch:
+    inputs:
+      full:
+        description: Also run the full workspace and startup comparisons
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -38,6 +43,8 @@ jobs:
       - run: node scripts/live-search-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/index-smoke.cjs
+        timeout-minutes: 3
+      - run: node scripts/table-complex.cjs
         timeout-minutes: 3
       - run: node scripts/dense-graph.cjs
         timeout-minutes: 2
@@ -78,6 +85,8 @@ jobs:
       - run: node scripts/live-search-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/index-smoke.cjs
+        timeout-minutes: 3
+      - run: node scripts/table-complex.cjs
         timeout-minutes: 3
       - run: node scripts/dense-graph.cjs
         timeout-minutes: 2
@@ -133,8 +142,46 @@ jobs:
           test "$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" assets/*
 
-  benchmark:
+  tables:
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Compare large tables and post-close memory on the same machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A development branch may still have the published package version.
+          # Skip the commit being measured, not all tags with that version.
+          previous=$(git describe --abbrev=0 --tags --match 'v[0-9]*' --exclude v0.2.2 --exclude v0.2.4 --exclude v0.2.7 --exclude v0.2.11 HEAD^)
+          npm ci
+          npm run build
+          git worktree add --detach previous "$previous"
+          (cd previous && npm ci && npm run build)
+          INKSPACE_TABLE_ROWS=20000 node scripts/table-scroll.cjs previous . . previous | tee 20k.jsonl
+          INKSPACE_TABLE_ROWS=24000 node scripts/table-scroll.cjs previous . | tee 24k.jsonl
+          INKSPACE_TABLE_ROWS=50000 node scripts/table-scroll.cjs . previous | tee 50k.jsonl
+          node scripts/table-memory.cjs previous . | tee memory.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-large-tables
+          path: |
+            20k.jsonl
+            24k.jsonl
+            50k.jsonl
+            memory.jsonl
+          retention-days: 14
+
+  benchmark:
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.full)
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

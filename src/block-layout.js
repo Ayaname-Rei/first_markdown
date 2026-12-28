@@ -11,6 +11,23 @@ import { tableScroll } from './table-scroll.js';
 const key = new PluginKey('blockLayout');
 const tableWindows = new WeakMap();
 
+// Tiptap constructs EditorView before installing its plugins. Without
+// these first-pass decorations Chromium builds every cell, image and
+// formula just to destroy them in the next synchronous update.
+const initialLayouts = new WeakMap();
+export function initialBlockDecorations(state) {
+  if (key.getState(state)) return null;
+  const first = layout(state.doc, state.selection, findBlocks(state.doc));
+  initialLayouts.set(state.doc, { selection: state.selection, first });
+  return first.decorations;
+}
+
+function initialize(_, state) {
+  const cached = initialLayouts.get(state.doc);
+  initialLayouts.delete(state.doc);
+  return cached?.selection.eq(state.selection) ? cached.first : layout(state.doc, state.selection, findBlocks(state.doc));
+}
+
 export function blockLayout(editor) {
   return editor && !editor.isDestroyed ? key.getState(editor.state) : undefined;
 }
@@ -89,7 +106,7 @@ function containerView(items, { pos, node, info, gaps }) {
 
 function tableView(items, { pos, node, info, gaps, lines }) {
   items.push(Decoration.node(pos, pos + node.nodeSize, {
-    class: 'window-table', style: '--columns:' + node.firstChild.childCount,
+    class: 'window-table', style: '--columns:' + info.columns,
   }));
   for (const [i, j] of gaps) {
     const from = pos + 1 + info.starts[i];
@@ -140,7 +157,7 @@ function layout(doc, selection, blocks, columns = 44, previous) {
       || old.gaps.length !== gaps.length || gaps.some(([a,b], j) => old.gaps[j][0] !== a || old.gaps[j][1] !== b)) changed = true;
     if (block.info.type === 'table') {
       const lines = old?.node === block.node && previous.columns === columns
-        ? old.lines : tableLines(block.node, columns);
+        ? old.lines : tableLines(block.node, columns, block.info.columns);
       return { ...block, center, gaps, lines };
     }
     return { ...block, center, gaps };
@@ -216,7 +233,7 @@ export const BlockLayout = Extension.create({
     return [new Plugin({
       key,
       state: {
-        init: (_, state) => layout(state.doc, state.selection, findBlocks(state.doc)),
+        init: initialize,
         apply(tr, previous) {
           const action = tr.getMeta(key);
           if (!action && !tr.docChanged && (!tr.selectionSet || !previous.blocks.length)) return previous;
@@ -285,7 +302,8 @@ export function syncBlocks(editor, pane, scrolling = false, pin) {
   const bounds = pane.getBoundingClientRect();
   const preview = tableWindows.get(view);
   if (preview?.active) {
-    if (!scrolling || preview.update(bounds)) return;
+    if (!scrolling) return;
+    if (preview.update(bounds)) return preview.sameSection;
     preview.clear();
   }
   const shifts = new Map();

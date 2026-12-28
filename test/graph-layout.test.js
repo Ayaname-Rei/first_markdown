@@ -25,7 +25,7 @@ test('dense layout keeps all directed edges and focus retains both directions wi
   assert.ok(focused.arrows.every(([a,b]) => a.path === selected || b.path === selected));
   const all = edgeLayers(view.lines, selected, true, false);
   assert.equal(all.arrows.length, 71);
-  assert.equal((all.background.match(/M/g) || []).length, 5112 - 142);
+  assert.equal((all.background.match(/M/g) || []).length, (5112 - 142) / 2);
   assert.equal(view.lines.length, 5112);
   assert.equal(view.points[0].x, width / 2);
   assert.equal(view.points[0].y, height / 2);

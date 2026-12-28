@@ -1,3 +1,5 @@
+import { TableMap } from '@tiptap/pm/tables';
+
 // Offsets are relative to the block's content, in ProseMirror units.
 const indexes = new WeakMap();
 const nestedBlocks = new WeakMap();
@@ -71,8 +73,25 @@ function build(node) {
   }
   if (type === 'table') {
     if (node.childCount < 160 && node.childCount * node.firstChild.childCount < 1800) return;
-    node.forEach((_, offset, i) => { if (i) starts.push(offset); });
-    return { type, starts, count: starts.length, step: stride };
+    // Store only boundaries crossed by a rowspan. Normal tables need no
+    // column map, and never scan their rows again during a scroll.
+    const columns = node.firstChild.content.content.reduce((n, cell) => n + cell.attrs.colspan, 0);
+    let merged = false, boundaries, until = 0, first = 0;
+    node.forEach((row, offset, i) => {
+      if (i) starts.push(offset);
+      if (i >= until) first = i;
+      for (const cell of row.content.content) {
+        const { colspan, rowspan } = cell.attrs;
+        if (colspan > 1 || rowspan > 1) merged = true;
+        if (rowspan > 1) until = Math.max(until, Math.min(node.childCount, i + rowspan));
+      }
+      if (i + 1 === until) {
+        boundaries ??= new Map();
+        const group = [first, until];
+        for (let j = first + 1; j < until; j++) boundaries.set(j, group);
+      }
+    });
+    return { type, starts, count: starts.length, columns, merged, boundaries, step: stride };
   }
   if (type !== 'paragraph' && type !== 'codeBlock') return;
   const size = node.content.size;
@@ -152,6 +171,14 @@ export function hiddenParts(block, selection, center) {
     const i = partAt(starts, offset);
     windows.push([i - step, i + step + 1]);
   }
+  if (block.info.boundaries) {
+    for (const window of windows) {
+      const left = block.info.boundaries.get(window[0]);
+      const right = block.info.boundaries.get(window[1]);
+      if (left) window[0] = left[0];
+      if (right) window[1] = right[1];
+    }
+  }
   windows.sort((a, b) => a[0] - b[0]);
   const gaps = [];
   let from = 0;
@@ -162,15 +189,35 @@ export function hiddenParts(block, selection, center) {
   return gaps;
 }
 
+// A covered coordinate resolves to the cell that owns it, including
+// when its source is in an earlier row. Build TableMap only on demand.
+export function tableCellAt({ node, info }, index, column) {
+  if (info.merged) {
+    const grid = TableMap.get(node);
+    const offset = grid.map[index * grid.width + Math.min(column, grid.width - 1)];
+    if (offset != null) return { offset, cell: node.nodeAt(offset) };
+  }
+  const row = node.child(index);
+  const target = Math.min(column, row.childCount - 1);
+  let offset = info.starts[index] + 1;
+  for (let i = 0; i < target; i++) offset += row.child(i).nodeSize;
+  return { offset, cell: row.maybeChild(target) };
+}
+
+export function tableColumn(block, index, cellIndex) {
+  if (!block.info.merged) return cellIndex;
+  const row = block.node.child(index);
+  let offset = block.info.starts[index] + 1;
+  for (let i = 0; i < cellIndex; i++) offset += row.child(i).nodeSize;
+  return TableMap.get(block.node).colCount(offset);
+}
+
 export function positionFor(block, number, column = 0) {
   const { node, pos, info } = block;
   const index = Math.max(0, Math.min(info.count - 1, number - 1));
   if (info.heights) return pos + info.starts[index] + (info.type === 'blockquote' ? 2 : 3);
   if (info.type === 'table') {
-    const row = node.child(index);
-    let start = pos + 1 + info.starts[index] + 3;
-    for (let i = 0; i < Math.min(column, row.childCount - 1); i++) start += row.child(i).nodeSize;
-    return start;
+    return pos + 3 + tableCellAt(block, index, column).offset;
   }
   if (info.lines) return pos + 1 + info.lines[index];
   return pos + 1 + safeBoundary(node.textBetween(0, node.content.size, '', '\uFFFC'), index);

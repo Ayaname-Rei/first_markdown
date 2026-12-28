@@ -1,3 +1,48 @@
+import { DOMSerializer } from '@tiptap/pm/model';
+
+// Pipe tables cannot express row/column spans. Keep HTML source around
+// unchanged cells, and use the schema's escaping rules for edited content.
+export function hasSpans(node) {
+  return node.type.name === 'table' && node.content.content.some(row =>
+    row.content.content.some(cell => cell.attrs.colspan > 1 || cell.attrs.rowspan > 1));
+}
+
+export function tableHTML(node) {
+  const dom = DOMSerializer.fromSchema(node.type.schema).serializeNode(node);
+  const table = dom.matches('table') ? dom : dom.querySelector('table');
+  table.querySelector(':scope > colgroup')?.remove();
+  return table.outerHTML;
+}
+
+export function editHTMLTable(source, before, after) {
+  if (before.childCount !== after.childCount || !before.sameMarkup(after) ||
+      /<!--|<(?:script|style|table)\b/i.test(source.slice(1))) return;
+  const tags = source.matchAll(/<(\/?)(td|th)\b[^>]*>/gi);
+  let offset = 0, result = '';
+  for (let i = 0; i < before.childCount; i++) {
+    const a = before.child(i), b = after.child(i);
+    if (a.childCount !== b.childCount || !a.sameMarkup(b)) return;
+    for (let j = 0; j < a.childCount; j++) {
+      const cell = b.child(j);
+      const tag = cell.type.name === 'tableHeader' ? 'th' : 'td';
+      const start = tags.next().value, end = tags.next().value;
+      if (!start || !end || start[1] || !end[1] || start[2].toLowerCase() !== tag ||
+          end[2].toLowerCase() !== tag || !a.child(j).sameMarkup(cell)) return;
+      if (a.child(j).eq(cell)) continue;
+      const from = start.index + start[0].length;
+      const inline = cell.childCount === 1 && cell.firstChild.type.name === 'paragraph' &&
+        !/<p\b/i.test(source.slice(from, end.index));
+      const container = document.createElement('div');
+      container.appendChild(DOMSerializer.fromSchema(cell.type.schema)
+        .serializeFragment(inline ? cell.firstChild.content : cell.content));
+      result += source.slice(offset, from) + container.innerHTML;
+      offset = end.index;
+    }
+  }
+  if (!tags.next().done) return;
+  return result + source.slice(offset);
+}
+
 // Keep the original delimiters, alignment row, whitespace and untouched
 // cells. A structural change falls back to the normal table serializer.
 function cells(line, width) {

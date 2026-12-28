@@ -100,7 +100,9 @@ export function placeLabels(points, selected, zoom) {
     const w = 4 + chars.reduce((sum, c) => sum + (/[a-z0-9 ]/.test(c) ? .66 : 1), 0) * size / 2;
     const h = size * .65 + 2;
     const x = Math.max(w + 3, Math.min(width - w - 3, p.x));
-    for (const offset of [p.r + 6 + h, -p.r - 6 - h]) {
+    const offsets = [p.r + 6 + h, -p.r - 6 - h];
+    if (p === current) offsets.push(p.r + 2 * h + 8, -p.r - 2 * h - 8);
+    for (const offset of offsets) {
       const y = p.y + offset;
       if (y - h < 0 || y + h > height ||
           boxes.some(b => Math.abs(b.x - x) < b.w + w && Math.abs(b.y - y) < b.h + h)) continue;
@@ -118,6 +120,7 @@ export function edgeLayers(lines, selected, dense, focused) {
   const arrows = [];
   const context = [];
   const reciprocal = new Map();
+  const drawn = new Map();
   for (const pair of lines) {
     const [a, b] = pair;
     if (a.path === selected || b.path === selected) {
@@ -129,7 +132,14 @@ export function edgeLayers(lines, selected, dense, focused) {
       }
     } else if (!focused) {
       if (!dense) arrows.push(pair);
-      else context.push('M' + Math.round(a.x) + ',' + Math.round(a.y) + 'L' + Math.round(b.x) + ',' + Math.round(b.y));
+      else {
+        // Background segments have no arrowhead. Paint reciprocal pairs
+        // once but keep all directed edges for selection and navigation.
+        if (drawn.get(b)?.has(a)) continue;
+        if (!drawn.has(a)) drawn.set(a, new Set());
+        drawn.get(a).add(b);
+        context.push('M' + Math.round(a.x) + ',' + Math.round(a.y) + 'L' + Math.round(b.x) + ',' + Math.round(b.y));
+      }
     }
   }
   return { arrows: arrows.concat([...reciprocal.values()]), background: context.join('') };

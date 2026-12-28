@@ -133,7 +133,15 @@ async function run(root) {
     await editor.locator('.window-table').first().waitFor();
     const openMs = Date.now() - start;
     await page.waitForTimeout(450);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const counters = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m => [m.name,m.value]));
+    const before = await counters();
     const result = await editor.evaluate(measure);
+    const after = await counters();
+    result.layouts = after.LayoutCount - before.LayoutCount;
+    result.layoutMs = Math.round((after.LayoutDuration - before.LayoutDuration) * 1000);
+    await cdp.detach();
     console.log(rich ? 'Rich table measurements' : 'Table measurements', JSON.stringify({ root, count, openMs, ...result }));
     if (path.resolve(root) === path.resolve(__dirname, '..')) {
       assert.ok(result.previews > 0);

@@ -68,7 +68,6 @@ import './styles.css';
 import { DocumentAppearanceControls, ExportMenu, FileDialog, LinkDialog, Picker, SearchOverlay, SettingsDialog } from './dialogs';
 
 
-import { TableDialog, TableTools } from './table-tools';
 import './writing-tools.css';
 import { RevisionDialog } from './revisions';
 import './workspace.css';
@@ -80,7 +79,6 @@ import { clearDiagrams, fillDiagrams } from './diagrams';
 import { ShortcutContext, useShortcuts } from './shortcuts';
 import { bindingsFor, defaults, keyCombo } from './shortcut-map';
 import { emptyNavigation, remapNavigation, visitDocument } from './document-navigation';
-import { blockIndex, partAt } from './block-index';
 import { savePayload } from './save-patch';
 import { ImageSizeDialog } from './image-size.jsx';
 import { sizedReference } from './image-size.js';
@@ -319,6 +317,7 @@ function currentCodeBlock(editor) {
 // Long-lived callbacks must not capture an App render, which also contains
 // the outgoing editor and its entire document during a file switch.
 const richEditorProps = {
+  decorations: state => editorRuntime.initialBlockDecorations(state),
   attributes: { class: 'editor-content', spellcheck: 'true' },
   handleDOMEvents: {
     click: (_view, event) => blockLinkInteraction(event),
@@ -345,7 +344,7 @@ function useTreeActions(actions) {
 
 function App({ initialPreferences, startupError }) {
   const {
-    RichContent, RichSession, prepareRichView, WindowParagraph, WindowListItem, WindowTableRow,
+    TableDialog, TableTools, RichContent, RichSession, prepareRichView, WindowParagraph, WindowListItem, WindowTableRow,
     NoteTasks, NoteTable, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits,
     InlineMath, BlockMath, FormulaDialog, StarterKit, Markdown, Placeholder, Highlight, TableHeader, TableCell,
     CodeFeatures, FindBar, LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController, mayNeedPages,
@@ -672,7 +671,7 @@ function App({ initialPreferences, startupError }) {
 
   function trackReadingPosition(event) {
     const viewport = event.target;
-    if (mode === 'live' && viewport === contentRef.current) syncBlocks(editor, viewport, true);
+    if (mode === 'live' && viewport === contentRef.current && syncBlocks(editor, viewport, true)) return;
     const pages = paged && mode === 'live' && viewport === contentRef.current && pageController(editor?.view.dom);
     if (pages) {
       pages.sync();
@@ -1089,19 +1088,21 @@ function App({ initialPreferences, startupError }) {
 
   // After a large session, let Chromium drop unused decoded resources once
   // the replacement page is painted. Cancel if the user immediately reopens.
-  const trimOnHome = useRef(false);
+  const trimClosed = useRef(false);
   useEffect(() => {
-    if (vault || !trimOnHome.current) return;
+    if (!trimClosed.current) return;
+    const session = activeDocument?.session;
     return warmOnVisibleHome(() => {
-      if (!vaultRef.current && !openingRef.current) desktop.releasePageCache();
-      trimOnHome.current = false;
+      if (documentRef.current?.session !== session || openingRef.current) return;
+      trimClosed.current = false;
+      desktop.releasePageCache();
     });
-  }, [vault]);
+  }, [vault, activeDocument?.session]);
 
   async function goHome() {
     if (!(await flushPendingDocument())) return;
     requestRef.current++;
-    trimOnHome.current = Boolean(vault?.catalog || large || contentRef.current?.querySelector('img'));
+    trimClosed.current = Boolean(vault?.catalog || large || contentRef.current?.querySelector('img'));
     resetWorkspace(null);
   }
 
@@ -1252,6 +1253,10 @@ function App({ initialPreferences, startupError }) {
         setFocusMode(false);
         setActiveDocument(null);
       }
+    }
+    if (path === activeDocument?.relativePath && large) {
+      vault?.cache?.releaseText(path);
+      trimClosed.current = true;
     }
     setTabs((list) => list.filter((tab) => tab.path !== path));
   }
@@ -2243,11 +2248,11 @@ function SyntaxControl({ editor }) {
   }, [editor]);
   if (editor.isDestroyed) return null;
   const node = currentCodeBlock(editor);
-  const info = node && blockIndex(node);
+  const info = node && editorRuntime.blockIndex(node);
   if (!info || editorRuntime.languageName(node.attrs.language) === 'mermaid') return null;
   const state = editorRuntime.syntaxStatus(editor.view, node);
   const [label, title] = syntaxLabels[state];
-  const line = partAt(info.lines, editor.state.selection.$from.parentOffset) + 1;
+  const line = editorRuntime.partAt(info.lines, editor.state.selection.$from.parentOffset) + 1;
   const enabled = state === 'ready' || state === 'loading';
   return <>
     <span className="code-line">第 {line.toLocaleString('zh-CN')} 行</span>

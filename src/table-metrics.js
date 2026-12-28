@@ -8,26 +8,32 @@ function estimatedLines(cell, width) {
   let lines = 0;
   for (let i = 0; i < cell.childCount; i++) {
     const block = cell.child(i);
-    let units = 0;
+    let units = 0, minimum = 1;
     for (let j = 0; j < block.childCount; j++) {
       const part = block.child(j);
       if (part.type.name === 'hardBreak') {
-        lines += Math.max(1, Math.ceil(units / width));
+        lines += Math.max(minimum, Math.ceil(units / width));
         units = 0;
+        minimum = 1;
       } else if (part.isText) {
         const text = part.text;
         for (let k = 0; k < text.length; k++) units += text.charCodeAt(k) < 128 ? .55 : 1;
+      } else if (part.type.name === 'imageReference') {
+        minimum = 3;
+        units += Math.min(width, (part.attrs.width || 96) / 14);
+      } else if (part.type.name === 'inlineMath') {
+        units += Math.min(width, 1 + part.attrs.formula.length * .55);
       } else {
         units += 1;
       }
     }
-    lines += Math.max(1, Math.ceil(units / width));
+    lines += Math.max(minimum, Math.ceil(units / width));
   }
   return lines;
 }
 
-export function tableLines(table, columns) {
-  const width = Math.max(6.5, columns / .9 / table.firstChild.childCount - 1.35);
+export function tableLines(table, columns, count = table.firstChild.childCount) {
+  const width = Math.max(6.5, columns / .9 / count - 1.35);
   const prefix = new Uint32Array(table.childCount + 1);
   for (let i = 0; i < table.childCount; i++) {
     const row = table.child(i);
@@ -36,7 +42,7 @@ export function tableLines(table, columns) {
       const cell = row.child(j);
       const p = cell.firstChild;
       if (cell.childCount === 1 && p.childCount === 1 && p.firstChild.isText && p.content.size <= width) continue;
-      height = Math.max(height, estimatedLines(cell, width));
+      height = Math.max(height, Math.ceil(estimatedLines(cell, width * cell.attrs.colspan) / cell.attrs.rowspan));
     }
     prefix[i + 1] = prefix[i] + height;
   }

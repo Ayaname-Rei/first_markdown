@@ -207,3 +207,14 @@ test('a moved recent folder cannot grant access to the new junction target', asy
   await assert.rejects(directorySnapshot(other), /请先打开/);
   await assert.rejects(directorySnapshot(recent), /位置已更改/);
 });
+
+test('closing a large tab releases its cached body without invalidating link data', async () => {
+  const cache = workspaceCache(async () => ({ content: 'reopened' }));
+  cache.remember('note', 'body');
+  cache.links.set('note', ['link']);
+  cache.releaseText('note');
+  assert.equal(cache.has('note'), false);
+  assert.deepEqual(cache.links.get('note'), ['link']);
+  assert.equal(await cache.read('note'), 'reopened');
+  cache.clear();
+});

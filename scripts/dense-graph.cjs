@@ -30,41 +30,51 @@ async function measure(root, folder, profile) {
     assert.equal(await graph.locator('.graph-point').count(), names.length);
     const svg = graph.locator('.graph-map > svg');
     const elements = await svg.locator('*').count();
-    const bounds = await svg.boundingBox();
-    const start = await svg.locator('.graph-point').first().boundingBox();
     const { privateMiB } = await memorySample(app);
-    await page.mouse.move(bounds.x + 10, bounds.y + 10);
-    await page.mouse.down();
-    await page.evaluate(() => {
-      let last = performance.now(), frame;
-      const gaps = [];
-      function sample() {
-        const now = performance.now();
-        gaps.push(Math.round(now - last));
-        last = now;
+    const toggle = graph.getByRole('button', { name: '聚焦选中页面的连线' });
+    async function pan() {
+      const bounds = await svg.boundingBox();
+      const start = await svg.locator('.graph-point').first().boundingBox();
+      await page.mouse.move(bounds.x + 10, bounds.y + 10);
+      await page.mouse.down();
+      await page.evaluate(() => {
+        let last = performance.now(), frame;
+        const gaps = [];
+        function sample() {
+          const now = performance.now();
+          gaps.push(Math.round(now - last));
+          last = now;
+          frame = requestAnimationFrame(sample);
+        }
         frame = requestAnimationFrame(sample);
+        window.endTrace = () => { cancelAnimationFrame(frame); return gaps; };
+      });
+      const began = performance.now();
+      for (let i = 1; i <= 48; i++) {
+        await page.mouse.move(bounds.x + 10 + i * 2, bounds.y + 10 + i);
+        await page.evaluate(() => new Promise(requestAnimationFrame));
       }
-      frame = requestAnimationFrame(sample);
-      window.endTrace = () => { cancelAnimationFrame(frame); return gaps; };
-    });
-    const began = performance.now();
-    for (let i = 1; i <= 48; i++) {
-      await page.mouse.move(bounds.x + 10 + i * 2, bounds.y + 10 + i);
-      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await page.mouse.up();
+      const dragMs = Math.round(performance.now() - began);
+      const frames = await page.evaluate(() => window.endTrace());
+      const gaps = frames.slice().sort((a, b) => a - b);
+      const end = await svg.locator('.graph-point').first().boundingBox();
+      assert.ok(end.x - start.x > 85 && end.y - start.y > 40, 'drag did not move the graph');
+      await graph.getByRole('button', { name: '重置视图' }).click();
+      return {dragMs, p95: gaps[Math.ceil(gaps.length * .95) - 1], slow: gaps.filter(ms => ms > 50).length};
     }
-    await page.mouse.up();
-    const dragMs = Math.round(performance.now() - began);
-    const frames = await page.evaluate(() => window.endTrace());
-    const gaps = frames.slice().sort((a, b) => a - b);
-    const end = await svg.locator('.graph-point').first().boundingBox();
-    assert.ok(end.x - start.x > 85 && end.y - start.y > 40, 'drag did not move the graph');
-    await graph.getByRole('button', { name: '重置视图' }).click();
+    const focused = await pan();
+    await toggle.click();
+    await svg.locator('.graph-context-lines').waitFor();
+    const segments = await svg.locator('.graph-context-lines').evaluate(el => el.getAttribute('d').split('M').length - 1);
+    const overview = await pan();
+    await toggle.click();
     const point = svg.locator('.graph-point').nth(8);
     await point.focus();
     await page.keyboard.press('Enter');
     await svg.locator('.graph-point.selected').filter({ hasText: names[8] }).waitFor();
     if (path.resolve(__dirname, '..') === root) {
-      const toggle = graph.getByRole('button', { name: '聚焦选中页面的连线' });
+      assert.equal(segments, 2485);
       assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
       assert.ok(elements < 650);
       if (process.env.INKSPACE_TEST_SCREENSHOTS) await page.screenshot({
@@ -73,6 +83,18 @@ async function measure(root, folder, profile) {
       await svg.locator('.graph-context-lines').waitFor();
       assert.equal(await graph.locator('.graph-context-lines').count(), 1);
       await toggle.click();
+      await graph.getByRole('button', { name: '居中选中页面' }).click();
+      const center = await graph.locator('.graph-map').boundingBox();
+      await page.waitForFunction(({x,y}) => {
+        const r = document.querySelector('.graph-point.selected .halo').getBoundingClientRect();
+        return Math.abs(r.x + r.width / 2 - x) < 1 && Math.abs(r.y + r.height / 2 - y) < 1;
+      }, {x:center.x+center.width/2,y:center.y+center.height/2});
+      await graph.locator('.graph-map').focus();
+      await page.keyboard.press('ArrowLeft');
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const moved = await svg.locator('.graph-point.selected .halo').boundingBox();
+      assert.ok(Math.abs(moved.x + moved.width/2 - center.x - center.width/2 + 48) < 1);
+      await page.keyboard.press('Home');
       await graph.getByLabel('搜索图谱').fill('观测站 72');
       await page.waitForFunction(() => document.querySelectorAll('.graph-point').length === 1);
       await graph.getByLabel('搜索图谱').fill('');
@@ -84,8 +106,7 @@ async function measure(root, folder, profile) {
     await page.locator('.home-link').click();
     await page.locator('.welcome-screen').waitFor();
     assert.deepEqual(errors, []);
-    console.log('Dense measurements ' + JSON.stringify({ version, elements, privateMiB, dragMs,
-      p95: gaps[Math.ceil(gaps.length * .95) - 1], slow: gaps.filter(ms => ms > 50).length, frames }));
+    console.log('Dense measurements ' + JSON.stringify({ version, elements, privateMiB, ...focused, overview, segments }));
   } finally { await app.close(); }
 }
 

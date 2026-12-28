@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useState, useRef } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import { ArrowDownLeft, ArrowUpRight, CornerDownRight, FileText, Focus, Link2, Maximize2,
   Minus, Network, Pause, Play, Plus, RotateCcw, Search, Unlink, Workflow } from 'lucide-react';
 import { fileStem } from './ui-utils';
@@ -72,17 +72,14 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
   const [focusLinks, setFocusLinks] = useState(null);
   const pan = useRef({ x: 0, y: 0 });
   const layer = useRef(null);
-  const frame = useRef(null);
-  useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
-  // Move the entire SVG scene once per frame. Panning does not change
-  // selection, label placement or any of the geometry inside the scene.
+  // Chromium coalesces pointer moves. Write only the group's transform,
+  // with no layout reads or React state updates on the hot path.
   function moveTo(x, y) {
     pan.current = { x, y };
-    if (frame.current != null) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = null;
-      if (layer.current) layer.current.style.transform = 'translate(' + pan.current.x + 'px,' + pan.current.y + 'px)';
-    });
+    if (layer.current) layer.current.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+  }
+  function unitsPerPixel() {
+    return 1 / (layer.current?.getScreenCTM()?.a || 1);
   }
   const drag = useRef(null);
   const center = local ? selected : active;
@@ -98,12 +95,19 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
       Number(neighbors.has(b.path)) - Number(neighbors.has(a.path)) || degree(b) - degree(a));
     return { ...draw(matches.slice(0, maxShown), center), total: matches.length };
   }, [network.nodes, draw, center, local, isolates, term]);
-  const focused = (focusLinks ?? dense) && points.some(n => n.path === selected);
+  const selectedPoint = points.find(p => p.path === selected);
+  const focused = (focusLinks ?? dense) && Boolean(selectedPoint);
   const { arrows, background } = useMemo(() => edgeLayers(lines, selected, dense, focused),
     [lines, selected, dense, focused]);
+  const mutual = useMemo(() => arrows.filter(pair => pair[2]).map(([a, b]) =>
+    'M' + a.x + ',' + a.y + 'L' + b.x + ',' + b.y).join(''), [arrows]);
   const labels = useMemo(() => placeLabels(points, selected, zoom), [points, selected, zoom]);
   const chosen = network.nodes.get(selected);
   const near = useMemo(() => new Set([selected, ...chosen?.incoming || [], ...chosen?.outgoing || []]), [selected, chosen]);
+  function centerSelected() {
+    if (!selectedPoint || !layer.current) return;
+    moveTo((width / 2 - selectedPoint.x) * zoom, (height / 2 - selectedPoint.y) * zoom);
+  }
   function reset() { setZoom(1); moveTo(0, 0); }
   function focus(path) { setTerm(''); setSelected(path); setLocal(true); setIsolates(true); reset(); }
   function scale(ratio) { setZoom((z) => Math.min(3, Math.max(.55, z * ratio))); }
@@ -121,7 +125,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
         <button onClick={reset} aria-label="重置视图"><Maximize2 size={15} /></button>
       </div>
       <button className="focus-links" type="button" aria-pressed={focused}
-        disabled={!points.some(n => n.path === selected)} aria-label="聚焦选中页面的连线"
+        disabled={!selectedPoint} aria-label="聚焦选中页面的连线"
         title={focused ? '显示所有可见页面之间的连线' : '只显示与选中页面有关的连线'}
         onClick={() => setFocusLinks(!focused)}><Focus size={15} />聚焦连线</button>
       <label className="graph-search"><Search size={15} /><input type="search" placeholder="搜索页面或路径" aria-label="搜索图谱"
@@ -130,26 +134,36 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
       <button aria-label="刷新图谱" title="重新读取工作区" onClick={onRefresh}><RotateCcw size={16} /></button>
     </div>
     <div className="graph-content">
-      <div className="graph-map">
-        <svg viewBox={'0 0 ' + width + ' ' + height} aria-label="页面关系" onWheel={(e) => scale(e.deltaY < 0 ? 1.12 : 1/1.12)}
-          onPointerDown={(e) => {
-            if (e.target.closest('.graph-point')) return;
-            const svg = e.currentTarget;
-            svg.setPointerCapture(e.pointerId);
-            drag.current = { ...pan.current, left: e.clientX, top: e.clientY, ratio: 1 / svg.getScreenCTM().a };
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (d) moveTo(d.x + (e.clientX - d.left) * d.ratio, d.y + (e.clientY - d.top) * d.ratio);
-          }} onLostPointerCapture={() => { drag.current = null; }}>
+      <div className="graph-map" tabIndex={0} role="group" aria-label="图谱画布，方向键平移，Home 重置"
+        onWheel={e => scale(e.deltaY < 0 ? 1.12 : 1 / 1.12)}
+        onKeyDown={e => {
+          const offset = { ArrowLeft: [-48,0], ArrowRight: [48,0], ArrowUp: [0,-48], ArrowDown: [0,48] }[e.key];
+          if (!offset && e.key !== 'Home') return;
+          e.preventDefault();
+          if (offset) {
+            const unit = unitsPerPixel();
+            moveTo(pan.current.x + offset[0] * unit, pan.current.y + offset[1] * unit);
+          } else reset();
+        }}
+        onPointerDown={e => {
+          if (e.button || drag.current || e.target.closest('.graph-point')) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = { id: e.pointerId, ...pan.current, left: e.clientX, top: e.clientY, unit: unitsPerPixel() };
+        }}
+        onPointerMove={e => {
+          const d = drag.current;
+          if (d?.id === e.pointerId) moveTo(d.x + (e.clientX - d.left) * d.unit, d.y + (e.clientY - d.top) * d.unit);
+        }}
+        onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) drag.current = null; }}>
+        <svg viewBox={'0 0 ' + width + ' ' + height} aria-label="页面关系">
           <defs><marker id="edge-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
             <path d="M0 0L6 3L0 6Z" fill="var(--subtle)" /></marker></defs>
           <g ref={layer} className="graph-pan">
             <g transform={'translate(380 250) scale(' + zoom + ') translate(-380 -250)'}>
               {background && <path className="graph-context-lines" d={background} />}
+              {mutual && <path className="mutual" d={mutual} />}
               {arrows.map(([a,b,both]) => {
-                if (both) return <line className="mutual" key={a.path + ':' + b.path}
-                  x1={a.x} y1={a.y} x2={b.x} y2={b.y} />;
+                if (both) return null;
                 const r = (b.r + 5) / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
                 return <line key={a.path + ':' + b.path} x1={a.x} y1={a.y} x2={b.x + (a.x-b.x)*r} y2={b.y + (a.y-b.y)*r}
                   className={a.path === selected || b.path === selected ? 'near' : ''} markerEnd="url(#edge-tip)" />;
@@ -174,9 +188,13 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
       </div>
       <div className="graph-details">
         {chosen && <>
-          <small><Focus size={15} />已选页面</small>
+          <div className="graph-selected">
+            <small>已选页面</small>
+            <button type="button" disabled={!selectedPoint} onClick={centerSelected} aria-label="居中选中页面"
+              title="将选中页面移至画布中心，保留缩放比例"><Focus size={14} />居中</button>
+          </div>
           <h3>{fileStem(selected)}</h3><p>{selected}</p>
-          {dense && arrows.some(pair => pair[2]) && <div className="mutual-key"><i />双向引用</div>}
+          {mutual && <div className="mutual-key"><i />双向引用</div>}
           <button className="dialog-button primary" onClick={() => onOpen(selected)}>打开页面<ArrowUpRight size={15} /></button>
           <Related key={'in:' + selected} title="反向链接" icon={ArrowDownLeft} links={chosen.incoming} onClick={focus} />
           <Related key={'out:' + selected} title="出站链接" icon={ArrowUpRight} links={chosen.outgoing} onClick={focus} />

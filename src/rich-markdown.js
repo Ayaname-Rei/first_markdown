@@ -6,7 +6,7 @@ import { paragraphStart } from './block-scan.js';
 import Paragraph from '@tiptap/extension-paragraph';
 import { wikiToken } from './wiki.js';
 import { imageSize } from './image-size.js';
-import { editTableSource } from './table-source.js';
+import { editTableSource, editHTMLTable, hasSpans, tableHTML } from './table-source.js';
 import { flatBlocks } from './page-model.js';
 import { nearViewport } from './near-viewport.js';
 import { showImage } from './images.js';
@@ -241,7 +241,8 @@ function sourceSlices(manager, text, doc, captured) {
     if (token.type !== 'space') {
       if (slices.length >= doc.childCount) return null;
       const name = doc.child(slices.length).type.name;
-      if (token.type === 'list' ? !/List$/.test(name) : name !== types[token.type]) return null;
+      const htmlTable = token.type === 'html' && name === 'table' && /^\s*<table\b/i.test(token.raw);
+      if (token.type === 'list' ? !/List$/.test(name) : !htmlTable && name !== types[token.type]) return null;
       slices.push({ from: offset, to: offset + token.raw.replace(/\n+$/, '').length });
     }
     offset += token.raw.length;
@@ -286,6 +287,13 @@ export function editPlainLines(source, before, after) {
   if (visit(before, after) && line === lines.length) return lines.join('\n');
 }
 
+function serializeBlocks(blocks, manager) {
+  const content = blocks.content.map(node => hasSpans(node)
+    ? { type: 'markdownBlock', content: [{ type: 'text', text: tableHTML(node) }] }
+    : node.toJSON());
+  return manager.serialize({ type: 'doc', content });
+}
+
 export function serializeEdits(doc, manager, baseline) {
   const original = baseline.blocks ??= flatBlocks(baseline.doc);
   const blocks = flatBlocks(doc);
@@ -293,17 +301,19 @@ export function serializeEdits(doc, manager, baseline) {
   const mapping = baseline.mapping;
   const trailing = blocks.childCount === original.childCount + 1 && blocks.lastChild.type.name === 'paragraph'
     && blocks.lastChild.content.size === 0 && original.lastChild?.type.name !== 'paragraph';
-  if (!mapping || (original.childCount !== blocks.childCount && !trailing)) return manager.serialize({ type: 'doc', content: blocks.toJSON() || [] });
+  if (!mapping || (original.childCount !== blocks.childCount && !trailing)) return serializeBlocks(blocks, manager);
   let result = '';
   let offset = 0;
   for (const [index, slice] of mapping.slices.entries()) {
     const node = blocks.child(index);
     if (original.child(index).eq(node)) continue;
-    if (node.type.name !== original.child(index).type.name || !node.content.size) return manager.serialize({ type: 'doc', content: blocks.toJSON() || [] });
+    if (node.type.name !== original.child(index).type.name || !node.content.size) return serializeBlocks(blocks, manager);
     const source = mapping.normalized.slice(slice.from, slice.to);
-    const edited = node.type.name === 'table'
-      ? editTableSource(source, original.child(index), node, manager)
-      : editPlainLines(source, original.child(index), node);
+    let edited;
+    if (node.type.name !== 'table') edited = editPlainLines(source, original.child(index), node);
+    else if (/^\s*<table\b/i.test(source)) edited = editHTMLTable(source, original.child(index), node) ?? tableHTML(node);
+    else if (hasSpans(node)) edited = tableHTML(node);
+    else edited = editTableSource(source, original.child(index), node, manager);
     const next = edited ?? manager.serialize({ type: 'doc', content: [node.toJSON()] });
     result += mapping.normalized.slice(offset, slice.from) + next;
     offset = slice.to;

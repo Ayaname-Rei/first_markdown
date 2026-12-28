@@ -162,10 +162,13 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
     expiry = setTimeout(expire, lifetime);
     expiry.unref?.();
   }
-  function forget(path) {
+  function releaseText(path) {
     size -= texts.get(path)?.length || 0;
     texts.delete(path);
     pending.delete(path);
+  }
+  function forget(path) {
+    releaseText(path);
     links.delete(path);
   }
   function remember(path, text) {
@@ -181,7 +184,7 @@ export function workspaceCache(read, maxChars = 2 * 1024 * 1024) {
     touch();
   }
   return {
-    links, remember, forget,
+    links, remember, forget, releaseText,
     has: path => texts.has(path),
     invalidate(matches) {
       for (const path of new Set([...links.keys(), ...pending.keys(), ...texts.keys()])) {

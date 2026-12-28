@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, CodeXml, Table2, Text, X, List, ListOrdered, ListChecks, Quote } from 'lucide-react';
 import { blockLayout, jumpInBlock } from './block-layout';
-import { partAt } from './block-index';
+import { partAt, tableCellAt, tableColumn } from './block-index';
 
 const kinds = {
   bulletList: ['列表', '项', List],
@@ -17,7 +17,7 @@ function cellExcerpt(cell) {
   if (!cell) return '';
   const size = Math.min(cell.content.size, 120);
   const text = cell.textBetween(0, size, ' · ', part =>
-    part.type.name === 'hardBreak' ? ' · ' : part.attrs.raw || part.attrs.latex || '…');
+    part.type.name === 'hardBreak' ? ' · ' : part.attrs.formula || part.attrs.alt || part.attrs.raw || '…');
   return text.trim() ? text + (size < cell.content.size ? '…' : '') : '空单元格';
 }
 
@@ -44,13 +44,16 @@ export function BlockJump({ editor }) {
   const current = blocks.findLastIndex(({ pos, node }) => pos < head.pos && head.pos < pos + node.nodeSize);
   const active = !open && current >= 0 ? current : Math.min(index, blocks.length - 1);
   const block = blocks[active];
-  const { info, node } = block;
+  const { info } = block;
   const [name, unit, Icon] = kinds[info.type];
   const valid = Number.isInteger(+draft) && +draft > 0 && +draft <= info.count;
   const total = info.count.toLocaleString('zh-CN');
   const target = info.heights ? name + '序号' : info.type === 'table' ? '表格行号' : info.lines ? '代码行号' : '段内字符位置';
   const table = info.type === 'table';
-  const excerpt = table && valid && open ? cellExcerpt(node.maybeChild(+draft - 1)?.maybeChild(column)) : '';
+  const targetCell = table && valid && open ? tableCellAt(block, +draft - 1, column).cell : null;
+  const span = targetCell?.attrs;
+  const merged = span && (span.colspan > 1 || span.rowspan > 1);
+  const excerpt = cellExcerpt(targetCell);
   function go(number) {
     setDraft(null);
     jumpInBlock(editor, block, number, column);
@@ -76,8 +79,9 @@ export function BlockJump({ editor }) {
           const rect = selected && (selected.nodeType === 1 ? selected : selected.parentElement).getBoundingClientRect();
           if (!rect || rect.bottom < box.top || rect.top > box.bottom) {
             setIndex(visible);
-            setColumn(hit.closest('td,th')?.cellIndex ?? 0);
-            setDraft(String(row.rowIndex + 1));
+            const index = Number(row.dataset.row ?? row.rowIndex);
+            setColumn(tableColumn(blocks[visible], index, hit.closest('td,th')?.cellIndex ?? 0));
+            setDraft(String(index + 1));
             return;
           }
         }
@@ -86,7 +90,7 @@ export function BlockJump({ editor }) {
     const offset = current < 0 ? 0 : head.pos - block.pos - 1;
     const position = table || info.heights ? partAt(info.starts, offset) : info.lines ? partAt(info.lines, offset) : offset;
     setIndex(active);
-    setColumn(table && current >= 0 && head.depth >= 3 ? head.index(head.depth - 2) : 0);
+    setColumn(table && current >= 0 && head.depth >= 3 ? tableColumn(block, position, head.index(head.depth - 2)) : 0);
     setDraft(String(Math.min(position + 1, info.count)));
   }
   return <div className="paragraph-jump block-jump" ref={group} onKeyDown={event => {
@@ -106,14 +110,14 @@ export function BlockJump({ editor }) {
         setIndex(+event.target.value); setDraft('1'); setColumn(0);
       }}>{blocks.map(({ info }, i) => <option key={i} value={i}>{i + 1} · {kinds[info.type][0]}（{info.count.toLocaleString('zh-CN')} {kinds[info.type][1]}）</option>)}</select>}
       {table && <select aria-label="选择表格列" value={column} onChange={event => setColumn(+event.target.value)}>
-        {node.firstChild.content.content.map((cell,i) =>
-          <option key={i} value={i}>第 {i+1} 列　{cell.textContent.slice(0, 40)}</option>)}
+        {Array.from({ length: info.columns }, (_, i) =>
+          <option key={i} value={i}>第 {i+1} 列　{tableCellAt(block, 0, i).cell?.textContent.slice(0, 40)}</option>)}
       </select>}
       <label>第<input ref={input} inputMode="numeric" aria-label={target}
         value={draft} aria-invalid={!valid} onChange={e => setDraft(e.target.value.replace(/[^0-9]/g, ''))} />
         {unit}<button type="submit" disabled={!valid}>前往</button></label>
       {table && <div className="cell-excerpt">
-        <span>内容预览</span>
+        <span>内容预览{merged && <b>合并 · {span.rowspan} 行 × {span.colspan} 列</b>}</span>
         <output aria-label="单元格内容预览" title={excerpt}>{excerpt || '输入有效行号查看内容'}</output>
       </div>}
       {table && <div className="table-shortcuts" role="group" aria-label="按所选列快速定位">

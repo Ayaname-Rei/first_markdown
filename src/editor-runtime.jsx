@@ -16,10 +16,12 @@ import { FindBar } from './find-bar';
 import { CodeFeatures } from './code-blocks';
 import { mayNeedPages } from './page-model';
 import { LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController } from './virtual-pages';
-import { BlockLayout, windowedChild, WindowTaskItem, blockLayout, syncBlocks, watchBlocks } from './block-layout';
+import { BlockLayout, initialBlockDecorations, windowedChild, WindowTaskItem, blockLayout, syncBlocks, watchBlocks } from './block-layout';
 import { ReadingBar } from './reading-bar';
 import { readPosition, restorePosition } from './reading-position';
 
+export { blockIndex, partAt } from './block-index';
+export { TableDialog, TableTools } from './table-tools';
 export { languageName } from './syntax-common.js';
 export { syntaxStatus, toggleSyntax } from './code-paint';
 
@@ -92,5 +94,5 @@ export {
   NoteTasks, NoteTable, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits,
   InlineMath, BlockMath, FormulaDialog, StarterKit, Markdown, Placeholder, Highlight, TableHeader, TableCell,
   CodeFeatures, FindBar, LayoutPage, LongDocument, PagedMarkdown, connectPages, pageController, mayNeedPages,
-  BlockLayout, WindowTaskItem, blockLayout, syncBlocks, watchBlocks, ReadingBar, readPosition, restorePosition,
+  BlockLayout, initialBlockDecorations, WindowTaskItem, blockLayout, syncBlocks, watchBlocks, ReadingBar, readPosition, restorePosition,
 };

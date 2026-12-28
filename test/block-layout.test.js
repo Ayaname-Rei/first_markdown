@@ -5,7 +5,7 @@ import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
-import { blockIndex, findBlocks, hiddenParts, partAt, positionFor, safeBoundary } from '../src/block-index.js';
+import { blockIndex, findBlocks, hiddenParts, partAt, positionFor, safeBoundary, tableCellAt, tableColumn } from '../src/block-index.js';
 import { packBlocks } from '../src/page-model.js';
 import { LongDocument, LayoutPage } from '../src/virtual-pages.js';
 import { NoteTable, richSnapshot } from '../src/rich-markdown.js';
@@ -121,4 +121,29 @@ test('variable-height rows use width, partial gaps and actual line height for pi
     assert.equal(rowAtHeight(lines, 1, 4, lh, rowDistance(lines, 1, i, lh)), i);
     assert.equal(rowAtHeight(lines, 1, 4, lh, rowDistance(lines, 1, i+1, lh) - .1), i);
   }
+});
+
+test('merged tables keep spans together at both window boundaries and use logical columns', () => {
+  const cell = (text, attrs = {}) => schema.nodes.tableCell.create(attrs, schema.nodes.paragraph.create(null, schema.text(text)));
+  const row = (...cells) => schema.nodes.tableRow.create(null, cells);
+  const rows = [row(cell('标题', {colspan:2}), cell('温度'))];
+  for (let i = 0; i < 160; i++) {
+    rows.push(row(cell('组' + i, {rowspan:2}), cell('测点', {colspan:2})), row(cell('乙'), cell('15')));
+  }
+  const table = schema.nodes.table.create(null, rows);
+  const doc = schema.nodes.doc.create(null, table);
+  const [block] = findBlocks(doc);
+  assert.equal(block.info.columns, 3);
+  for (let i = 0; i < rows.length; i++) {
+    for (const [start, end] of hiddenParts(block, {anchor:0, head:0}, i)) {
+      assert.ok(!block.info.boundaries.has(start) && !block.info.boundaries.has(end));
+    }
+  }
+  assert.equal(doc.resolve(positionFor(block, 103, 0)).parent.textContent, '组50');
+  assert.equal(doc.resolve(positionFor(block, 103, 2)).parent.textContent, '15');
+  assert.equal(tableCellAt(block, 101, 2).cell.textContent, '测点');
+  assert.equal(tableColumn(block, 102, 0), 1);
+  assert.equal(tableColumn(block, 0, 1), 2);
+  assert.equal(formattedRow(table.child(101))[0].rowspan, 2);
+  assert.equal(formattedRow(table.child(101))[1].colspan, 2);
 });
