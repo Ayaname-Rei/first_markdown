@@ -135,8 +135,10 @@ async function measure(root, folder, profile) {
       await page.mouse.move(x + 148, y + 105);
       const final = await svg.boundingBox();
       assert.ok(Math.abs(final.x - box.x - dx) < 1 && Math.abs(final.y - box.y - dy) < 1);
-      if (zoomed && await graph.locator('.graph-background').count()) {
-        // SVG and CSS apply the same viewBox scale and centering.
+      if (zoomed && root === path.resolve(__dirname, '..')) {
+        // Both SVG layers must stay aligned without magnifying a bitmap.
+        const size = await graph.locator('.graph-background').boundingBox();
+        assert.ok(Math.abs(size.width - box.width * 3) < .5 && Math.abs(size.height - box.height * 3) < .5);
         const drift = await map.evaluate(el => {
           const lines = el.querySelector('.graph-context-lines').getScreenCTM();
           const nodes = el.querySelector('.graph-nodes > g').getScreenCTM();

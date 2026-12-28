@@ -204,12 +204,14 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
         }}
         onPointerDown={startDrag}>
         <div ref={layer} className="graph-pan">
-          {/* The dense background is inert. Keep its original raster size
-              across zoom and pan instead of repainting thousands of strokes
-              when another part of the map scrolls into view. */}
+          {/* Size this layer at the requested zoom so the compositor can
+              reuse a sharp background during pan. Scaling an existing bitmap
+              makes faint edges bleed into one another at high zoom. */}
           {background && <svg className="graph-background" aria-hidden="true"
-            viewBox={'0 0 ' + width + ' ' + height} style={{ transform: 'scale(' + zoom + ')' }}>
-            <path className="graph-context-lines" d={background} />
+            viewBox={'0 0 ' + width + ' ' + height}
+            style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }}>
+            <path className="graph-context-lines" d={background}
+              style={{ strokeWidth: .7 / Math.max(1, zoom) }} />
           </svg>}
           <svg className="graph-nodes" viewBox={'0 0 ' + width + ' ' + height} aria-label="页面关系">
             <defs><marker id="edge-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
