@@ -6,7 +6,9 @@ import { pageController } from './virtual-pages';
 export function ReadingBar({ contentRef, headings, current, jump, mode, editor }) {
   const [progress, setProgress] = useState(0);
   const [loading, setLoading] = useState(null);
-  useLayoutEffect(() => {
+  // Direct opens can mount the bar and the following viewport together.
+  // Subscribe after React attaches refs on both siblings.
+  useEffect(() => {
     const root = contentRef.current;
     const body = root.querySelector('.document-body');
     const preview = root.querySelector('.markdown-preview');

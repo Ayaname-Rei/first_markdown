@@ -15,14 +15,22 @@ const rows = Array.from({length:count}, (_, i) => {
 const note = ['# 连续合并', '', '<table>', '<tr><th>甲</th><th>乙</th><th colspan="2">分区</th><th>数据</th></tr>',
   ...rows, '</table>', '', '结束', ''].join('\r\n');
 
-async function run(root) {
+// Below the source-mode threshold, direct opens mount the navigation
+// and the scrolling viewport in the same commit.
+function directNote() {
+  const row = cell => '| ' + Array.from({ length:16 }, (_, i) => cell(i)).join(' | ') + ' |';
+  return ['# 观测', '', row(i => '样地' + i), row(() => '---'),
+    ...Array.from({ length:1400 }, (_, j) => row(i => i + '.' + j)), '', '结束', ''].join('\r\n');
+}
+
+async function run(root, direct = false) {
   const candidate = path.resolve(root) === path.resolve(__dirname, '..');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ink-overlap-'));
   const file = path.join(dir, '测站.md');
   const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
   let app;
   try {
-    await fs.writeFile(file, note);
+    await fs.writeFile(file, direct ? directNote() : note);
     app = await electron.launch({ executablePath: require('electron'),
       args: [...flags, '--user-data-dir=' + path.join(dir, 'profile'), path.resolve(root), file] });
     const page = await app.firstWindow();
@@ -30,8 +38,19 @@ async function run(root) {
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(45000);
     await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(1320,840));
-    await page.locator('.cm-content').waitFor();
     const click = name => page.getByRole('button', { name, exact:true }).first().click();
+    if (direct) {
+      await page.locator('.editor-content .window-table').first().waitFor();
+      const progress = page.getByRole('slider', { name:'阅读进度' });
+      await click('跳到末尾');
+      await page.waitForFunction(el => Number(el.value) >= 99, await progress.elementHandle());
+      await click('回到开头');
+      await page.waitForFunction(el => el.value === '0', await progress.elementHandle());
+      assert.deepEqual(errors, []);
+      console.log('Passed direct rich-table open and reading progress');
+      return;
+    }
+    await page.locator('.cm-content').waitFor();
     const start = Date.now();
     await click('编辑');
     const editor = page.locator('.editor-content');
@@ -108,5 +127,8 @@ async function run(root) {
   }
 }
 (async () => {
-  for (const root of process.argv.length > 2 ? process.argv.slice(2) : ['.']) await run(root);
+  for (const root of process.argv.length > 2 ? process.argv.slice(2) : ['.']) {
+    await run(root);
+    if (path.resolve(root) === path.resolve(__dirname, '..')) await run(root, true);
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });
