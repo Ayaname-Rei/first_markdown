@@ -130,6 +130,26 @@ async function measure(root, folder, profile) {
     await page.keyboard.press('Enter');
     await svg.locator('.graph-point.selected').filter({ hasText: names[8] }).waitFor();
     if (path.resolve(__dirname, '..') === root) {
+      // A pending capture loss must block even the first raw sample.
+      const canvas = graph.locator('.graph-map');
+      const area = await canvas.boundingBox();
+      await canvas.evaluate(el => el.addEventListener('pointerdown', event => {
+        el.dataset.testPointer = event.pointerId;
+      }, { once:true }));
+      await page.mouse.move(area.x + 8, area.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(area.x + 48, area.y + 34, {steps:4});
+      const beforeLoss = await svg.boundingBox();
+      assert.ok(Math.abs(beforeLoss.x - area.x - 40) < 1);
+      await canvas.evaluate(el => {
+        el.releasePointerCapture(Number(el.dataset.testPointer));
+        delete el.dataset.testPointer;
+      });
+      await page.mouse.move(area.x + 72, area.y + 62,{steps:3});
+      await page.mouse.up();
+      const afterLoss = await svg.boundingBox();
+      assert.ok(Math.abs(beforeLoss.x - afterLoss.x) < 1 && Math.abs(beforeLoss.y - afterLoss.y) < 1);
+      await graph.getByRole('button', { name:'重置视图' }).click();
       assert.equal(segments, 2485);
       assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
       assert.ok(elements < 650);

@@ -97,7 +97,9 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
     // the transform immediately, without a React update or a second frame.
     let latest = -Infinity;
     function move(e) {
-      if (e.pointerId !== id || e.timeStamp < latest) return;
+      // Chromium may emit a raw sample after capture was released but
+      // before delivering lostpointercapture for the next pointermove.
+      if (e.pointerId !== id || e.timeStamp < latest || !map.hasPointerCapture(id)) return;
       latest = e.timeStamp;
       const left = x + e.clientX, top = y + e.clientY;
       if (left !== pan.current.x || top !== pan.current.y) moveTo(left, top);
