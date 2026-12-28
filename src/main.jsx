@@ -426,15 +426,12 @@ function App({ initialPreferences, startupError }) {
   const saveAsActiveRef = useRef(false);
 
   const activeMarkdown = activeDocument?.content || '';
-  // The deferred snapshot is optional. React may keep the previous render
-  // after closing a file. Let it release the body, including unsaved edits
-  // that were flushed just before switching back to the home screen.
-  // A first open has no previous text to defer. Schedule a background
-  // render only for in-session changes that actually use deferred text.
-  const snapshot = useMemo(() => activeDocument?.dirty && !activeDocument.large
-    ? new WeakRef(activeDocument) : null, [activeDocument]);
+  // Include read-only opens as well. Transitioning the weak snapshot to
+  // null on close lets React retire the last rendered document even when
+  // there were no edits to flush. An old session must not supply the text.
+  const snapshot = useMemo(() => activeDocument && new WeakRef(activeDocument), [activeDocument]);
   const deferredDocument = useDeferredValue(snapshot)?.deref();
-  const deferredMarkdown = snapshot && deferredDocument?.session === activeDocument.session
+  const deferredMarkdown = deferredDocument?.session === activeDocument?.session && !activeDocument?.large
     ? deferredDocument?.content || '' : activeMarkdown;
   const activeView = effectiveDocumentView(activeDocument, preferences);
   const sourceMode = mode === 'edit' || mode === 'split';

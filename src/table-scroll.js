@@ -176,16 +176,15 @@ export function tableScroll(editor, pane, sync) {
   }
   function schedule() {
     clearTimeout(timer);
-    // A delayed frame may allow the timer to fire before a queued
-    // scroll. Give the browser one frame to deliver that event first.
     cancelAnimationFrame(gap.settleFrame);
     timer = setTimeout(() => {
-      // One frame can have started before the timeout on a busy CPU.
-      // Require a second frame with no scroll before rebuilding row views.
-      if (gap) gap.settleFrame = requestAnimationFrame(() => {
-        gap.settleFrame = requestAnimationFrame(() => settle());
-      });
-    }, 125);
+      if (!gap) return;
+      // Give an already queued scroll the next frame to cancel restoration.
+      // A quiet window can stop delivering frames, especially on battery.
+      // Either callback clears both handles, as does any new scroll/input.
+      gap.settleFrame = requestAnimationFrame(() => settle());
+      timer = setTimeout(() => settle(), 48);
+    }, 110);
   }
 
   function update(bounds) {
