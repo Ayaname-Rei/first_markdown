@@ -82,6 +82,62 @@ function paintCell(tr, { text, parts, align, colspan, rowspan }) {
   }
 }
 
+function updatePlain(tr, cells) {
+  let td = tr.firstChild;
+  for (const cell of cells) {
+    const text = td.firstChild;
+    if (text.data !== cell.text) text.data = cell.text;
+    if (td.style.textAlign !== (cell.align || '')) td.style.textAlign = cell.align || '';
+    td = td.nextSibling;
+  }
+}
+
+// Equal-width single-line rows can be laid out in independent groups.
+// A scroll typically rotates just one group. The remaining groups keep
+// their layout, text nodes and paint positions, even on direction changes.
+function paintGroups(gap, range) {
+  const { groups, start, end, width, node, columns, lineHeight } = gap;
+  const size = 10;
+  const pitch = lineHeight + rowPadding;
+  const first = start + Math.floor((range.first - start) / size) * size;
+  const last = Math.min(end, start + Math.ceil((range.last - start) / size) * size);
+  const available = [];
+  for (const [index, layer] of groups) {
+    if (index < first || index >= last) {
+      groups.delete(index);
+      available.push(layer);
+    }
+  }
+  for (let i = first; i < last; i += size) {
+    if (groups.has(i)) continue;
+    const layer = available.pop() || gap.layer.cloneNode(true);
+    const body = layer.firstChild.tBodies[0];
+    const count = Math.min(size, last - i);
+    for (let j = 0; j < count; j++) {
+      const cells = plainRow(node.child(i + j), width);
+      if (cells?.length !== columns) return false;
+      let row = body.children[j];
+      if (row) updatePlain(row, cells);
+      else {
+        row = body.insertRow();
+        row.className = 'scroll-row';
+        for (const cell of cells) paintCell(row, cell);
+      }
+      row.dataset.row = i + j;
+    }
+    while (body.childElementCount > count) body.lastChild.remove();
+    layer.style.height = Math.ceil(pitch * count) + 1 + 'px';
+    layer.style.contain = 'strict';
+    layer.style.transform = 'translateY(' + (i - start) * pitch + 'px)';
+    groups.set(i, layer);
+    if (!layer.parentElement) gap.host.appendChild(layer);
+  }
+  for (const layer of available) layer.remove();
+  gap.first = first;
+  gap.last = last;
+  return true;
+}
+
 export function tableScroll(editor, pane, sync) {
   const surface = editor.view.dom;
   let gap, timer, frame;
@@ -145,11 +201,19 @@ export function tableScroll(editor, pane, sync) {
       return true;
     }
 
+    if (gap.groups) {
+      if (paintGroups(gap, range)) {
+        schedule();
+        return true;
+      }
+      // A wrapped or formatted row needs the shared table layout again.
+      gap.groups = null;
+      gap.first = gap.last = undefined;
+      gap.host.replaceChildren(layer);
+    }
     // A large extra batch lowers the layout count but creates long frames
     // when it runs out. Bound the extra work by both rows and columns.
-    const spare = uniform && !gap.info.merged
-      ? Math.min(16, Math.floor(64 / gap.columns))
-      : Math.min(6, Math.floor(32 / gap.columns));
+    const spare = Math.min(6, Math.floor(32 / gap.columns));
     let first = Math.max(start, range.first - spare);
     let last = Math.min(end, range.last + spare);
     first = boundaries?.get(first)?.[0] ?? first;
@@ -179,7 +243,6 @@ export function tableScroll(editor, pane, sync) {
       const plain = plainRow(row, width);
       const cells = plain || formattedRow(row);
       if (!cells) return false;
-      if (!plain) gap.rich = true;
       const reuse = plain && reusable.pop();
       const tr = reuse || document.createElement('tr');
       tr.dataset.row = i;
@@ -187,13 +250,7 @@ export function tableScroll(editor, pane, sync) {
       if (reuse && tr.childElementCount === cells.length) {
         // Only recycle rows consisting of unmarked, single-line text.
         // Rich cells and merged rows must never inherit stale DOM.
-        let td = tr.firstChild;
-        for (const cell of cells) {
-          const text = td.firstChild;
-          if (text.data !== cell.text) text.data = cell.text;
-          if (td.style.textAlign !== (cell.align || '')) td.style.textAlign = cell.align || '';
-          td = td.nextSibling;
-        }
+        updatePlain(tr, cells);
       } else {
         if (reuse) tr.replaceChildren();
         tr.className = plain ? 'scroll-row scroll-plain' : 'scroll-row';
@@ -216,12 +273,6 @@ export function tableScroll(editor, pane, sync) {
           gap.continued.push(cell);
         });
       }
-    }
-    // A definite height prevents a row mutation from resizing the outer
-    // table. Rich rows retain their natural height when they wrap.
-    if (uniform && !gap.info.merged) {
-      layer.style.height = gap.rich ? '' : Math.ceil(distance(first, last)) + 2 + 'px';
-      layer.style.contain = gap.rich ? '' : 'strict';
     }
     layer.style.transform = 'translateY(' + distance(start, first) + 'px)';
     gap.first = first;
@@ -248,6 +299,11 @@ export function tableScroll(editor, pane, sync) {
     const body = preview.createTBody();
     gap = { anchor, node, info, table, block: pos, start, end, lines, lineHeight, uniform, width,
       paneWidth: pane.clientWidth, columns: info.columns, boundaries: info.boundaries, host, layer, body };
+    if (uniform && !info.merged && info.columns <= 8 && end - start >= 96 &&
+        (!widths || ![...widths.children].some(col => col.style.width))) {
+      gap.groups = new Map();
+      layer.remove();
+    }
     anchor.appendChild(host);
     if (update(bounds)) return true;
     clear();
