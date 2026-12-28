@@ -96,7 +96,18 @@ async function run() {
               const r = element.getBoundingClientRect();
               return r.top <= box.top + box.height / 2 && r.bottom >= box.top + box.height / 2;
             });
-            if (gap || !el.contains(hit) || !hit.closest('p,pre,td,th') || hit.closest('.block-gap,.row-gap,.page-spacer')) missed++;
+            // The isolated scroll table lives inside the folded row. Check
+            // the actual hit and its source row, not just the spacer's box.
+            const row = hit?.closest('.scroll-host .scroll-row');
+            if (row) {
+              const index = Number(row.dataset.row);
+              if (!el.contains(row) || !hit.closest('td')?.textContent.trim() ||
+                  !Number.isInteger(index) || index < 1 || index > 4200 ||
+                  row.cells[0]?.textContent !== String(index) ||
+                  row.cells[1]?.textContent !== '溪谷 ' + index ||
+                  row.cells[2]?.textContent !== (index === 2100 ? '中段标记' : '水温正常') ||
+                  row.cells[3]?.textContent !== '已核验') missed++;
+            } else if (gap || !el.contains(hit) || !hit.closest('p,pre,td,th') || hit.closest('.block-gap,.row-gap,.page-spacer')) missed++;
           }
         }
         times.sort((a,b) => a-b);

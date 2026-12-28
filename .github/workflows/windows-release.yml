@@ -44,6 +44,11 @@ jobs:
         timeout-minutes: 3
       - run: node scripts/index-smoke.cjs
         timeout-minutes: 3
+      - name: Check visible row contents, navigation and undo
+        run: node scripts/block-layout.cjs
+        env:
+          INKSPACE_CASE: table
+        timeout-minutes: 3
       - run: node scripts/table-complex.cjs
         timeout-minutes: 3
       - run: node scripts/dense-graph.cjs
@@ -85,6 +90,11 @@ jobs:
       - run: node scripts/live-search-smoke.cjs
         timeout-minutes: 3
       - run: node scripts/index-smoke.cjs
+        timeout-minutes: 3
+      - name: Check visible row contents, navigation and undo
+        run: node scripts/block-layout.cjs
+        env:
+          INKSPACE_CASE: table
         timeout-minutes: 3
       - run: node scripts/table-complex.cjs
         timeout-minutes: 3
