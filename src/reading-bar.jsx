@@ -12,9 +12,18 @@ export function ReadingBar({ contentRef, headings, current, jump, mode, editor }
     const root = contentRef.current;
     const body = root.querySelector('.document-body');
     const preview = root.querySelector('.markdown-preview');
+    let last;
     function measure() {
       const max = root.scrollHeight - root.clientHeight;
-      setProgress(max <= 0 ? 0 : Math.max(0, Math.min(100, Math.round(root.scrollTop * 100 / max))));
+      const next = max <= 0 ? 0 : Math.max(0, Math.min(100, Math.round(root.scrollTop * 100 / max)));
+      if (last === next) return;
+      last = next;
+      setProgress(next);
+    }
+    // Read scroll geometry before React's capture handler updates table DOM.
+    // A read after that write forces a synchronous layout on the input path.
+    function scrolled(event) {
+      if (event.target === root) measure();
     }
     function status() {
       setLoading(preview?.dataset.progress ?? null);
@@ -24,12 +33,12 @@ export function ReadingBar({ contentRef, headings, current, jump, mode, editor }
     if (preview) changes.observe(preview, { attributeFilter: ['data-progress'] });
     resize.observe(root);
     resize.observe(body);
-    root.addEventListener('scroll', measure, { passive: true });
+    root.ownerDocument.addEventListener('scroll', scrolled, { capture: true, passive: true });
     status(); // ResizeObserver supplies the initial measurement.
     return () => {
       resize.disconnect();
       changes.disconnect();
-      root.removeEventListener('scroll', measure);
+      root.ownerDocument.removeEventListener('scroll', scrolled, true);
     };
   }, [contentRef, mode]);
 

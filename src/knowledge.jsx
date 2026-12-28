@@ -142,7 +142,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
   const near = useMemo(() => new Set([selected, ...chosen?.incoming || [], ...chosen?.outgoing || []]), [selected, chosen]);
   function centerSelected() {
     if (!selectedPoint || !layer.current) return;
-    const scale = zoom * (layer.current.firstElementChild.getScreenCTM()?.a || 1);
+    const scale = zoom * (layer.current.querySelector('.graph-nodes').getScreenCTM()?.a || 1);
     moveTo((width / 2 - selectedPoint.x) * scale, (height / 2 - selectedPoint.y) * scale);
   }
   function reset() { setZoom(1); moveTo(0, 0); }
@@ -204,11 +204,17 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
         }}
         onPointerDown={startDrag}>
         <div ref={layer} className="graph-pan">
-          <svg viewBox={'0 0 ' + width + ' ' + height} aria-label="页面关系">
+          {/* The dense background is inert. Keep its original raster size
+              across zoom and pan instead of repainting thousands of strokes
+              when another part of the map scrolls into view. */}
+          {background && <svg className="graph-background" aria-hidden="true"
+            viewBox={'0 0 ' + width + ' ' + height} style={{ transform: 'scale(' + zoom + ')' }}>
+            <path className="graph-context-lines" d={background} />
+          </svg>}
+          <svg className="graph-nodes" viewBox={'0 0 ' + width + ' ' + height} aria-label="页面关系">
             <defs><marker id="edge-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
               <path d="M0 0L6 3L0 6Z" fill="var(--subtle)" /></marker></defs>
             <g transform={'translate(380 250) scale(' + zoom + ') translate(-380 -250)'}>
-              {background && <path className="graph-context-lines" d={background} />}
               {mutual && <path className="mutual" d={mutual} />}
               {arrows.map(([a,b,both]) => {
                 if (both) return null;

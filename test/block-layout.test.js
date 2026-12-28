@@ -10,7 +10,7 @@ import { packBlocks } from '../src/page-model.js';
 import { LongDocument, LayoutPage } from '../src/virtual-pages.js';
 import { NoteTable, richSnapshot } from '../src/rich-markdown.js';
 import { tableLines, lineHeightForGap, rowAtHeight, rowDistance } from '../src/table-metrics.js';
-import { formattedRow, plainRow, visibleRows } from '../src/table-scroll.js';
+import { bandSize, formattedRow, plainRow, visibleRows } from '../src/table-scroll.js';
 import { editTableSource } from '../src/table-source.js';
 
 const extensions = [StarterKit.configure({ document: false }), LongDocument, LayoutPage, NoteTable, TableRow, TableCell, TableHeader];
@@ -87,6 +87,20 @@ test('the scroll window stays inside the gap and is bounded by the viewport', ()
   assert.deepEqual(visibleRows(50, 105, -100, 800, 40), { first: 50, last: 73 });
   assert.deepEqual(visibleRows(50, 105, 2000, 800, 40), { first: 95, last: 105 });
   assert.equal(visibleRows(50, 105, 5000, 800, 40), null);
+});
+
+test('scroll bands adapt to viewport height without repainting more than 56 cells', () => {
+  assert.equal(bandSize(360, 40, 4), 8);
+  assert.equal(bandSize(680, 40, 4), 14);
+  assert.equal(bandSize(680, 40, 8), 7);
+  for (let columns = 1; columns <= 8; columns++) {
+    for (const height of [240, 900, 2160, 4000]) {
+      for (const pitch of [29.25, 40, 58.8]) {
+        const size = bandSize(height, pitch, columns);
+        assert.ok(Number.isInteger(size) && size > 0 && size * columns <= 56);
+      }
+    }
+  }
 });
 
 test('temporary cells preserve text and alignment and reject complex or wrapping content', () => {

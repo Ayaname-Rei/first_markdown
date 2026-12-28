@@ -95,24 +95,30 @@ function updatePlain(tr, cells) {
 // Equal-width single-line rows can be laid out in independent groups.
 // A scroll typically rotates just one group. The remaining groups keep
 // their layout, text nodes and paint positions, even on direction changes.
+export function bandSize(height, pitch, columns) {
+  // Most of one viewport per band, bounded for very wide or tall windows.
+  return Math.max(1, Math.min(Math.max(8, Math.ceil(height / pitch * .8)), Math.floor(56 / columns)));
+}
+
 function paintGroups(gap, range) {
   const { groups, start, end, width, node, columns, lineHeight } = gap;
-  // Amortize layout on low-end CPUs. Bound every batch to 56 cells.
-  const size = Math.min(14, Math.floor(56 / columns));
+  const size = gap.bandSize;
   const pitch = lineHeight + rowPadding;
   const first = start + Math.floor((range.first - start) / size) * size;
   const last = Math.min(end, start + Math.ceil((range.last - start) / size) * size);
-  const available = gap.spare ? [gap.spare] : [];
-  gap.spare = null;
+  // Keep the previous band attached until its slot is actually needed.
+  // Detaching on every boundary invalidates the containing table and
+  // throws away the compositor layer just before a direction reversal.
+  const available = [];
   for (const [index, layer] of groups) {
-    if (index < first || index >= last) {
-      groups.delete(index);
-      available.push(layer);
-    }
+    if (index < first || index >= last) available.push([index, layer]);
   }
+  if (first > gap.first) available.reverse();
   for (let i = first; i < last; i += size) {
     if (groups.has(i)) continue;
-    const layer = available.pop() || gap.layer.cloneNode(true);
+    const retired = available.pop();
+    if (retired) groups.delete(retired[0]);
+    const layer = retired ? retired[1] : gap.layer.cloneNode(true);
     const body = layer.firstChild.tBodies[0];
     const count = Math.min(size, last - i);
     for (let j = 0; j < count; j++) {
@@ -136,9 +142,11 @@ function paintGroups(gap, range) {
     groups.set(i, layer);
     if (!layer.parentElement) gap.host.appendChild(layer);
   }
-  for (const layer of available) layer.remove();
-  // The number of intersections oscillates by one at group boundaries.
-  gap.spare = available.pop();
+  // Retain at most one extra band. Height changes can shrink the viewport.
+  for (const [index, layer] of available.slice(1)) {
+    groups.delete(index);
+    layer.remove();
+  }
   gap.first = first;
   gap.last = last;
   return true;
@@ -182,14 +190,25 @@ export function tableScroll(editor, pane, sync) {
       // Give an already queued scroll the next frame to cancel restoration.
       // A quiet window can stop delivering frames, especially on battery.
       // Either callback clears both handles, as does any new scroll/input.
-      gap.settleFrame = requestAnimationFrame(() => settle());
-      timer = setTimeout(() => settle(), 48);
+      const current = gap;
+      const restore = () => {
+        if (gap !== current) return;
+        // If a compositor scroll beat its event to this frame, do not rebuild
+        // an editable table at the old coordinates in the middle of a burst.
+        if (pane.scrollTop !== current.scrollTop) {
+          current.scrollTop = pane.scrollTop;
+          schedule();
+        } else settle();
+      };
+      gap.settleFrame = requestAnimationFrame(restore);
+      timer = setTimeout(restore, 48);
     }, 110);
   }
 
   function update(bounds) {
     const { anchor, start, end, node, lines, lineHeight, width, uniform } = gap;
     if (!anchor.isConnected || pane.clientWidth !== gap.paneWidth) return false;
+    gap.scrollTop = pane.scrollTop;
     const top = bounds.top - anchor.getBoundingClientRect().top;
     const distance = (a, b) => rowDistance(lines, a, b, lineHeight);
     const height = distance(start, end);
@@ -216,7 +235,8 @@ export function tableScroll(editor, pane, sync) {
         return true;
       }
       // A wrapped or formatted row needs the shared table layout again.
-      gap.groups = gap.spare = null;
+      gap.groups = null;
+      layer.className = '';
       gap.first = gap.last = undefined;
       gap.host.replaceChildren(layer);
     }
@@ -293,7 +313,7 @@ export function tableScroll(editor, pane, sync) {
     const start = Number(anchor.dataset.start), end = Number(anchor.dataset.end);
     const rect = anchor.getBoundingClientRect();
     const table = anchor.closest('table');
-    if (end - start < 32 || !table || table.rows.length !== node.childCount) return false;
+    if (end - start < 32 || !table || table.tBodies[0]?.childElementCount !== node.childCount) return false;
     const lineHeight = lineHeightForGap(lines, start, end, rect.height);
     const width = (table.clientWidth / info.columns - 22) / parseFloat(getComputedStyle(table).fontSize);
     if (!(lineHeight > 0 && width >= 1)) return false;
@@ -313,6 +333,7 @@ export function tableScroll(editor, pane, sync) {
         (!widths || ![...widths.children].some(col => col.style.width))) {
       layer.className = 'scroll-group';
       gap.groups = new Map();
+      gap.bandSize = bandSize(bounds.height, lineHeight + rowPadding, info.columns);
       layer.remove();
     }
     anchor.appendChild(host);

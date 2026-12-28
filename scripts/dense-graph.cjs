@@ -71,10 +71,28 @@ async function measure(root, folder, profile) {
     }
     // No per-step RAF wait. Measure drawing commands separately from the
     // scheduled drag above, including input coalescing and final position.
-    async function continuousDrag() {
+    async function continuousDrag(zoomed = false) {
       const map = graph.locator('.graph-map');
       const box = await map.boundingBox();
-      const x = box.x + 9, y = box.y + 9;
+      let x = box.x + 9, y = box.y + 9;
+      const dx = zoomed ? 490 : 126, dy = zoomed ? 280 : 72;
+      if (zoomed) {
+        await map.focus();
+        for (let i = 0; i < 5; i++) await page.keyboard.press('=');
+        await graph.getByText('300%', { exact: true }).waitFor();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        // At 300% even a corner can contain a node or its label. A node
+        // press selects a note, so start only on exposed canvas pixels.
+        const free = await map.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          for (let y = 9; y < 140; y += 16) for (let x = 9; x < 208; x += 16) {
+            const target = document.elementFromPoint(box.x + x, box.y + y);
+            if (el.contains(target) && !target.closest('.graph-point')) return { x: box.x + x, y: box.y + y };
+          }
+        });
+        assert.ok(free);
+        ({ x, y } = free);
+      }
       await page.mouse.move(x, y);
       await page.mouse.down();
       await map.evaluate(map => {
@@ -103,26 +121,40 @@ async function measure(root, folder, profile) {
             p95Ms:percentile(times,.95), frameP95Ms:percentile(frames,.95) };
         };
       });
+      const initial = await metrics();
       const began = performance.now();
-      await page.mouse.move(x + 126, y + 72, {steps:36});
+      await page.mouse.move(x + dx, y + dy, {steps:36});
       await page.mouse.up();
       const elapsedMs = Math.round(performance.now() - began);
       await page.evaluate(() => new Promise(requestAnimationFrame));
       const result = await page.evaluate(() => window.finishDrag());
+      const done = await metrics();
+      result.taskMs = Math.round(1000 * (done.TaskDuration - initial.TaskDuration));
+      result.layouts = done.LayoutCount - initial.LayoutCount;
       assert.ok(result.samples && result.frames);
       await page.mouse.move(x + 148, y + 105);
       const final = await svg.boundingBox();
-      assert.ok(Math.abs(final.x - box.x - 126) < 1 && Math.abs(final.y - box.y - 72) < 1);
+      assert.ok(Math.abs(final.x - box.x - dx) < 1 && Math.abs(final.y - box.y - dy) < 1);
+      if (zoomed && await graph.locator('.graph-background').count()) {
+        // SVG and CSS apply the same viewBox scale and centering.
+        const drift = await map.evaluate(el => {
+          const lines = el.querySelector('.graph-context-lines').getScreenCTM();
+          const nodes = el.querySelector('.graph-nodes > g').getScreenCTM();
+          return Math.max(...['a','d','e','f'].map(k => Math.abs(nodes[k] - lines[k])));
+        });
+        assert.ok(drift < 0.5, 'background lost alignment: ' + drift);
+      }
       await graph.getByRole('button', { name: '重置视图' }).click();
       return { ...result, elapsedMs };
     }
     const focused = await pan();
     focused.continuous = await continuousDrag();
     await toggle.click();
-    await svg.locator('.graph-context-lines').waitFor();
-    const segments = await svg.locator('.graph-context-lines').evaluate(el => el.getAttribute('d').split('M').length - 1);
+    await graph.locator('.graph-context-lines').waitFor();
+    const segments = await graph.locator('.graph-context-lines').evaluate(el => el.getAttribute('d').split('M').length - 1);
     const overview = await pan();
     overview.continuous = await continuousDrag();
+    overview.zoomed = await continuousDrag(true);
     await cdp.detach();
     await toggle.click();
     const point = svg.locator('.graph-point').nth(8);
@@ -156,7 +188,7 @@ async function measure(root, folder, profile) {
       if (process.env.INKSPACE_TEST_SCREENSHOTS) await page.screenshot({
         path: path.join(process.env.INKSPACE_TEST_SCREENSHOTS, 'dense-graph.png') });
       await toggle.click();
-      await svg.locator('.graph-context-lines').waitFor();
+      await graph.locator('.graph-context-lines').waitFor();
       assert.equal(await graph.locator('.graph-context-lines').count(), 1);
       await toggle.click();
       await graph.getByRole('button', { name: '居中选中页面' }).click();

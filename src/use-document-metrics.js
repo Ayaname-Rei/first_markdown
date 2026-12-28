@@ -5,7 +5,26 @@ const pending = { headings: [], words: null };
 
 // Never queue a full parse per keystroke. Keep the last completed outline
 // while typing, and ignore replies for sessions that have already closed.
-export function useDocumentMetrics(session, text, large) {
+export function useDocumentMetrics(session, text, large, deferOpening = false) {
+  // On a fresh paged open, give the editable viewport its first paint
+  // before scanning the whole file a second time for counts and headings.
+  // Store only the session id, and always analyze the latest render's text.
+  const [ready, setReady] = useState(null);
+  // Only the initial render may postpone the outline. Restoring a saved
+  // anchor or switching from source must never blank an existing outline.
+  const initial = useMemo(() => deferOpening, [session]);
+  const waiting = initial && deferOpening && !large && ready !== session;
+  useEffect(() => {
+    if (!waiting) return;
+    let idle;
+    const frame = requestAnimationFrame(() => {
+      idle = requestIdleCallback(() => setReady(session), { timeout: 120 });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (idle != null) cancelIdleCallback(idle);
+    };
+  }, [waiting, session]);
   const worker = useRef(null);
   // Tag each input without retaining the entire previous document in result.
   const snapshot = useMemo(() => ({}), [session, text, large]);
@@ -55,7 +74,7 @@ export function useDocumentMetrics(session, text, large) {
     }, 350);
     return () => clearTimeout(timer);
   }, [large, session, text, snapshot]);
-  const inline = useMemo(() => large ? null : analyzeMarkdown(text), [text, large]);
+  const inline = useMemo(() => large || waiting ? pending : analyzeMarkdown(text), [text, large, waiting]);
   if (!large) return inline;
   if (result.session !== session) return pending;
   return { ...result, outdated: !result.failed && result.snapshot !== snapshot };

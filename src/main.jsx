@@ -444,9 +444,11 @@ function App({ initialPreferences, startupError }) {
   const initialRichText = useMemo(() => mountRich ? String(activeMarkdown) : '', [activeDocument?.session, mountRich]);
   const documentBlocks = useMemo(() => large && mountRich ? indexedMarkdownBlock(initialRichText) : MarkdownBlock,
     [activeDocument?.session, large, mountRich, initialRichText]);
+  const paged = useMemo(() => mountRich && (large || mayNeedPages(initialRichText)), [mountRich, large, initialRichText]);
   const previewMarkdown = usePreviewText(activeDocument?.session, previewEnabled ? deferredMarkdown : '', large && mode === 'split');
   const { headings, words, failed: metricsFailed, outdated } = useDocumentMetrics(activeDocument?.session,
-    large ? activeMarkdown : deferredMarkdown, large);
+    large ? activeMarkdown : deferredMarkdown, large,
+    paged && mode === 'live' && vault?.singleFile && !pendingPosition.current);
   const visibleTree = useMemo(() => filterTree(tree, searchQuery.trim()), [tree, searchQuery]);
   const activePageNode = useMemo(() => findTreeNode(tree, activeDocument?.relativePath), [tree, activeDocument?.relativePath]);
   const catalogNeeded = searchOpen || Boolean(searchQuery.trim()) || graphOpen || wikiPicker || indexRequested;
@@ -504,7 +506,6 @@ function App({ initialPreferences, startupError }) {
   }
 
   // Keep the preferred editing mode independent of rich-text pagination.
-  const paged = useMemo(() => mountRich && (large || mayNeedPages(initialRichText)), [mountRich, large, initialRichText]);
   const longLayout = large || (paged && mode === 'live');
   const [richSession, setRichSession] = useState(null);
   const editor = mountRich && richSession?.session === activeDocument.session ? richSession.editor : null;
@@ -2137,7 +2138,7 @@ function App({ initialPreferences, startupError }) {
                         onCreate={activePageNode ? () => openNameDialog('new-subpage', parentPath(activeDocument.relativePath), activePageNode) : null} />}
                     </div>
                   </div>
-                  {inspectorOpen && !focusMode && <Inspector key={activeDocument.session} headings={headings} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument}>
+                  {inspectorOpen && !focusMode && <Inspector key={activeDocument.session} headings={headings} pending={words == null && !metricsFailed} current={currentHeading} onFocusHeading={focusHeading} document={activeDocument}>
                     {!vault.singleFile && <LinkPanel network={network} paused={indexPaused} onPause={setIndexPaused}
                       onIndex={!indexRequested && !autoIndex ? () => setIndexRequested(true) : null} path={activeDocument.relativePath} onOpen={navigatePage}
                       onGraph={() => setGraphOpen(true)} onMissing={handleUnresolved}

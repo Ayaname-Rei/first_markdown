@@ -1,4 +1,5 @@
 """Regenerate the offline first-load face with python3, fonttools and Brotli."""
+import json
 from pathlib import Path
 
 from fontTools import subset
@@ -6,14 +7,17 @@ from fontTools.ttLib import TTFont
 
 fonts = Path(__file__).resolve().parents[1] / 'src/assets/fonts'
 font = TTFont(fonts / 'NotoSansSC-Variable.ttf', recalcTimestamp=False)
-# GB 2312 level one and common punctuation. Other glyphs are served by
-# the offline unicode-range WOFF2 files, including less frequent Chinese.
+# Combine the most common Chinese ranges from the bundled, version-locked
+# Fontsource package. Keep less frequent glyphs in the existing offline
+# unicode-range faces so the welcome page only decodes one small font.
+ranges = json.loads((fonts.parents[2] / 'node_modules/@fontsource-variable/noto-sans-sc/unicode.json').read_text())
 points = set(range(0x20, 0x250))
 for start, end in [(0x2000, 0x2070), (0x3000, 0x3040), (0xff00, 0xffef)]:
     points.update(range(start, end))
-for row in range(0xb0, 0xd8):
-    for col in range(0xa1, 0xff):
-        points.update(map(ord, bytes([row, col]).decode('gb2312', errors='ignore')))
+for index in range(108, 120):
+    for item in ranges[f'[{index}]'].split(','):
+        span = item.strip().removeprefix('U+').split('-')
+        points.update(range(int(span[0], 16), int(span[-1], 16) + 1))
 
 options = subset.Options()
 options.name_IDs = ['*']

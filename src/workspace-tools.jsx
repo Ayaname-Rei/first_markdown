@@ -89,14 +89,14 @@ export function SelectionTools({ editor, tick, tools }) {
   </div>;
 }
 
-export function Inspector({ headings, current, onFocusHeading, document, children }) {
+export function Inspector({ headings, pending, current, onFocusHeading, document, children }) {
   const jump = useRef(onFocusHeading);
   jump.current = onFocusHeading;
   const [showFacts, setShowFacts] = useState(false);
   const size = document.size || 0;
   return (
     <aside className="inspector">
-      <Outline headings={headings} current={current} jump={jump} />
+      <Outline headings={headings} pending={pending} current={current} jump={jump} />
       {children}
       <details className="file-details" onToggle={event => setShowFacts(event.currentTarget.open)}>
         <summary className="inspector-title"><FileClock size={16} />文件信息<ChevronDown size={14} /></summary>
@@ -110,7 +110,7 @@ export function Inspector({ headings, current, onFocusHeading, document, childre
   );
 }
 
-const Outline = React.memo(function Outline({ headings, current, jump }) {
+const Outline = React.memo(function Outline({ headings, pending, current, jump }) {
   const list = useRef(null);
   const positioned = useRef(false);
   const tail = useRef(null);
@@ -176,7 +176,7 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
   }, [current, term, first, active]);
   return (
       <section>
-        <div className="inspector-title"><ListTree size={17} /><h2>大纲</h2><span>{headings.length}</span></div>
+        <div className="inspector-title"><ListTree size={17} /><h2>大纲</h2><span>{pending ? '…' : headings.length}</span></div>
         {headings.length ? <>
           <div className="outline-filter">
             <Search size={14} /><input aria-label="筛选标题" placeholder="筛选标题" value={filter}
@@ -211,7 +211,7 @@ const Outline = React.memo(function Outline({ headings, current, jump }) {
             <span>{first + 1}–{Math.min(shown.length, first + 100)} / {shown.length}</span>
             <button aria-label="下一页标题" disabled={first + 100 >= shown.length} onClick={() => page(100)}><ChevronRight size={15} /></button>
           </div>}
-        </> : <p className="quiet-copy">在正文中添加标题，即可在这里快速跳转。</p>}
+        </> : <p className="quiet-copy">{pending ? '正在整理大纲…' : '在正文中添加标题，即可在这里快速跳转。'}</p>}
       </section>
   );
 });
