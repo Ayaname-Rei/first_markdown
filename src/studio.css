@@ -280,6 +280,13 @@
 }
 .scroll-host > div { position: absolute; inset: 0 0 auto; contain: layout paint style; pointer-events: auto; }
 .editor-content .scroll-host table { margin: 0; font-size: inherit; }
+/* Own the top and left border inside each cell. Collapsed outer borders
+   can leave a fractional pixel with no hit target between scroll groups. */
+.editor-content .scroll-group table { border-collapse: separate; border-spacing: 0; height: 100%; }
+.editor-content .scroll-group td {
+  border-right-width: 0; border-bottom-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.editor-content .scroll-group td:last-child { border-right-width: 1px; }
 .scroll-atom {
   display: inline-block; vertical-align: middle; max-width: 100%; text-overflow: ellipsis; overflow: hidden;
   white-space: nowrap; padding: 0 5px; color: var(--accent); background: var(--accent-soft); border-radius: 4px;

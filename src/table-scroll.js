@@ -101,7 +101,8 @@ function paintGroups(gap, range) {
   const pitch = lineHeight + rowPadding;
   const first = start + Math.floor((range.first - start) / size) * size;
   const last = Math.min(end, start + Math.ceil((range.last - start) / size) * size);
-  const available = [];
+  const available = gap.spare ? [gap.spare] : [];
+  gap.spare = null;
   for (const [index, layer] of groups) {
     if (index < first || index >= last) {
       groups.delete(index);
@@ -133,6 +134,8 @@ function paintGroups(gap, range) {
     if (!layer.parentElement) gap.host.appendChild(layer);
   }
   for (const layer of available) layer.remove();
+  // The number of intersections oscillates by one at group boundaries.
+  gap.spare = available.pop();
   gap.first = first;
   gap.last = last;
   return true;
@@ -207,7 +210,7 @@ export function tableScroll(editor, pane, sync) {
         return true;
       }
       // A wrapped or formatted row needs the shared table layout again.
-      gap.groups = null;
+      gap.groups = gap.spare = null;
       gap.first = gap.last = undefined;
       gap.host.replaceChildren(layer);
     }
@@ -301,6 +304,7 @@ export function tableScroll(editor, pane, sync) {
       paneWidth: pane.clientWidth, columns: info.columns, boundaries: info.boundaries, host, layer, body };
     if (uniform && !info.merged && info.columns <= 8 && end - start >= 96 &&
         (!widths || ![...widths.children].some(col => col.style.width))) {
+      layer.className = 'scroll-group';
       gap.groups = new Map();
       layer.remove();
     }
