@@ -314,9 +314,11 @@
 /* Distribute fractional pixels across rows. Rounding each height separately
    can leave a thin strip between the last cell and the next band. */
 .scroll-group tbody { display: flex; flex-direction: column; height: 100%; }
-.scroll-group .scroll-row { display: flex; flex: 1; min-height: 0; }
+/* A simple band's cells never wrap or span. Isolate their text layout
+   and paint without affecting the shared geometry of rich table rows. */
+.scroll-group .scroll-row { display: flex; flex: 1; min-height: 0; contain: strict; }
 .editor-content .scroll-group td {
-  display: block; flex: 1; min-width: 0;
+  display: block; flex: 1; min-width: 0; contain: strict;
   border-right-width: 0; border-bottom-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .editor-content .scroll-group td:last-child { border-right-width: 1px; }
