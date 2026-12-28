@@ -54,11 +54,11 @@ function paintCell(tr, { text, parts, align, colspan, rowspan }) {
   if (colspan > 1) td.colSpan = colspan;
   if (rowspan > 1) td.rowSpan = rowspan;
   if (align) td.style.textAlign = align;
-  const p = td.appendChild(document.createElement('p'));
   if (!parts) {
-    p.textContent = text;
+    td.textContent = text;
     return;
   }
+  const p = td.appendChild(document.createElement('p'));
   for (const part of parts) {
     if (part.type.name === 'hardBreak') {
       p.appendChild(document.createElement('br'));
@@ -122,15 +122,15 @@ export function tableScroll(editor, pane, sync) {
       last: Math.min(end, rowAtHeight(lines, start, end, lineHeight, top + bounds.height) + 6),
     };
     if (!range) return false;
-    const { boundaries, body, window } = gap;
+    const { boundaries, body, layer } = gap;
     if (range.first >= gap.first && range.last <= gap.last) {
       schedule();
       return true;
     }
 
-    // Leave several screens of headroom for fast wheel/trackpad bursts.
-    // Bound the extra work by both columns and rows for wide tables.
-    const spare = Math.min(uniform ? 24 : 9, Math.floor(112 / gap.columns));
+    // A large extra batch lowers the layout count but creates long frames
+    // when it runs out. Bound the extra work by both rows and columns.
+    const spare = Math.min(6, Math.floor(32 / gap.columns));
     let first = Math.max(start, range.first - spare);
     let last = Math.min(end, range.last + spare);
     first = boundaries?.get(first)?.[0] ?? first;
@@ -139,23 +139,47 @@ export function tableScroll(editor, pane, sync) {
 
     // Keep overlapping rows attached. Updating the outer table's spacers
     // here would force a layout of every row on every scroll event.
-    while (body.firstChild && +body.firstChild.dataset.row < first) body.firstChild.remove();
-    while (body.lastChild && +body.lastChild.dataset.row >= last) body.lastChild.remove();
+    const reusable = [];
+    function detach(tr) {
+      if (tr.classList.contains('scroll-plain')) reusable.push(tr);
+      tr.remove();
+    }
+    while (body.firstChild && +body.firstChild.dataset.row < first) detach(body.firstChild);
+    while (body.lastChild && +body.lastChild.dataset.row >= last) detach(body.lastChild);
     const before = body.firstChild;
     const overlap = before ? +before.dataset.row : last;
+    const leading = document.createDocumentFragment();
+    const trailing = document.createDocumentFragment();
     for (let i = first; i < last; i++) {
       if (i >= overlap && i < gap.last) continue;
       const row = node.child(i);
-      const cells = plainRow(row, width) || formattedRow(row);
+      const plain = plainRow(row, width);
+      const cells = plain || formattedRow(row);
       if (!cells) return false;
-      const tr = document.createElement('tr');
+      const reuse = plain && reusable.pop();
+      const tr = reuse || document.createElement('tr');
       tr.dataset.row = i;
-      tr.className = 'scroll-row';
       if (!uniform) tr.style.height = distance(i, i + 1) + 'px';
-      for (const cell of cells) paintCell(tr, cell);
-      body.insertBefore(tr, i < overlap ? before : null);
+      if (reuse && tr.childElementCount === cells.length) {
+        // Only recycle rows consisting of unmarked, single-line text.
+        // Rich cells and merged rows must never inherit stale DOM.
+        let td = tr.firstChild;
+        for (const cell of cells) {
+          const text = td.firstChild;
+          if (text.data !== cell.text) text.data = cell.text;
+          if (td.style.textAlign !== (cell.align || '')) td.style.textAlign = cell.align || '';
+          td = td.nextSibling;
+        }
+      } else {
+        if (reuse) tr.replaceChildren();
+        tr.className = plain ? 'scroll-row scroll-plain' : 'scroll-row';
+        for (const cell of cells) paintCell(tr, cell);
+      }
+      (i < overlap ? leading : trailing).appendChild(tr);
     }
-    window.style.transform = 'translateY(' + distance(start, first) + 'px)';
+    if (leading.firstChild) body.insertBefore(leading, before);
+    if (trailing.firstChild) body.appendChild(trailing);
+    layer.style.transform = 'translateY(' + distance(start, first) + 'px)';
     gap.first = first;
     gap.last = last;
     schedule();
@@ -173,13 +197,13 @@ export function tableScroll(editor, pane, sync) {
     const host = document.createElement('td');
     host.className = 'scroll-host';
     host.colSpan = info.columns;
-    const window = host.appendChild(document.createElement('div'));
-    const preview = window.appendChild(document.createElement('table'));
+    const layer = host.appendChild(document.createElement('div'));
+    const preview = layer.appendChild(document.createElement('table'));
     const widths = table.querySelector(':scope > colgroup');
     if (widths) preview.appendChild(widths.cloneNode(true));
     const body = preview.createTBody();
     gap = { anchor, node, table, block: pos, start, end, lines, lineHeight, uniform, width,
-      paneWidth: pane.clientWidth, columns: info.columns, boundaries: info.boundaries, host, window, body };
+      paneWidth: pane.clientWidth, columns: info.columns, boundaries: info.boundaries, host, layer, body };
     anchor.appendChild(host);
     if (update(bounds)) return true;
     clear();
