@@ -233,7 +233,16 @@ async function measure(root, folder, profile) {
       await graph.getByLabel('搜索图谱').fill('观测站 72');
       await page.waitForFunction(() => document.querySelectorAll('.graph-point').length === 1);
       await graph.getByText('匹配 1 个页面').waitFor();
-      await graph.getByLabel('搜索图谱').fill('');
+      await graph.getByRole('button', {name:'显示已选页面'}).click();
+      await graph.locator('.graph-point.selected').filter({ hasText: names[8] }).waitFor();
+      await graph.getByLabel('搜索图谱').fill('查无此页');
+      const clear = graph.getByRole('button', { name:'清除筛选' });
+      await clear.waitFor();
+      if (process.env.INKSPACE_TEST_SCREENSHOTS) await page.screenshot({
+        path: path.join(process.env.INKSPACE_TEST_SCREENSHOTS, 'graph-filter-empty.png') });
+      await clear.click();
+      assert.equal(await graph.getByLabel('搜索图谱').inputValue(), '');
+      assert.equal(await canvas.getAttribute('data-panning'), null);
       await page.waitForFunction(() => document.querySelectorAll('.graph-point').length === 72);
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(980, 680));
       assert.ok(await graph.locator('.graph-bar').evaluate(el => el.scrollWidth <= el.clientWidth));

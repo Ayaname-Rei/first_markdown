@@ -71,6 +71,13 @@ kbd { font-family: var(--font-ui); font-size: 11px; font-weight: 400; }
 .font-display { --heading-font: var(--font-display); }
 .font-serif { --document-font: var(--font-serif); --heading-font: var(--font-serif); }
 
+.launch-note {
+  display: grid; height: 100vh; place-content: center; justify-items: center;
+  gap: 8px; background: var(--paper); color: var(--muted);
+}
+.launch-note svg { margin-bottom: 6px; color: var(--accent); }
+.launch-note strong { color: var(--ink); font-size: 16px; }
+.launch-note span { max-width: 64vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desktop-app {
   --sidebar: clamp(220px, 18vw, 268px);
   --page-width: 760px;

@@ -48,8 +48,21 @@
   position: absolute; top: 12px; left: 12px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line);
   color: var(--muted); background: var(--paper); pointer-events: none; font-size: 12px;
 }
-.graph-map:active { cursor: grabbing; }
-.graph-map > p { position: absolute; inset: 45% 0 auto; text-align: center; }
+/* Keep hit testing on one surface during capture, including when the
+   cursor crosses labels. Leave keyboard focus on the actual graph nodes. */
+.graph-map::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+.graph-map[data-panning]::after { pointer-events: auto; cursor: grabbing; }
+.graph-empty {
+  position: absolute; inset: 0; display: grid; place-content: center; justify-items: center;
+  gap: 10px; color: var(--muted); text-align: center; pointer-events: none;
+}
+.graph-empty svg { color: var(--subtle); }
+.graph-empty strong { color: var(--ink); font-size: 15px; }
+.graph-empty button {
+  display: flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line);
+  background: var(--paper); border-radius: 8px; color: var(--accent); pointer-events: auto;
+}
+.graph-empty button:hover { background: var(--accent-soft); }
 .graph-context-lines { fill: none; stroke: var(--subtle); opacity: .17; pointer-events: none; }
 .graph-map line { stroke: var(--line-strong); stroke-width: 1.4; pointer-events: none; }
 .graph-map:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
@@ -293,8 +306,17 @@
 /* Own the top and left border inside each cell. Collapsed outer borders
    can leave a fractional pixel with no hit target between scroll groups. */
 .scroll-host > .scroll-group { contain: strict; }
-.editor-content .scroll-group table { border-collapse: separate; border-spacing: 0; height: 100%; }
+/* Only plain bands have equal columns and known heights. Keep the real
+   table elements for pointer hit testing, without invoking table layout
+   across all rows in a band whenever one text node changes. */
+.editor-content .scroll-group table { display: block; height: 100%; }
+.scroll-group colgroup { display: none; }
+/* Distribute fractional pixels across rows. Rounding each height separately
+   can leave a thin strip between the last cell and the next band. */
+.scroll-group tbody { display: flex; flex-direction: column; height: 100%; }
+.scroll-group .scroll-row { display: flex; flex: 1; min-height: 0; }
 .editor-content .scroll-group td {
+  display: block; flex: 1; min-width: 0;
   border-right-width: 0; border-bottom-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .editor-content .scroll-group td:last-child { border-right-width: 1px; }

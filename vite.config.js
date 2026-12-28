@@ -23,6 +23,22 @@ export default defineConfig({
   worker: { format: 'es' },
   plugins: [
     react(),
+    {
+      // For file associations, let Chromium fetch and compile the editor
+      // alongside the entry chunk. Keep the home entry completely lazy.
+      name: 'direct-document-preload',
+      apply: 'build',
+      enforce: 'post',
+      generateBundle(_, bundle) {
+        const entry = bundle['index.html'];
+        const runtime = Object.values(bundle).find(chunk =>
+          chunk.type === 'chunk' && chunk.facadeModuleId?.endsWith('/src/editor-runtime.jsx'));
+        if (!entry || !runtime) this.error('Missing direct document entry or editor module');
+        const link = '<link rel="modulepreload" crossorigin href="./' + runtime.fileName + '">';
+        this.emitFile({ type: 'asset', fileName: 'document.html',
+          source: String(entry.source).replace('</head>', link + '\n  </head>') });
+      },
+    },
     { name: 'welcome-assets', buildStart: prepareLandscape },
     {
       name: 'offline-content-policy',

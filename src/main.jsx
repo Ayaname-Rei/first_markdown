@@ -342,7 +342,13 @@ function useTreeActions(actions) {
   return handlers;
 }
 
-function App({ initialPreferences, startupError }) {
+function launchError({ name, error }) {
+  const reason = /\bENOENT\b/.test(error) ? '找不到文件，请检查路径或重新选择文档。' : fileErrorMessage({ message: error });
+  return name + ' · ' + reason;
+}
+
+function App({ initialPreferences, startupError, launch }) {
+  const [launching, setLaunching] = useState(Boolean(launch));
   const {
     TableDialog, TableTools, RichContent, RichSession, prepareRichView, WindowParagraph, WindowListItem, WindowTableRow,
     NoteTasks, NoteTable, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits,
@@ -481,7 +487,7 @@ function App({ initialPreferences, startupError }) {
 
   // Leave startup and immediate opens alone. Low-memory mode loads on demand.
   useEffect(() => {
-    if (vault || editorRuntime || preferences.fastOpen === false) return;
+    if (launching || vault || editorRuntime || preferences.fastOpen === false) return;
     let cancelled = false;
     let cancelIdle = warmOnVisibleHome(async () => {
       if (vaultRef.current || editorRuntime) return;
@@ -497,7 +503,7 @@ function App({ initialPreferences, startupError }) {
       });
     });
     return () => { cancelled = true; cancelIdle(); };
-  }, [vault, preferences.fastOpen, preferences.font]);
+  }, [launching, vault, preferences.fastOpen, preferences.font]);
 
   function prepareDocumentFont() {
     const font = !sansReady && !vaultRef.current && preferences.font !== 'serif'
@@ -768,7 +774,7 @@ function App({ initialPreferences, startupError }) {
     window.clearTimeout(saveTimerRef.current);
   }, []);
 
-  const handleCommand = useEffectEvent((command, payload) => {
+  const handleCommand = useEffectEvent((command) => {
     if (document.querySelector('dialog[open]')) return;
     if (command === 'open-file') openFile();
     if (command === 'open-folder') openVault();
@@ -781,18 +787,26 @@ function App({ initialPreferences, startupError }) {
     if (command === 'export-html') exportActiveDocument('html');
     if (command === 'export-pdf') exportActiveDocument('pdf');
     if (command === 'open-default-app-settings') openDefaultAppSettings();
-    if (command === 'open-document-error') setToast(payload || '无法打开此 Markdown 文件。');
   });
   useEffect(() => desktop?.onCommand?.(handleCommand), []);
 
+  const openFromSystem = useEffectEvent((request) => {
+    if (request.error) return setToast(launchError(request));
+    return activateOpenedDocument(request);
+  });
   useEffect(() => {
     if (!desktop?.onOpenDocument) return undefined;
-    return desktop.onOpenDocument((request) => {
+    function enqueue(request) {
       openRequestChainRef.current = openRequestChainRef.current
         .catch(() => undefined)
-        .then(() => activateOpenedDocument(request));
-    });
-  }, []);
+        .then(() => openFromSystem(request));
+      return openRequestChainRef.current;
+    }
+    if (launch) enqueue(launch)
+      .catch(error => setToast(fileErrorMessage(error)))
+      .finally(() => setLaunching(false));
+    return desktop.onOpenDocument(enqueue);
+  }, [launch]);
 
   useEffect(() => {
     if (!desktop?.onRequestClose) return undefined;
@@ -1938,6 +1952,12 @@ function App({ initialPreferences, startupError }) {
   });
 
   if (!desktop?.isDesktop) return <DesktopRequired />;
+  if (launching && !vault) {
+    return <main className="launch-note" role="status">
+      <FileText size={28} aria-hidden="true" />
+      <strong>正在打开文档</strong><span dir="auto">{launch.relativePath}</span>
+    </main>;
+  }
   const destination = nameDialog?.type === 'new-subpage'
     ? pageChildrenPath(nameDialog.node.relativePath) : nameDialog?.folderPath;
 
@@ -2449,16 +2469,24 @@ function SubpageList({ pages, onOpen, onCreate }) {
 // doesn't briefly render the light welcome screen.
 async function start() {
   let initialPreferences = DEFAULT_PREFERENCES;
-  let startupError = '';
+  let startupError = '', launch;
   if (desktop?.isDesktop) {
     try {
-      initialPreferences = { ...DEFAULT_PREFERENCES, ...await desktop.getPreferences() };
+      const { preferences, request } = await desktop.startup();
+      initialPreferences = { ...DEFAULT_PREFERENCES, ...preferences };
+      if (request?.error) startupError = launchError(request);
+      else if (request) {
+        launch = request;
+        // Fetch the editor in parallel with the first render, even when
+        // optional home warmup is disabled. openDocument handles failures.
+        Promise.resolve(loadEditor()).catch(() => {});
+      }
     } catch (error) {
       startupError = error.message;
     }
   }
   createRoot(document.getElementById('root')).render(
-    <App initialPreferences={initialPreferences} startupError={startupError} />,
+    <App initialPreferences={initialPreferences} startupError={startupError} launch={launch} />,
   );
 }
 start();

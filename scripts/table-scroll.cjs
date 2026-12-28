@@ -53,6 +53,26 @@ async function measure(el) {
     frames: intervals.length, transactions, previews, edits, missed, settles, stable, cells: el.querySelectorAll('td').length };
 }
 
+// Exercise the fractional pixels where two plain bands meet. An empty
+// sliver can route a click to the enclosing gap instead of the intended row.
+async function checkBands(el) {
+  const pane = el.closest('.document-content');
+  pane.scrollTop = Math.round(pane.scrollHeight * .52);
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+  const box = pane.getBoundingClientRect();
+  let seams = 0, previous;
+  for (let y = Math.ceil(box.top + 8); y < box.bottom - 8; y++) {
+    const row = document.elementFromPoint(box.left + box.width / 2, y)?.closest('.scroll-group .scroll-row');
+    const index = Number(row?.dataset.row);
+    if (!index || row.cells[0].textContent !== String(index) ||
+        (previous && index !== previous && index !== previous + 1)) return false;
+    if (previous && index !== previous && row === row.parentElement.firstChild) seams++;
+    previous = index;
+  }
+  return seams > 0;
+}
+
 async function editDuringScroll(page, editor, file) {
   const point = await editor.evaluate(async el => {
     const pane = el.closest('.document-content');
@@ -158,6 +178,9 @@ async function run(root) {
       assert.equal(result.stable, 3, 'same row at viewport center after restoring editability');
       if (rich && process.env.INKSPACE_TEST_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.INKSPACE_TEST_SCREENSHOTS, 'rich-table.png') });
+      }
+      if (!rich && rate === 1 && count >= 4200) {
+        assert.ok(await editor.evaluate(checkBands), 'missing cell or row at a group boundary');
       }
       await editDuringScroll(page, editor, file);
     }

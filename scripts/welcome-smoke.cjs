@@ -5,6 +5,43 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
+// A direct launch must not build the welcome screen behind the note.
+// A failed path should fall back to an actionable home with a visible error.
+async function checkLaunch(temp, flags, file, missing) {
+  const profile = path.join(temp, missing ? 'missing' : 'direct');
+  await fs.mkdir(profile);
+  await fs.writeFile(path.join(profile, 'preferences.json'), JSON.stringify({ theme: 'dark', fastOpen: false }));
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: [...flags, '--user-data-dir=' + profile, path.resolve(__dirname, '..'), file],
+  });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(15000);
+    if (missing) {
+      await page.locator('.toast').filter({ hasText: path.basename(file) }).waitFor();
+      await page.locator('.welcome-screen').waitFor();
+      assert.equal(await page.evaluate(() => performance.getEntriesByName('inkspace-editor-ready').length), 0);
+      if (process.env.INKSPACE_TEST_SCREENSHOTS) await page.screenshot({
+        path: path.join(process.env.INKSPACE_TEST_SCREENSHOTS, 'launch-error.png') });
+    } else {
+      await page.locator('.editor-content h1').filter({ hasText: '行李清单' }).waitFor();
+      assert.ok(page.url().endsWith('/document.html'));
+      assert.equal(await page.locator('link[rel=modulepreload][href*="editor-runtime"]').count(), 1);
+      const resources = await page.evaluate(() => performance.getEntriesByType('resource').map(item => item.name));
+      assert.ok(!resources.some(url => url.includes('/landscape-')), 'direct launch loaded the welcome artwork');
+      await page.keyboard.press('Control+F4');
+      await page.locator('.welcome-screen').waitFor();
+    }
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+    assert.equal(await page.locator('.launch-note').count(), 0);
+    const prefs = await page.evaluate(() => window.inkspace.getPreferences());
+    assert.deepEqual(prefs.recentFiles, missing ? [] : [await fs.realpath(file)]);
+  } finally {
+    await app.close();
+  }
+}
+
 async function run() {
   const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-home-')));
   const profile = path.join(temp, 'profile');
@@ -18,6 +55,8 @@ async function run() {
       await fs.writeFile(files[i], notes[i]);
     }
     const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
+    await checkLaunch(temp, flags, files[0], false);
+    await checkLaunch(temp, flags, path.join(temp, '已移动的文档.md'), true);
     app = await electron.launch({
       executablePath: require('electron'),
       args: [...flags, '--user-data-dir=' + profile, path.resolve(__dirname, '..')],
@@ -40,6 +79,11 @@ async function run() {
     };
 
     await home.waitFor();
+    // Fast-open mode can add a preload link dynamically when idle. Only
+    // the static entry determines whether a fresh home is forced to fetch it.
+    assert.ok(page.url().endsWith('/index.html'));
+    const entry = await fs.readFile(path.join(__dirname, '..', 'dist', 'index.html'), 'utf8');
+    assert.ok(!entry.includes('editor-runtime'));
     assert.equal(await page.locator('.recent-vaults').count(), 0);
     await app.evaluate(({ dialog, BrowserWindow }, paths) => {
       BrowserWindow.getAllWindows()[0].setContentSize(980, 680);

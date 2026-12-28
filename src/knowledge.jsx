@@ -62,7 +62,11 @@ export function LinkPanel({ network, paused, onPause, onIndex, path, onOpen, onG
   </section>;
 }
 
-export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClose, onRefresh }) {
+export function KnowledgeGraph({ network: latestNetwork, paused, onPause, active, onOpen, onClose, onRefresh }) {
+  // While a scan is publishing new edges, keep the current geometry under
+  // the pointer. On release jump directly to the latest published snapshot.
+  const [heldNetwork, holdNetwork] = useState(null);
+  const network = heldNetwork ?? latestNetwork;
   const [selection, setSelected] = useState(active);
   const selected = network.nodes.has(selection) ? selection : active;
   const [local, setLocal] = useState(false);
@@ -84,7 +88,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
     drag.current = null;
   }, []);
   function startDrag(event) {
-    if (event.button || drag.current || event.target.closest('.graph-point')) return;
+    if (event.button || drag.current || event.target.closest('.graph-point, button')) return;
     const map = event.currentTarget;
     const id = event.pointerId;
     const x = pan.current.x - event.clientX;
@@ -93,21 +97,33 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
     const options = { passive: true, signal: controller.signal };
     map.setPointerCapture(id);
     drag.current = controller;
+    map.dataset.panning = '';
+    if (network.pending) holdNetwork(network);
+    const density = window.devicePixelRatio || 1;
     // Raw events can arrive before the frame-aligned pointermove. Write
     // the transform immediately, without a React update or a second frame.
     let latest = -Infinity;
     function move(e) {
       // Chromium may emit a raw sample after capture was released but
       // before delivering lostpointercapture for the next pointermove.
-      if (e.pointerId !== id || e.timeStamp < latest || !map.hasPointerCapture(id)) return;
+      if (e.pointerId !== id || e.timeStamp < latest) return;
       latest = e.timeStamp;
-      const left = x + e.clientX, top = y + e.clientY;
-      if (left !== pan.current.x || top !== pan.current.y) moveTo(left, top);
+      let left = x + e.clientX, top = y + e.clientY;
+      // Avoid resampling the entire text layer at fractional device pixels.
+      // The release position stays exact, including high-DPI input.
+      if (e.type !== 'pointerup') {
+        left = Math.round(left * density) / density;
+        top = Math.round(top * density) / density;
+      }
+      if (left === pan.current.x && top === pan.current.y) return;
+      if (map.hasPointerCapture(id)) moveTo(left, top);
     }
     function finish(e) {
       if (e.type !== 'blur' && e.pointerId !== id) return;
       if (e.type === 'pointerup') move(e);
       controller.abort();
+      delete map.dataset.panning;
+      if (network.pending) holdNetwork(null);
       drag.current = null;
       if (map.hasPointerCapture(id)) map.releasePointerCapture(id);
     }
@@ -146,6 +162,12 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
     moveTo((width / 2 - selectedPoint.x) * scale, (height / 2 - selectedPoint.y) * scale);
   }
   function reset() { setZoom(1); moveTo(0, 0); }
+  function clearFilters() {
+    setTerm('');
+    setLocal(false);
+    setIsolates(true);
+    reset();
+  }
   function focus(path) { setTerm(''); setSelected(path); setLocal(true); setIsolates(true); reset(); }
   function scale(ratio, event) {
     if (drag.current) return;
@@ -241,14 +263,21 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
           </svg>
         </div>
         {term.trim() && <span className="graph-result" role="status">匹配 {total} 个页面{total > maxShown && ' · 显示前 ' + maxShown + ' 个'}</span>}
-        {!points.length && <p>{network.pending ? '正在索引工作区…' : '没有匹配的页面'}</p>}
+        {!points.length && <div className="graph-empty" role="status">
+          <Network size={30} aria-hidden="true" />
+          <strong>{network.pending ? '正在索引工作区…' : '没有匹配的页面'}</strong>
+          {(term.trim() || local || !isolates) && <button type="button" onClick={clearFilters}>
+            <RotateCcw size={14} />清除筛选</button>}
+        </div>}
       </div>
       <div className="graph-details">
         {chosen && <>
           <div className="graph-selected">
             <small>已选页面</small>
-            <button type="button" disabled={!selectedPoint} onClick={centerSelected} aria-label="居中选中页面"
-              title="将选中页面移至画布中心，保留缩放比例 (End)"><Focus size={14} />居中</button>
+            {selectedPoint ? <button type="button" onClick={centerSelected} aria-label="居中选中页面"
+              title="将选中页面移至画布中心，保留缩放比例 (End)"><Focus size={14} />居中</button> :
+              <button type="button" onClick={() => focus(selected)} title="清除筛选并查看此页面的局部关系">
+                <Focus size={14} />显示已选页面</button>}
           </div>
           <h3>{fileStem(selected)}</h3><p>{selected}</p>
           {mutual && <div className="mutual-key"><i />双向引用</div>}
@@ -261,7 +290,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
     </div>
     <footer><Workflow size={15} />{network.nodes.size} 个页面 · {network.edges.length} 条连接
       {network.failed > 0 && ' · 跳过 ' + network.failed + ' 篇'}
-      {network.pending ? <IndexProgress network={network} paused={paused} onPause={onPause} /> :
+      {latestNetwork.pending ? <IndexProgress network={latestNetwork} paused={paused} onPause={onPause} /> :
       <span><CornerDownRight size={14} />{focused ? '仅显示选中页面的连线，点击其他节点可切换' :
         total > maxShown ? '当前显示前 72 项，可搜索或查看局部关系' : '滚轮以指针为中心缩放，拖动平移，双击打开'}</span>}
     </footer>

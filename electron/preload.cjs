@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('inkspace', {
   reveal: (rootPath, relativePath) => ipcRenderer.invoke('vault:reveal', rootPath, relativePath),
   openDefaultAppSettings: () => ipcRenderer.invoke('app:open-default-app-settings'),
   completeClose: () => ipcRenderer.invoke('app:complete-close'),
+  startup: () => ipcRenderer.invoke('app:startup'),
   signalReady: () => ipcRenderer.send('app:renderer-ready'),
   getPreferences: () => ipcRenderer.invoke('preferences:get'),
   savePreferences: (changes) => ipcRenderer.invoke('preferences:save', changes),

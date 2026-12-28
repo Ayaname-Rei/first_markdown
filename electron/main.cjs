@@ -363,7 +363,8 @@ async function queueOpenDocument(filePath) {
     };
     sendOpenDocument(request);
   } catch (error) {
-    if (rendererReady) sendCommand('open-document-error', error.message || '无法打开此文件。');
+    // A failure can arrive before the renderer registers its listeners.
+    sendOpenDocument({ error: error.message || '无法打开此文件。', name: path.basename(filePath) });
   }
 }
 
@@ -426,8 +427,8 @@ function createApplicationMenu() {
   Menu.setApplicationMenu(menu);
 }
 
-function createWindow() {
-  const entryPath = path.join(__dirname, '..', 'dist', 'index.html');
+function createWindow(direct = false) {
+  const entryPath = path.join(__dirname, '..', 'dist', direct ? 'document.html' : 'index.html');
   const entryUrl = pathToFileURL(entryPath).href;
   const windowIcon = app.isPackaged ? undefined : path.join(__dirname, '..', 'build', 'icon.ico');
   mainWindow = new BrowserWindow({
@@ -611,6 +612,14 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
       sendOpenDocument(request);
     }
   });
+  // Hand off one validated path with the first preferences response.
+  // Keep content out of the launch queue. Subsequent requests still wait
+  // for the renderer's save-before-switch chain and ready signal.
+  ipcMain.handle('app:startup', async () => {
+    await preferenceWrites;
+    const preferences = await getPreferences();
+    return { preferences, request: pendingOpenDocuments.shift() };
+  });
   ipcMain.handle('preferences:get', async () => {
     await preferenceWrites;
     return getPreferences();
@@ -627,8 +636,9 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     return saved;
   });
 
-  createWindow();
-  queueMarkdownPaths(process.argv);
+  const files = markdownPathsFromCommandLine(process.argv);
+  createWindow(files.length > 0);
+  for (const file of files) void queueOpenDocument(file);
 });
 
 app.on('window-all-closed', () => {

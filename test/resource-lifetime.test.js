@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import hljs from 'highlight.js/lib/core';
 import { createLinkIndex } from '../src/use-links.js';
 import { clearDiagrams, diagramImage, displayDiagram } from '../src/diagrams.js';
+import { mediaCache } from '../src/media-cache.js';
 import { clearImages, fillImages, showImage } from '../src/images.js';
 import { highlightCode } from '../src/highlight.js';
 import { syntaxService } from '../src/syntax-service.js';
@@ -229,4 +230,43 @@ test('tokenization uses its own language registry until HTML highlighting is nee
   assert.equal(hljs.listLanguages().length, 0);
   assert.match(highlightCode('const x = 1;', 'jsx'), /hljs-keyword/);
   assert.ok(hljs.getLanguage('tsx'));
+});
+
+test('media expiry frees old URLs while keeping hot and unfinished reads', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const cache = mediaCache(4, 100, 60_000);
+  t.after(cache.clear);
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const load = key => cache.get(key, async () => String(++calls));
+  const first = await load('a');
+  const second = await load('b');
+  cache.get('loading', () => pending.promise);
+  t.mock.timers.tick(45_000);
+  assert.equal(await load('b'), second);
+  t.mock.timers.tick(15_000);
+  assert.equal(await load('b'), second);
+  assert.notEqual(await load('a'), first);
+  assert.equal(load('loading'), pending.promise);
+  pending.resolve('done');
+  await pending.promise;
+  t.mock.timers.tick(60_000);
+  assert.notEqual(await load('b'), second);
+});
+
+test('media cache bounds encoded output, retries errors and ignores stale tasks', async t => {
+  const cache = mediaCache(3, 12);
+  t.after(cache.clear);
+  const load = (key, text) => cache.get(key, async () => text);
+  const old = load('a', 'old');
+  cache.clear();
+  await load('a', 'new');
+  cache.discard('a', old);
+  await load('b', '123456789012');
+  assert.equal(await load('a', 'miss'), 'new');
+  assert.equal(await load('b', 'tiny'), 'tiny');
+  await load('c', 'four');
+  assert.equal(await load('a', 'miss'), 'miss');
+  await assert.rejects(cache.get('bad', () => Promise.reject(new Error('bad'))));
+  assert.equal(await load('bad', 'ok'), 'ok');
 });
