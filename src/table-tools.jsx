@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, Columns3, Rows3, Table2, Trash2 } from 'lucide-react';
 import { TableMap } from '@tiptap/pm/tables';
 import { Fragment } from '@tiptap/pm/model';
-import { blockIndex } from './block-index';
+import { blockIndex, tableCellAt, tableColumn } from './block-index';
 import { Modal, ModalHeading } from './modal';
 
 export function TableDialog({ deleting, onApply, onClose }) {
@@ -50,10 +50,11 @@ export function TableTools({ editor, onDelete }) {
   const selected = table.maybeChild(row)?.maybeChild(cellIndex);
   if (!selected) return null;
   const windowed = blockIndex(table);
-  const grid = windowed && !windowed.merged ? null : TableMap.get(table);
+  const block = windowed && { node: table, info: windowed };
+  const grid = block ? null : TableMap.get(table);
   const width = grid?.width ?? windowed.columns;
-  const column = grid ? grid.colCount($from.posAtIndex(cellIndex, depth + 1) - $from.start(depth)) : cellIndex;
-  const header = grid ? table.nodeAt(grid.map[column]) : table.firstChild.maybeChild(column);
+  const column = grid ? grid.colCount($from.posAtIndex(cellIndex, depth + 1) - $from.start(depth)) : tableColumn(block, row, cellIndex);
+  const header = grid ? table.nodeAt(grid.map[column]) : tableCellAt(block, 0, column).cell;
   const label = header?.textContent.trim() || '第 ' + (column + 1) + ' 列';
 
   function alignColumn(align) {
@@ -64,7 +65,8 @@ export function TableTools({ editor, onDelete }) {
       const rows = [];
       table.forEach((line, offset, index) => {
         let target = column;
-        if (grid) {
+        if (windowed?.merged) target = tableCellAt(block, index, column).index ?? -1;
+        else if (grid) {
           const pos = grid.map[index * width + column] - offset - 1;
           target = pos < 0 ? -1 : line.content.findIndex(pos).index;
         }

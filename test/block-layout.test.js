@@ -147,3 +147,41 @@ test('merged tables keep spans together at both window boundaries and use logica
   assert.equal(formattedRow(table.child(101))[0].rowspan, 2);
   assert.equal(formattedRow(table.child(101))[1].colspan, 2);
 });
+
+test('overlapping merges keep viewport cuts bounded and resolve both incoming and local cells', () => {
+  const cell = (value, attrs) => schema.nodes.tableCell.create(attrs, schema.nodes.paragraph.create(null, schema.text(value)));
+  const rows = [];
+  for (let i = 0; i < 1800; i++) {
+    const cells = [cell('站点' + i, {rowspan:i === 1799 ? 1 : 2})];
+    if (!i) cells.push(cell('起点'));
+    if (i % 300 === 0) cells.push(cell('区域' + i, {rowspan:300, colspan:2}));
+    cells.push(cell('读数' + i));
+    rows.push(schema.nodes.tableRow.create(null, cells));
+  }
+  const doc = schema.nodes.doc.create(null, schema.nodes.table.create(null, rows));
+  const [block] = findBlocks(doc);
+  const selection = TextSelection.create(doc, positionFor(block, 201, 4), positionFor(block, 1501, 4));
+  const gaps = hiddenParts(block, selection, 890);
+  assert.ok(1800 - gaps.reduce((n, [start,end]) => n + end-start, 0) < 200);
+  for (const i of [0, 200, 890, 1500, 1799]) {
+    assert.ok(!gaps.some(([a,b]) => a <= i && i < b));
+  }
+  for (const i of [1,2,299,300,301,882,1487,1799]) {
+    assert.equal(tableCellAt(block, i, 0).cell.textContent, '站点' + (i - i % 2));
+    assert.equal(tableCellAt(block, i, 1).cell.textContent, '站点' + (i - (i+1) % 2));
+    assert.equal(doc.resolve(positionFor(block, i+1, 3)).parent.textContent, '区域' + (i-i%300));
+    assert.equal(tableColumn(block, i, rows[i].childCount-1), 4);
+    assert.equal(tableCellAt(block, i, 4).cell.textContent, '读数' + i);
+  }
+});
+
+test('wide pipe tables do not allocate a grid or a span index', () => {
+  const cell = schema.nodes.tableCell.createAndFill();
+  const row = schema.nodes.tableRow.create(null, Array(16).fill(cell));
+  const table = schema.nodes.table.create(null, Array(21000).fill(row));
+  const info = blockIndex(table);
+  assert.equal(info.columns, 16);
+  assert.equal(info.carry, undefined);
+  assert.equal(info.boundaries, undefined);
+  assert.equal(tableCellAt({node:table, info}, 20500, 15).index, 15);
+});

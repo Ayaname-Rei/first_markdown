@@ -180,6 +180,15 @@ jobs:
           INKSPACE_TABLE_ROWS=24000 node scripts/table-scroll.cjs previous . | tee 24k.jsonl
           INKSPACE_TABLE_ROWS=50000 node scripts/table-scroll.cjs . previous | tee 50k.jsonl
           node scripts/table-memory.cjs previous . | tee memory.jsonl
+          node scripts/table-overlap.cjs previous . | tee overlap.jsonl
+          INKSPACE_TABLE_ROWS=50000 INKSPACE_SCROLL_CPU=3 node scripts/table-scroll.cjs previous . . previous | tee throttled.jsonl
+      - name: Compare first opens before merging
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          INKSPACE_BENCH_RUNS=3 node scripts/benchmark.cjs previous before.json
+          INKSPACE_BENCH_RUNS=3 node scripts/benchmark.cjs . after.json
       - uses: actions/upload-artifact@v4
         with:
           name: windows-large-tables
@@ -188,6 +197,10 @@ jobs:
             24k.jsonl
             50k.jsonl
             memory.jsonl
+            overlap.jsonl
+            throttled.jsonl
+            before.json
+            after.json
           retention-days: 14
 
   benchmark:

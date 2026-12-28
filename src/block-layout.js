@@ -4,8 +4,9 @@ import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { blockIndex, findBlocks, hiddenParts, partAt, positionFor } from './block-index.js';
 import { codePainter, scrollSyntax } from './code-paint.js';
-import { pageController } from './virtual-pages.js';
+import { initialPages, pageController } from './virtual-pages.js';
 import { lineHeightForGap, rowAtHeight, rowPadding, tableLines } from './table-metrics.js';
+import { spanDecorations } from './table-spans.js';
 import { tableScroll } from './table-scroll.js';
 
 const key = new PluginKey('blockLayout');
@@ -19,7 +20,7 @@ export function initialBlockDecorations(state) {
   if (key.getState(state)) return null;
   const first = layout(state.doc, state.selection, findBlocks(state.doc));
   initialLayouts.set(state.doc, { selection: state.selection, first });
-  return first.decorations;
+  return initialPages(state, first.decorations);
 }
 
 function initialize(_, state) {
@@ -104,7 +105,9 @@ function containerView(items, { pos, node, info, gaps }) {
   }
 }
 
-function tableView(items, { pos, node, info, gaps, lines }) {
+function tableView(items, block) {
+  const { pos, node, info, gaps, lines } = block;
+  spanDecorations(items, block);
   items.push(Decoration.node(pos, pos + node.nodeSize, {
     class: 'window-table', style: '--columns:' + info.columns,
   }));

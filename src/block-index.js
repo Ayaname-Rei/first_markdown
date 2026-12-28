@@ -1,5 +1,3 @@
-import { TableMap } from '@tiptap/pm/tables';
-
 // Offsets are relative to the block's content, in ProseMirror units.
 const indexes = new WeakMap();
 const nestedBlocks = new WeakMap();
@@ -73,25 +71,50 @@ function build(node) {
   }
   if (type === 'table') {
     if (node.childCount < 160 && node.childCount * node.firstChild.childCount < 1800) return;
-    // Store only boundaries crossed by a rowspan. Normal tables need no
-    // column map, and never scan their rows again during a scroll.
+    // Only index boundaries with incoming spans. In particular, do not
+    // materialize a rows × columns grid for large pipe tables.
     const columns = node.firstChild.content.content.reduce((n, cell) => n + cell.attrs.colspan, 0);
-    let merged = false, boundaries, until = 0, first = 0;
+    let merged = false, boundaries, carry, until = 0, first = 0;
+    let open;
     node.forEach((row, offset, i) => {
       if (i) starts.push(offset);
       if (i >= until) first = i;
+      if (open?.length) {
+        carry ??= new Map();
+        carry.set(i, open);
+      }
+      let column = 0, k = 0, next;
+      function advance() {
+        while (open && k < open.length && open[k].column <= column) {
+          const span = open[k++];
+          column += span.cell.attrs.colspan;
+          if (span.end > i + 1) (next ??= []).push(span);
+        }
+      }
+      let pos = offset + 1;
       for (const cell of row.content.content) {
         const { colspan, rowspan } = cell.attrs;
         if (colspan > 1 || rowspan > 1) merged = true;
-        if (rowspan > 1) until = Math.max(until, Math.min(node.childCount, i + rowspan));
+        if (open) advance();
+        if (rowspan > 1) {
+          const end = Math.min(node.childCount, i + rowspan);
+          until = Math.max(until, end);
+          (next ??= []).push({ column, cell, offset: pos, origin: i, end });
+        }
+        column += colspan;
+        pos += cell.nodeSize;
       }
-      if (i + 1 === until) {
+      if (open) advance();
+      open = next;
+      // Small groups stay intact. A chain of staggered two-row merges
+      // may span the entire file. Split those groups at the viewport.
+      if (i + 1 === until && until - first <= 24) {
         boundaries ??= new Map();
         const group = [first, until];
         for (let j = first + 1; j < until; j++) boundaries.set(j, group);
       }
     });
-    return { type, starts, count: starts.length, columns, merged, boundaries, step: stride };
+    return { type, starts, count: starts.length, columns, merged, boundaries, carry, step: stride };
   }
   if (type !== 'paragraph' && type !== 'codeBlock') return;
   const size = node.content.size;
@@ -189,27 +212,45 @@ export function hiddenParts(block, selection, center) {
   return gaps;
 }
 
-// A covered coordinate resolves to the cell that owns it, including
-// when its source is in an earlier row. Build TableMap only on demand.
-export function tableCellAt({ node, info }, index, column) {
+// Combine the cells starting on this row with cells inherited from
+// earlier rows. A continuation occupies columns but no document bytes.
+export function rowSlots({ node, info }, index) {
+  const row = node.child(index);
+  const spans = info.carry?.get(index);
+  const slots = [];
+  let column = 0, k = 0, offset = info.starts[index] + 1;
+  for (let i = 0; i <= row.childCount; i++) {
+    while (spans && k < spans.length && spans[k].column <= column) {
+      const span = spans[k++];
+      slots.push({ ...span, insert: offset });
+      column += span.cell.attrs.colspan;
+    }
+    if (i === row.childCount) break;
+    const cell = row.child(i);
+    slots.push({ cell, column, offset, origin: index, index: i });
+    offset += cell.nodeSize;
+    column += cell.attrs.colspan;
+  }
+  return slots;
+}
+
+export function tableCellAt(block, index, column) {
+  const { node, info } = block;
   if (info.merged) {
-    const grid = TableMap.get(node);
-    const offset = grid.map[index * grid.width + Math.min(column, grid.width - 1)];
-    if (offset != null) return { offset, cell: node.nodeAt(offset) };
+    const slots = rowSlots(block, index);
+    const slot = slots.find(s => column < s.column + s.cell.attrs.colspan) ?? slots.at(-1);
+    if (slot) return slot;
   }
   const row = node.child(index);
   const target = Math.min(column, row.childCount - 1);
   let offset = info.starts[index] + 1;
   for (let i = 0; i < target; i++) offset += row.child(i).nodeSize;
-  return { offset, cell: row.maybeChild(target) };
+  return { offset, cell: row.maybeChild(target), index: target };
 }
 
 export function tableColumn(block, index, cellIndex) {
   if (!block.info.merged) return cellIndex;
-  const row = block.node.child(index);
-  let offset = block.info.starts[index] + 1;
-  for (let i = 0; i < cellIndex; i++) offset += row.child(i).nodeSize;
-  return TableMap.get(block.node).colCount(offset);
+  return rowSlots(block, index).find(slot => slot.index === cellIndex)?.column ?? 0;
 }
 
 export function positionFor(block, number, column = 0) {

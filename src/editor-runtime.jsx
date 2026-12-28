@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { getSchema } from '@tiptap/core';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { history } from '@tiptap/pm/history';
@@ -9,7 +10,8 @@ import { Markdown, MarkdownManager } from '@tiptap/markdown';
 import { analyzeMarkdown } from './markdown-meta.js';
 import Placeholder from '@tiptap/extension-placeholder';
 import Highlight from '@tiptap/extension-highlight';
-import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { spanningCell } from './table-spans';
+import { TableCell as Cell, TableHeader as Header, TableRow } from '@tiptap/extension-table';
 import { NoteTasks, NoteTable, ImageParagraph, ImageReference, MarkdownBlock, MarkdownLiteral, indexedMarkdownBlock, richSnapshot, serializeEdits } from './rich-markdown';
 import { BlockMath, InlineMath, FormulaDialog } from './live-math';
 import { FindBar } from './find-bar';
@@ -27,14 +29,19 @@ export { syntaxStatus, toggleSyntax } from './code-paint';
 
 const WindowParagraph = windowedChild(ImageParagraph);
 const WindowListItem = windowedChild(ListItem);
+const TableCell = spanningCell(Cell);
+const TableHeader = spanningCell(Header);
 const WindowTableRow = windowedChild(TableRow);
 
 // Prime the lexer and Unicode word rules on a short built-in fragment.
 // No Editor, DOM, file access or retained parser on the welcome screen.
 export function prepareMarkdown() {
   const sample = '# 笔记\n\n一段 **Markdown** 和 *文字*。\n\n- [ ] 待办\n- [x] 已完成';
-  const parser = new MarkdownManager({ extensions: [StarterKit, NoteTasks, WindowTaskItem] });
-  parser.parse(sample);
+  // Exercise schema resolution and JSON decoding once as well. The schema
+  // is local and contains no callbacks bound to a workspace or a document.
+  const extensions = [StarterKit, NoteTasks, WindowTaskItem];
+  const parser = new MarkdownManager({ extensions });
+  getSchema(extensions).nodeFromJSON(parser.parse(sample));
   analyzeMarkdown(sample);
 }
 

@@ -95,7 +95,7 @@ import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } f
 
 // A picker, a recent item and the one-shot idle warmup share one import.
 // Keep failures retryable. No editor instance, worker or file read on home.
-let editorRuntime, editorLoading;
+let editorRuntime, editorLoading, sansReady = false;
 function loadEditor() {
   return editorRuntime || (editorLoading ??= import('./editor-runtime')
     .then(module => {
@@ -497,8 +497,8 @@ function App({ initialPreferences, startupError }) {
   }, [vault, preferences.fastOpen, preferences.font]);
 
   function prepareDocumentFont() {
-    const font = !vaultRef.current && preferences.font !== 'serif'
-      ? document.fonts?.load('16px "Inkspace Sans"') : undefined;
+    const font = !sansReady && !vaultRef.current && preferences.font !== 'serif'
+      ? document.fonts?.load('16px "Inkspace Sans"').then(faces => { sansReady = faces.length > 0; }) : undefined;
     return Promise.allSettled([loadEditor(), font]);
   }
 
@@ -1921,9 +1921,15 @@ function App({ initialPreferences, startupError }) {
   const destination = nameDialog?.type === 'new-subpage'
     ? pageChildrenPath(nameDialog.node.relativePath) : nameDialog?.folderPath;
 
+  const session = mountRich && <RichSession key={activeDocument.session} session={activeDocument.session} options={richOptions} onReady={setRichSession} />;
+  // On the first standalone open the editor reports readiness in a layout
+  // effect before paint. Avoid constructing a second, empty workspace first.
+  if (mountRich && !editor && vault?.singleFile && !pendingPosition.current && mode === 'live') {
+    return <ShortcutContext.Provider value={shortcuts}>{session}</ShortcutContext.Provider>;
+  }
   return (
     <ShortcutContext.Provider value={shortcuts}>
-    {mountRich && <RichSession key={activeDocument.session} session={activeDocument.session} options={richOptions} onReady={setRichSession} />}
+    {session}
     <div className={classNames('desktop-app', 'font-' + activeView.font, 'text-' + activeView.textSize, 'width-' + activeView.lineWidth, (!preferences.sidebarOpen || focusMode) && 'sidebar-collapsed', focusMode && 'focus-mode')}>
       {!vault ? (
         <WelcomeScreen preferences={preferences} searchRef={recentSearch} onNew={newNote} onOpenFile={openFile}

@@ -80,7 +80,10 @@ export function BlockJump({ editor }) {
           if (!rect || rect.bottom < box.top || rect.top > box.bottom) {
             setIndex(visible);
             const index = Number(row.dataset.row ?? row.rowIndex);
-            setColumn(tableColumn(blocks[visible], index, hit.closest('td,th')?.cellIndex ?? 0));
+            const cell = hit.closest('td,th');
+            const ownIndex = cell ? [...row.cells].filter(c => !c.hasAttribute('data-continuation')).indexOf(cell) : 0;
+            setColumn(cell?.hasAttribute('data-continuation') ? Number(cell.dataset.continuation)
+              : tableColumn(blocks[visible], index, ownIndex));
             setDraft(String(index + 1));
             return;
           }

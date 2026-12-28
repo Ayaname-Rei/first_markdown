@@ -1,3 +1,5 @@
+import { continuation } from './table-spans.js';
+import { rowSlots } from './block-index.js';
 import { lineHeightForGap, rowAtHeight, rowDistance, rowPadding } from './table-metrics.js';
 
 // Scroll a small, isolated preview inside the existing gap. Editing always
@@ -86,6 +88,7 @@ export function tableScroll(editor, pane, sync) {
   function clear() {
     if (!gap) return;
     clearTimeout(timer);
+    cancelAnimationFrame(gap.settleFrame);
     gap.host.remove();
     gap = null;
   }
@@ -93,8 +96,17 @@ export function tableScroll(editor, pane, sync) {
     if (!gap) return;
     const { table, block } = gap;
     const bounds = pane.getBoundingClientRect();
-    const hit = event?.target?.closest?.('.scroll-row') ||
+    let hit = event?.target?.closest?.('.scroll-row') ||
       document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)?.closest('.scroll-row');
+    // A tall merged cell belongs to the first row of the span, which
+    // can be many screens away. Pin the row under the pointer instead.
+    if (hit && gap.info.carry) {
+      const y = event?.clientY ?? bounds.top + bounds.height / 2;
+      hit = [...gap.body.rows].find(row => {
+        const rect = row.getBoundingClientRect();
+        return rect.top <= y && rect.bottom > y;
+      }) ?? hit;
+    }
     const pin = hit && table.contains(hit)
       ? { table, block, index: Number(hit.dataset.row), top: hit.getBoundingClientRect().top } : null;
     clear();
@@ -102,7 +114,12 @@ export function tableScroll(editor, pane, sync) {
   }
   function schedule() {
     clearTimeout(timer);
-    timer = setTimeout(settle, 125);
+    // A delayed frame may allow the timer to fire before a queued
+    // scroll. Give the browser one frame to deliver that event first.
+    cancelAnimationFrame(gap.settleFrame);
+    timer = setTimeout(() => {
+      if (gap) gap.settleFrame = requestAnimationFrame(() => settle());
+    }, 125);
   }
 
   function update(bounds) {
@@ -130,7 +147,9 @@ export function tableScroll(editor, pane, sync) {
 
     // A large extra batch lowers the layout count but creates long frames
     // when it runs out. Bound the extra work by both rows and columns.
-    const spare = Math.min(6, Math.floor(32 / gap.columns));
+    const spare = uniform && !gap.info.merged
+      ? Math.min(16, Math.floor(64 / gap.columns))
+      : Math.min(6, Math.floor(32 / gap.columns));
     let first = Math.max(start, range.first - spare);
     let last = Math.min(end, range.last + spare);
     first = boundaries?.get(first)?.[0] ?? first;
@@ -139,9 +158,13 @@ export function tableScroll(editor, pane, sync) {
 
     // Keep overlapping rows attached. Updating the outer table's spacers
     // here would force a layout of every row on every scroll event.
+    if (gap.continued && first < gap.first) {
+      // While reversing, the real origin may re-enter the window.
+      for (const cell of gap.continued) cell.remove();
+    }
     const reusable = [];
     function detach(tr) {
-      if (tr.classList.contains('scroll-plain')) reusable.push(tr);
+      if (!gap.info.merged && tr.classList.contains('scroll-plain')) reusable.push(tr);
       tr.remove();
     }
     while (body.firstChild && +body.firstChild.dataset.row < first) detach(body.firstChild);
@@ -156,6 +179,7 @@ export function tableScroll(editor, pane, sync) {
       const plain = plainRow(row, width);
       const cells = plain || formattedRow(row);
       if (!cells) return false;
+      if (!plain) gap.rich = true;
       const reuse = plain && reusable.pop();
       const tr = reuse || document.createElement('tr');
       tr.dataset.row = i;
@@ -179,6 +203,26 @@ export function tableScroll(editor, pane, sync) {
     }
     if (leading.firstChild) body.insertBefore(leading, before);
     if (trailing.firstChild) body.appendChild(trailing);
+    if (first !== gap.first && gap.info.carry) {
+      gap.continued = null;
+      if (gap.info.carry.has(first)) {
+        const tr = body.firstChild;
+        const slots = rowSlots(gap, first);
+        gap.continued = [];
+        slots.forEach((slot, index) => {
+          if (slot.origin === first) return;
+          const cell = continuation(slot, first, end);
+          tr.insertBefore(cell, tr.cells[index] ?? null);
+          gap.continued.push(cell);
+        });
+      }
+    }
+    // A definite height prevents a row mutation from resizing the outer
+    // table. Rich rows retain their natural height when they wrap.
+    if (uniform && !gap.info.merged) {
+      layer.style.height = gap.rich ? '' : Math.ceil(distance(first, last)) + 2 + 'px';
+      layer.style.contain = gap.rich ? '' : 'strict';
+    }
     layer.style.transform = 'translateY(' + distance(start, first) + 'px)';
     gap.first = first;
     gap.last = last;
@@ -202,7 +246,7 @@ export function tableScroll(editor, pane, sync) {
     const widths = table.querySelector(':scope > colgroup');
     if (widths) preview.appendChild(widths.cloneNode(true));
     const body = preview.createTBody();
-    gap = { anchor, node, table, block: pos, start, end, lines, lineHeight, uniform, width,
+    gap = { anchor, node, info, table, block: pos, start, end, lines, lineHeight, uniform, width,
       paneWidth: pane.clientWidth, columns: info.columns, boundaries: info.boundaries, host, layer, body };
     anchor.appendChild(host);
     if (update(bounds)) return true;

@@ -36,9 +36,14 @@
 .graph-search input { background: none; border: 0; outline: 0; min-width: 0; width: 170px; }
 .graph-search:focus-within { border-color: var(--accent); }
 .graph-content { display: grid; grid-template-columns: minmax(0, 1fr) 225px; height: min(63vh, 590px); margin: 0 24px; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }
-.graph-map { position: relative; min-height: 0; overflow: clip; cursor: grab; touch-action: none; user-select: none; background: var(--paper) radial-gradient(var(--line-strong) .75px, transparent .8px) 0 0 / 18px 18px; }
-.graph-map > svg { display: block; width: 100%; height: 100%; }
-.graph-pan { will-change: transform; }
+.graph-map { position: relative; contain: strict; min-height: 0; overflow: clip; cursor: grab; touch-action: none; user-select: none; background: var(--paper) radial-gradient(var(--line-strong) .75px, transparent .8px) 0 0 / 18px 18px; }
+.graph-pan { position: absolute; inset: 0; will-change: transform; contain: layout style; }
+.graph-pan > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.graph-map[data-dragging] .graph-pan { pointer-events: none; }
+.graph-result {
+  position: absolute; top: 12px; left: 12px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line);
+  color: var(--muted); background: var(--paper); pointer-events: none; font-size: 12px;
+}
 .graph-map:active { cursor: grabbing; }
 .graph-map > p { position: absolute; inset: 45% 0 auto; text-align: center; }
 .graph-context-lines { fill: none; stroke: var(--subtle); stroke-width: .7; opacity: .22; pointer-events: none; }
@@ -282,9 +287,17 @@
 /* Keep the row stable while an approved local image is decoding. */
 .editor-content .window-table :is(.note-image, .image-ref, .scroll-image) {
   display: inline-flex; align-items: center; justify-content: center;
-  height: 3lh; max-width: 100%; line-height: inherit; vertical-align: middle;
+  height: 3lh; max-width: 100%; font-size: inherit; line-height: inherit; padding-block: 0; vertical-align: middle;
 }
 .editor-content .window-table .note-image img { max-height: 100%; }
+.editor-content .window-table td[data-continuation] {
+  background: var(--accent-soft); color: var(--accent); cursor: pointer; user-select: none; vertical-align: middle;
+}
+.editor-content .window-table td[data-continuation] span {
+  display: block; position: sticky; top: 4px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.editor-content .window-table td[data-continuation] span::before { content: '↖ '; }
+.editor-content .window-table td[data-continuation]:is(:hover,:focus-visible) { box-shadow: inset 0 0 0 1px var(--accent); }
 .editor-content .scroll-row { cursor: text; user-select: none; overflow-anchor: none; }
 .editor-content .scroll-row a { text-decoration: underline; pointer-events: none; }
 .block-popover small { color: var(--subtle); }

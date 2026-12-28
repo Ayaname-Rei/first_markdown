@@ -41,6 +41,23 @@ function windowState(doc, selection, center, index = pageIndex(doc), through = c
   return { index, shown, center, through, decorations: DecorationSet.create(doc, items) };
 }
 
+// Supply the same live pages to both the first EditorView paint and
+// plugin initialization. Avoid building placeholder views for pages that
+// will immediately be replaced by their editable counterparts.
+const opening = new WeakMap();
+export function initialPages(state, blocks) {
+  if (!isPaged(state.doc) || windowKey.getState(state)) return blocks;
+  const pages = windowState(state.doc, state.selection, 0);
+  opening.set(state.doc, { pages, selection: state.selection });
+  return blocks.add(state.doc, pages.decorations.find());
+}
+
+function initializePages(_, state) {
+  const cached = opening.get(state.doc);
+  opening.delete(state.doc);
+  return cached?.selection.eq(state.selection) ? cached.pages : windowState(state.doc, state.selection, 0);
+}
+
 // Backspace/Delete at a view boundary should join the two paragraphs in a
 // single undoable transaction, not merely erase an invisible wrapper.
 function joinAcrossPage(editor, forward) {
@@ -175,7 +192,7 @@ export const LayoutPage = Node.create({
     return [new Plugin({
       key: windowKey,
       state: {
-        init: (_, state) => windowState(state.doc, state.selection, 0),
+        init: initializePages,
         apply(tr, previous) {
           const target = tr.getMeta(windowKey);
           if (tr.docChanged) {

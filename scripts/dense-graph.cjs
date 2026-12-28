@@ -28,10 +28,13 @@ async function measure(root, folder, profile) {
     const graph = page.locator('.graph-dialog');
     await graph.locator('footer').filter({ hasText: '72 个页面 · 5112 条连接' }).waitFor();
     assert.equal(await graph.locator('.graph-point').count(), names.length);
-    const svg = graph.locator('.graph-map > svg');
+    const svg = graph.locator('.graph-map svg[aria-label="页面关系"]');
     const elements = await svg.locator('*').count();
     const { privateMiB } = await memorySample(app);
     const toggle = graph.getByRole('button', { name: '聚焦选中页面的连线' });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m => [m.name,m.value]));
     async function pan() {
       const bounds = await svg.boundingBox();
       const start = await svg.locator('.graph-point').first().boundingBox();
@@ -49,6 +52,7 @@ async function measure(root, folder, profile) {
         frame = requestAnimationFrame(sample);
         window.endTrace = () => { cancelAnimationFrame(frame); return gaps; };
       });
+      const before = await metrics();
       const began = performance.now();
       for (let i = 1; i <= 48; i++) {
         await page.mouse.move(bounds.x + 10 + i * 2, bounds.y + 10 + i);
@@ -57,17 +61,20 @@ async function measure(root, folder, profile) {
       await page.mouse.up();
       const dragMs = Math.round(performance.now() - began);
       const frames = await page.evaluate(() => window.endTrace());
+      const after = await metrics();
       const gaps = frames.slice().sort((a, b) => a - b);
       const end = await svg.locator('.graph-point').first().boundingBox();
       assert.ok(end.x - start.x > 85 && end.y - start.y > 40, 'drag did not move the graph');
       await graph.getByRole('button', { name: '重置视图' }).click();
-      return {dragMs, p95: gaps[Math.ceil(gaps.length * .95) - 1], slow: gaps.filter(ms => ms > 50).length};
+      return {dragMs, taskMs: Math.round((after.TaskDuration - before.TaskDuration) * 1000),
+        layouts: after.LayoutCount - before.LayoutCount, p95: gaps[Math.ceil(gaps.length * .95) - 1], slow: gaps.filter(ms => ms > 50).length};
     }
     const focused = await pan();
     await toggle.click();
     await svg.locator('.graph-context-lines').waitFor();
     const segments = await svg.locator('.graph-context-lines').evaluate(el => el.getAttribute('d').split('M').length - 1);
     const overview = await pan();
+    await cdp.detach();
     await toggle.click();
     const point = svg.locator('.graph-point').nth(8);
     await point.focus();
@@ -95,8 +102,21 @@ async function measure(root, folder, profile) {
       const moved = await svg.locator('.graph-point.selected .halo').boundingBox();
       assert.ok(Math.abs(moved.x + moved.width/2 - center.x - center.width/2 + 48) < 1);
       await page.keyboard.press('Home');
+      const anchored = await svg.locator('.graph-point').nth(8).locator('.halo').boundingBox();
+      const px = anchored.x + anchored.width / 2, py = anchored.y + anchored.height / 2;
+      await page.mouse.move(px,py);
+      await page.mouse.wheel(0,-120);
+      await graph.getByText('112%', {exact:true}).waitFor();
+      const afterZoom = await svg.locator('.graph-point').nth(8).locator('.halo').boundingBox();
+      assert.ok(Math.abs(afterZoom.x + afterZoom.width / 2 - px) < 1 && Math.abs(afterZoom.y + afterZoom.height / 2 - py) < 1);
+      await page.keyboard.press('Home');
+      await page.keyboard.press('=');
+      await graph.getByText('125%', {exact:true}).waitFor();
+      await page.keyboard.press('-');
+      await graph.getByText('100%', {exact:true}).waitFor();
       await graph.getByLabel('搜索图谱').fill('观测站 72');
       await page.waitForFunction(() => document.querySelectorAll('.graph-point').length === 1);
+      await graph.getByText('匹配 1 个页面').waitFor();
       await graph.getByLabel('搜索图谱').fill('');
       await page.waitForFunction(() => document.querySelectorAll('.graph-point').length === 72);
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(980, 680));

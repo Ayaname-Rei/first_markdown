@@ -72,14 +72,11 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
   const [focusLinks, setFocusLinks] = useState(null);
   const pan = useRef({ x: 0, y: 0 });
   const layer = useRef(null);
-  // Chromium coalesces pointer moves. Write only the group's transform,
-  // with no layout reads or React state updates on the hot path.
+  // Translate an HTML layer in CSS pixels. Transforming the SVG itself
+  // would cause Chromium to lay out the drawing on every pointer move.
   function moveTo(x, y) {
     pan.current = { x, y };
-    if (layer.current) layer.current.style.transform = 'translate(' + x + 'px,' + y + 'px)';
-  }
-  function unitsPerPixel() {
-    return 1 / (layer.current?.getScreenCTM()?.a || 1);
+    if (layer.current) layer.current.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
   }
   const drag = useRef(null);
   const center = local ? selected : active;
@@ -106,11 +103,22 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
   const near = useMemo(() => new Set([selected, ...chosen?.incoming || [], ...chosen?.outgoing || []]), [selected, chosen]);
   function centerSelected() {
     if (!selectedPoint || !layer.current) return;
-    moveTo((width / 2 - selectedPoint.x) * zoom, (height / 2 - selectedPoint.y) * zoom);
+    const scale = zoom * (layer.current.firstElementChild.getScreenCTM()?.a || 1);
+    moveTo((width / 2 - selectedPoint.x) * scale, (height / 2 - selectedPoint.y) * scale);
   }
   function reset() { setZoom(1); moveTo(0, 0); }
   function focus(path) { setTerm(''); setSelected(path); setLocal(true); setIsolates(true); reset(); }
-  function scale(ratio) { setZoom((z) => Math.min(3, Math.max(.55, z * ratio))); }
+  function scale(ratio, event) {
+    if (drag.current) return;
+    const next = Math.min(3, Math.max(.55, zoom * ratio));
+    if (next === zoom) return;
+    const rect = event?.currentTarget.getBoundingClientRect();
+    const x = rect ? event.clientX - rect.left - rect.width / 2 : 0;
+    const y = rect ? event.clientY - rect.top - rect.height / 2 : 0;
+    // Keep the point under the cursor stationary across wheel zooms.
+    moveTo(x + (pan.current.x - x) * next / zoom, y + (pan.current.y - y) * next / zoom);
+    setZoom(next);
+  }
   return <Modal className="graph-dialog" title="知识图谱" onClose={onClose}>
     <ModalHeading icon={Network} title="知识图谱" onClose={onClose} />
     <div className="graph-bar">
@@ -134,31 +142,40 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
       <button aria-label="刷新图谱" title="重新读取工作区" onClick={onRefresh}><RotateCcw size={16} /></button>
     </div>
     <div className="graph-content">
-      <div className="graph-map" tabIndex={0} role="group" aria-label="图谱画布，方向键平移，Home 重置"
-        onWheel={e => scale(e.deltaY < 0 ? 1.12 : 1 / 1.12)}
+      <div className="graph-map" tabIndex={0} role="group" aria-label="图谱画布，方向键平移，加减键缩放，Home 重置"
+        onWheel={e => e.deltaY && scale(e.deltaY < 0 ? 1.12 : 1 / 1.12, e)}
         onKeyDown={e => {
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          if (['+', '=', '-'].includes(e.key)) {
+            e.preventDefault();
+            scale(e.key === '-' ? .8 : 1.25);
+            return;
+          }
           const offset = { ArrowLeft: [-48,0], ArrowRight: [48,0], ArrowUp: [0,-48], ArrowDown: [0,48] }[e.key];
           if (!offset && e.key !== 'Home') return;
           e.preventDefault();
-          if (offset) {
-            const unit = unitsPerPixel();
-            moveTo(pan.current.x + offset[0] * unit, pan.current.y + offset[1] * unit);
-          } else reset();
+          if (offset) moveTo(pan.current.x + offset[0], pan.current.y + offset[1]);
+          else reset();
         }}
         onPointerDown={e => {
           if (e.button || drag.current || e.target.closest('.graph-point')) return;
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { id: e.pointerId, ...pan.current, left: e.clientX, top: e.clientY, unit: unitsPerPixel() };
+          e.currentTarget.dataset.dragging = '';
+          drag.current = { id: e.pointerId, ...pan.current, left: e.clientX, top: e.clientY };
         }}
         onPointerMove={e => {
           const d = drag.current;
-          if (d?.id === e.pointerId) moveTo(d.x + (e.clientX - d.left) * d.unit, d.y + (e.clientY - d.top) * d.unit);
+          if (d?.id === e.pointerId) moveTo(d.x + e.clientX - d.left, d.y + e.clientY - d.top);
         }}
-        onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) drag.current = null; }}>
-        <svg viewBox={'0 0 ' + width + ' ' + height} aria-label="页面关系">
-          <defs><marker id="edge-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-            <path d="M0 0L6 3L0 6Z" fill="var(--subtle)" /></marker></defs>
-          <g ref={layer} className="graph-pan">
+        onLostPointerCapture={e => {
+          if (drag.current?.id !== e.pointerId) return;
+          delete e.currentTarget.dataset.dragging;
+          drag.current = null;
+        }}>
+        <div ref={layer} className="graph-pan">
+          <svg viewBox={'0 0 ' + width + ' ' + height} aria-label="页面关系">
+            <defs><marker id="edge-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+              <path d="M0 0L6 3L0 6Z" fill="var(--subtle)" /></marker></defs>
             <g transform={'translate(380 250) scale(' + zoom + ') translate(-380 -250)'}>
               {background && <path className="graph-context-lines" d={background} />}
               {mutual && <path className="mutual" d={mutual} />}
@@ -182,8 +199,9 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
                 </g>;
               })}
             </g>
-          </g>
-        </svg>
+          </svg>
+        </div>
+        {term.trim() && <span className="graph-result" role="status">匹配 {total} 个页面{total > maxShown && ' · 显示前 ' + maxShown + ' 个'}</span>}
         {!points.length && <p>{network.pending ? '正在索引工作区…' : '没有匹配的页面'}</p>}
       </div>
       <div className="graph-details">
@@ -206,7 +224,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
       {network.failed > 0 && ' · 跳过 ' + network.failed + ' 篇'}
       {network.pending ? <IndexProgress network={network} paused={paused} onPause={onPause} /> :
       <span><CornerDownRight size={14} />{focused ? '仅显示选中页面的连线，点击其他节点可切换' :
-        total > maxShown ? '当前显示前 72 项，可搜索或查看局部关系' : '滚轮缩放，拖动画布，双击节点打开页面'}</span>}
+        total > maxShown ? '当前显示前 72 项，可搜索或查看局部关系' : '滚轮以指针为中心缩放，拖动平移，双击打开'}</span>}
     </footer>
   </Modal>;
 }

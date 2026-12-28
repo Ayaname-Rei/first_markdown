@@ -136,13 +136,19 @@ async function run(root) {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Performance.enable');
     const counters = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m => [m.name,m.value]));
+    const rate = Number(process.env.INKSPACE_SCROLL_CPU || 1);
+    if (rate !== 1) await cdp.send('Emulation.setCPUThrottlingRate', {rate});
     const before = await counters();
     const result = await editor.evaluate(measure);
     const after = await counters();
     result.layouts = after.LayoutCount - before.LayoutCount;
     result.layoutMs = Math.round((after.LayoutDuration - before.LayoutDuration) * 1000);
+    if (rate !== 1) {
+      await cdp.send('Emulation.setCPUThrottlingRate', {rate:1});
+      result.rate = rate;
+    }
     await cdp.detach();
-    console.log(rich ? 'Rich table measurements' : 'Table measurements', JSON.stringify({ root, count, openMs, ...result }));
+    console.log(rate !== 1 ? 'Throttled measurements' : rich ? 'Rich table measurements' : 'Table measurements', JSON.stringify({ root, count, openMs, ...result }));
     if (path.resolve(root) === path.resolve(__dirname, '..')) {
       assert.ok(result.previews > 0);
       assert.ok(result.cells < 1000);
