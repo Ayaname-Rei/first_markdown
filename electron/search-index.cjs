@@ -142,11 +142,18 @@ function searchIndex(filename, budget = MAX_BYTES) {
       const table = store();
       if (table) {
         const records = table.lookup(keys);
-        if (!records.size && !pending.size) return { excluded, reused, unavailable };
+        // Capture just this IPC batch before yielding to stat calls. A timer
+        // or stats() can flush and empty pending between two groups of 12.
+        // Freshness is still checked against each current file below.
+        if (pending.size) for (const key of keys) {
+          const staged = pending.get(key);
+          if (staged) records.set(key, staged);
+        }
+        if (!records.size) return { excluded, reused, unavailable };
         for (let i = 0; i < paths.length && generation === epoch; i += 12) {
           await Promise.all(paths.slice(i, i + 12).map(async (note, j) => {
             const key = keys[i + j];
-            const row = pending.get(key) || records.get(key);
+            const row = records.get(key);
             if (!row || !row.bits.length || possible(row.bits, lower)) return;
             // Verify identity and freshness even across restarts or missed notifications.
             try {
@@ -159,7 +166,8 @@ function searchIndex(filename, budget = MAX_BYTES) {
         }
       }
     } catch { fail(); }
-    return { excluded: generation === epoch ? excluded : [], reused, unavailable };
+    if (generation !== epoch) return { excluded: [], reused: 0, unavailable };
+    return { excluded, reused, unavailable };
   }
   return {
     writer, filter, close,

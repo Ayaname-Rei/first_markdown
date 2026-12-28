@@ -198,3 +198,23 @@ test('one filter batch combines stored and staged signatures and a clear drops b
   assert.deepEqual((await index.filter(root, files, '山野')).excluded, []);
   assert.equal(index.stats().count, 0);
 });
+
+test('flushing pending search signatures between stat batches retains every candidate', async t => {
+  const { root, index } = await setup(t);
+  const names = Array.from({ length: 26 }, (_, i) => '记录-' + i + '.md');
+  for (const name of names) {
+    await fs.writeFile(path.join(root, name), name === names[24] ? '山野' : '春雨');
+    await readDocument(root, name, index.writer());
+  }
+  // The first 12 stat calls yield. Flush to SQLite before the next batch.
+  const checking = index.filter(root, names, '山野');
+  assert.equal(index.stats().count, names.length);
+  const result = await checking;
+  assert.equal(result.reused, 25);
+  assert.deepEqual(new Set(result.excluded), new Set(names.filter(name => name !== names[24])));
+  const clearing = index.filter(root, names, '山野');
+  await index.clear();
+  const invalidated = await clearing;
+  assert.deepEqual(invalidated.excluded, []);
+  assert.equal(invalidated.reused, 0);
+});
