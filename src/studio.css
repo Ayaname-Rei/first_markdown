@@ -39,7 +39,6 @@
 .graph-map { position: relative; contain: strict; min-height: 0; overflow: clip; cursor: grab; touch-action: none; user-select: none; background: var(--paper) radial-gradient(var(--line-strong) .75px, transparent .8px) 0 0 / 18px 18px; }
 .graph-pan { position: absolute; inset: 0; will-change: transform; contain: layout style; }
 .graph-pan > svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.graph-map[data-dragging] .graph-pan { pointer-events: none; }
 .graph-result {
   position: absolute; top: 12px; left: 12px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line);
   color: var(--muted); background: var(--paper); pointer-events: none; font-size: 12px;
@@ -64,9 +63,10 @@
 .graph-point text { fill: var(--ink); font: 500 14px var(--font-ui); stroke: var(--paper); stroke-width: 5px; paint-order: stroke; stroke-linejoin: round; }
 .graph-point.selected text { fill: var(--accent); font-weight: 700; font-size: 16px; }
 .graph-zoom { gap: 3px; padding: 3px; background: var(--paper-raised); border-radius: 8px; border: 1px solid var(--line); }
-.graph-zoom span { min-width: 45px; text-align: center; font-size: 12px; }
+.graph-zoom .graph-percent { min-width: 45px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.graph-zoom button:disabled { opacity: .45; cursor: default; }
 .graph-zoom button, .graph-bar > button { justify-content: center; width: 27px; height: 27px; border-radius: 5px; }
-.graph-zoom button:hover, .graph-bar > button:hover { background: var(--accent-soft); color: var(--accent); }
+.graph-zoom button:enabled:hover, .graph-bar > button:hover { background: var(--accent-soft); color: var(--accent); }
 .graph-bar > .focus-links { width: auto; flex-shrink: 0; gap: 5px; padding: 0 9px; height: 34px; border: 1px solid var(--line); border-radius: 8px; }
 .graph-bar > .focus-links[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 @media (max-width: 1100px) {
@@ -264,6 +264,10 @@
 }
 .cell-excerpt > span { display: flex; align-items: center; justify-content: space-between; }
 .cell-excerpt b { color: var(--accent); font-weight: 550; }
+.cell-excerpt .cell-origin {
+  margin-top: 3px; padding-top: 5px; border-top: 1px solid var(--line);
+  color: var(--muted); font-variant-numeric: tabular-nums;
+}
 .cell-excerpt output {
   min-width: 0; color: var(--ink); white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; line-height: 1.5; font-size: 13px;
@@ -282,6 +286,7 @@
 .editor-content .scroll-host table { margin: 0; font-size: inherit; }
 /* Own the top and left border inside each cell. Collapsed outer borders
    can leave a fractional pixel with no hit target between scroll groups. */
+.scroll-host > .scroll-group { contain: strict; }
 .editor-content .scroll-group table { border-collapse: separate; border-spacing: 0; height: 100%; }
 .editor-content .scroll-group td {
   border-right-width: 0; border-bottom-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

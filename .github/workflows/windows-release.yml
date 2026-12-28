@@ -181,6 +181,7 @@ jobs:
           INKSPACE_TABLE_ROWS=50000 node scripts/table-scroll.cjs . previous | tee 50k.jsonl
           node scripts/table-memory.cjs previous . | tee memory.jsonl
           node scripts/table-overlap.cjs previous . | tee overlap.jsonl
+          node scripts/table-edit.mjs previous . | tee edits.jsonl
           INKSPACE_TABLE_ROWS=50000 INKSPACE_SCROLL_CPU=3 node scripts/table-scroll.cjs previous . . previous | tee throttled.jsonl
       - name: Compare first opens before merging
         if: github.event_name == 'workflow_dispatch'
@@ -198,6 +199,7 @@ jobs:
             50k.jsonl
             memory.jsonl
             overlap.jsonl
+            edits.jsonl
             throttled.jsonl
             before.json
             after.json

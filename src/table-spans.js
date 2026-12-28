@@ -1,7 +1,7 @@
 import { DOMSerializer } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { Decoration } from '@tiptap/pm/view';
-import { rowSlots } from './block-index.js';
+import { resolveSpan, rowSlots } from './block-index.js';
 
 // Clip the DOM only. ProseMirror, clipboard and Markdown serialization
 // always see the actual rowspan, including while a gap moves past a cell.
@@ -48,8 +48,9 @@ export function spanDecorations(items, block) {
     const end = gaps[i]?.[0] ?? info.count;
     for (const span of info.carry.get(end) || []) {
       if (span.origin < start) continue;
-      const at = pos + 1 + span.offset;
-      items.push(Decoration.node(at, at + span.cell.nodeSize, {}, { visibleRows: end - span.origin }));
+      const { cell, offset } = resolveSpan(block, span);
+      const at = pos + 1 + offset;
+      items.push(Decoration.node(at, at + cell.nodeSize, {}, { visibleRows: end - span.origin }));
     }
     if (info.carry.has(start)) {
       for (const slot of rowSlots(block, start)) {

@@ -69,11 +69,60 @@ async function measure(root, folder, profile) {
       return {dragMs, taskMs: Math.round((after.TaskDuration - before.TaskDuration) * 1000),
         layouts: after.LayoutCount - before.LayoutCount, p95: gaps[Math.ceil(gaps.length * .95) - 1], slow: gaps.filter(ms => ms > 50).length};
     }
+    // No per-step RAF wait. Measure drawing commands separately from the
+    // scheduled drag above, including input coalescing and final position.
+    async function continuousDrag() {
+      const map = graph.locator('.graph-map');
+      const box = await map.boundingBox();
+      const x = box.x + 9, y = box.y + 9;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await map.evaluate(map => {
+        const pan = map.querySelector('.graph-pan');
+        const times = [], frames = [];
+        let input, frame, pending;
+        const receive = e => { input = e.timeStamp; };
+        const events = ['pointerrawupdate', 'pointermove'];
+        for (const type of events) map.addEventListener(type, receive, true);
+        const observer = new MutationObserver(() => {
+          if (input == null) return;
+          times.push(performance.now() - input);
+          pending = input;
+          if (!frame) frame = requestAnimationFrame(() => {
+            frames.push(performance.now() - pending);
+            frame = null;
+          });
+        });
+        observer.observe(pan, { attributeFilter:['style'] });
+        window.finishDrag = () => {
+          observer.disconnect();
+          for (const type of events) map.removeEventListener(type, receive, true);
+          delete window.finishDrag;
+          const percentile = (a, p) => Math.round(100 * a.sort((x,y) => x-y)[Math.ceil(a.length*p)-1])/100;
+          return { samples:times.length, frames:frames.length, medianMs:percentile(times,.5),
+            p95Ms:percentile(times,.95), frameP95Ms:percentile(frames,.95) };
+        };
+      });
+      const began = performance.now();
+      await page.mouse.move(x + 126, y + 72, {steps:36});
+      await page.mouse.up();
+      const elapsedMs = Math.round(performance.now() - began);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const result = await page.evaluate(() => window.finishDrag());
+      assert.ok(result.samples && result.frames);
+      await page.mouse.move(x + 148, y + 105);
+      const final = await svg.boundingBox();
+      assert.ok(Math.abs(final.x - box.x - 126) < 1 && Math.abs(final.y - box.y - 72) < 1);
+      await graph.getByRole('button', { name: '重置视图' }).click();
+      return { ...result, elapsedMs };
+    }
     const focused = await pan();
+    focused.continuous = await continuousDrag();
     await toggle.click();
     await svg.locator('.graph-context-lines').waitFor();
     const segments = await svg.locator('.graph-context-lines').evaluate(el => el.getAttribute('d').split('M').length - 1);
     const overview = await pan();
+    overview.continuous = await continuousDrag();
     await cdp.detach();
     await toggle.click();
     const point = svg.locator('.graph-point').nth(8);
@@ -113,6 +162,19 @@ async function measure(root, folder, profile) {
       await page.keyboard.press('=');
       await graph.getByText('125%', {exact:true}).waitFor();
       await page.keyboard.press('-');
+      await graph.getByText('100%', {exact:true}).waitFor();
+      await page.keyboard.press('=');
+      await page.keyboard.press('End');
+      const centered = await svg.locator('.graph-point.selected .halo').boundingBox();
+      await page.keyboard.press('0');
+      await graph.getByText('100%', {exact:true}).waitFor();
+      const kept = await svg.locator('.graph-point.selected .halo').boundingBox();
+      for (const rect of [centered, kept]) {
+        assert.ok(Math.abs(rect.x + rect.width / 2 - center.x - center.width / 2) < 1);
+        assert.ok(Math.abs(rect.y + rect.height / 2 - center.y - center.height / 2) < 1);
+      }
+      await graph.getByRole('button',{name:'放大图谱'}).click();
+      await graph.getByRole('button',{name:'还原图谱缩放'}).click();
       await graph.getByText('100%', {exact:true}).waitFor();
       await graph.getByLabel('搜索图谱').fill('观测站 72');
       await page.waitForFunction(() => document.querySelectorAll('.graph-point').length === 1);

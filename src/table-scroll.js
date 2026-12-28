@@ -97,7 +97,8 @@ function updatePlain(tr, cells) {
 // their layout, text nodes and paint positions, even on direction changes.
 function paintGroups(gap, range) {
   const { groups, start, end, width, node, columns, lineHeight } = gap;
-  const size = 10;
+  // Amortize layout on low-end CPUs. Bound every batch to 56 cells.
+  const size = Math.min(14, Math.floor(56 / columns));
   const pitch = lineHeight + rowPadding;
   const first = start + Math.floor((range.first - start) / size) * size;
   const last = Math.min(end, start + Math.ceil((range.last - start) / size) * size);
@@ -127,8 +128,10 @@ function paintGroups(gap, range) {
       row.dataset.row = i + j;
     }
     while (body.childElementCount > count) body.lastChild.remove();
-    layer.style.height = Math.ceil(pitch * count) + 1 + 'px';
-    layer.style.contain = 'strict';
+    if (layer.dataset.size !== String(count)) {
+      layer.style.height = Math.ceil(pitch * count) + 1 + 'px';
+      layer.dataset.size = count;
+    }
     layer.style.transform = 'translateY(' + (i - start) * pitch + 'px)';
     groups.set(i, layer);
     if (!layer.parentElement) gap.host.appendChild(layer);
@@ -177,7 +180,11 @@ export function tableScroll(editor, pane, sync) {
     // scroll. Give the browser one frame to deliver that event first.
     cancelAnimationFrame(gap.settleFrame);
     timer = setTimeout(() => {
-      if (gap) gap.settleFrame = requestAnimationFrame(() => settle());
+      // One frame can have started before the timeout on a busy CPU.
+      // Require a second frame with no scroll before rebuilding row views.
+      if (gap) gap.settleFrame = requestAnimationFrame(() => {
+        gap.settleFrame = requestAnimationFrame(() => settle());
+      });
     }, 125);
   }
 
@@ -294,6 +301,7 @@ export function tableScroll(editor, pane, sync) {
     const uniform = lines[end] - lines[start] === end - start;
     const host = document.createElement('td');
     host.className = 'scroll-host';
+    host.contentEditable = 'false';
     host.colSpan = info.columns;
     const layer = host.appendChild(document.createElement('div'));
     const preview = layer.appendChild(document.createElement('table'));

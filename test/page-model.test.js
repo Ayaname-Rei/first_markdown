@@ -83,7 +83,8 @@ test('the first paint bounds both ends without losing a partial interior page', 
     const blocks = json.content.slice(0, n);
     const pages = packBlocks(blocks);
     assert.ok(pages.every(p => p.content.length > 0 && p.content.length <= pageSize));
-    assert.equal(pages[0].content.length + pages[1].content.length + pages.at(-1).content.length, 24);
+    assert.equal(pages[0].content.length + pages[1].content.length, 12);
+    assert.equal(pages.at(-1).content.length, 2);
     assert.deepEqual(pages.flatMap(p => p.content), blocks);
   }
 });

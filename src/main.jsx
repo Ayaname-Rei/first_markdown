@@ -386,6 +386,7 @@ function App({ initialPreferences, startupError }) {
   const [source, setSource] = useState(null);
   const [syncScroll, setSyncScroll] = useState(true);
   const following = useRef(new WeakMap());
+  const headingCache = useRef(new WeakMap());
   const nextFind = useRef(null);
   const pendingHeading = useRef(null);
   const [findRequest, setFindRequest] = useState(null);
@@ -428,9 +429,12 @@ function App({ initialPreferences, startupError }) {
   // The deferred snapshot is optional. React may keep the previous render
   // after closing a file. Let it release the body, including unsaved edits
   // that were flushed just before switching back to the home screen.
-  const snapshot = useMemo(() => activeDocument && new WeakRef(activeDocument), [activeDocument]);
+  // A first open has no previous text to defer. Schedule a background
+  // render only for in-session changes that actually use deferred text.
+  const snapshot = useMemo(() => activeDocument?.dirty && !activeDocument.large
+    ? new WeakRef(activeDocument) : null, [activeDocument]);
   const deferredDocument = useDeferredValue(snapshot)?.deref();
-  const deferredMarkdown = deferredDocument?.session === activeDocument?.session && !activeDocument?.large
+  const deferredMarkdown = snapshot && deferredDocument?.session === activeDocument.session
     ? deferredDocument?.content || '' : activeMarkdown;
   const activeView = effectiveDocumentView(activeDocument, preferences);
   const sourceMode = mode === 'edit' || mode === 'split';
@@ -600,7 +604,12 @@ function App({ initialPreferences, startupError }) {
   }, [editor, mode, paged]);
 
   useLayoutEffect(() => {
-    if (mode === 'live' && editor) return watchBlocks(editor, contentRef.current);
+    if (mode !== 'live' || !editor) return;
+    const stop = watchBlocks(editor, contentRef.current);
+    return () => {
+      headingCache.current.delete(editor);
+      stop?.();
+    };
   }, [editor, mode]);
 
   captureRef.current = () => {
@@ -697,8 +706,21 @@ function App({ initialPreferences, startupError }) {
     if (fromSource) return;
     if (viewport !== contentRef.current && !viewport.matches('.mode-split .markdown-preview')) return;
     if (sourceMode && viewport === contentRef.current) return;
-    const surface = viewport.querySelector('.markdown-preview, .editor-pane:not([hidden]) .editor-content') || viewport;
-    const list = surface.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    // Only cache the non-paged live outline. An empty preview may populate
+    // asynchronously. Let each new document or block window invalidate it.
+    const layout = mode === 'live' && editor && blockLayout(editor);
+    const cacheable = layout?.blocks?.length && !pageController(editor.view.dom);
+    const cached = cacheable && headingCache.current.get(editor);
+    let list;
+    if (cached && cached.layout === layout && cached.doc === editor.state.doc &&
+        cached.list.every(el => el.isConnected)) {
+      list = cached.list;
+    } else {
+      const surface = cacheable ? editor.view.dom :
+        viewport.querySelector('.markdown-preview, .editor-pane:not([hidden]) .editor-content') || viewport;
+      list = Array.from(surface.querySelectorAll('h1,h2,h3,h4,h5,h6'));
+      if (cacheable) headingCache.current.set(editor, { layout, doc: editor.state.doc, list });
+    }
     if (!list.length) return;
     const top = viewport.getBoundingClientRect().top + 48;
     let index = 0;

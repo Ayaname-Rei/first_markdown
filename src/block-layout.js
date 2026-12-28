@@ -2,7 +2,7 @@ import { Extension } from '@tiptap/core';
 import TaskItem from '@tiptap/extension-task-item';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import { blockIndex, findBlocks, hiddenParts, partAt, positionFor } from './block-index.js';
+import { blockIndex, findBlocks, hiddenParts, partAt, positionFor, reuseTableIndex } from './block-index.js';
 import { codePainter, scrollSyntax } from './code-paint.js';
 import { initialPages, pageController } from './virtual-pages.js';
 import { lineHeightForGap, rowAtHeight, rowPadding, tableLines } from './table-metrics.js';
@@ -159,8 +159,9 @@ function layout(doc, selection, blocks, columns = 44, previous) {
     if (!old || old.node !== block.node || old.pos !== block.pos || old.center !== center
       || old.gaps.length !== gaps.length || gaps.some(([a,b], j) => old.gaps[j][0] !== a || old.gaps[j][1] !== b)) changed = true;
     if (block.info.type === 'table') {
-      const lines = old?.node === block.node && previous.columns === columns
-        ? old.lines : tableLines(block.node, columns, block.info.columns);
+      const sameWidth = previous?.columns === columns && old?.info.columns === block.info.columns;
+      const lines = sameWidth && old.node === block.node ? old.lines :
+        tableLines(block.node, columns, block.info.columns, sameWidth ? old : null);
       return { ...block, center, gaps, lines };
     }
     return { ...block, center, gaps };
@@ -242,7 +243,12 @@ export const BlockLayout = Extension.create({
           if (!action && !tr.docChanged && (!tr.selectionSet || !previous.blocks.length)) return previous;
           let blocks = previous.blocks;
           if (tr.docChanged) {
-            const centers = new Map(blocks.map((b) => [tr.mapping.map(b.pos), b.center]));
+            const centers = new Map();
+            for (const block of blocks) {
+              const pos = tr.mapping.map(block.pos);
+              centers.set(pos, block.center);
+              if (block.lines) reuseTableIndex(tr.doc.nodeAt(pos), block);
+            }
             blocks = findBlocks(tr.doc).map((b) => ({ ...b, center: centers.get(b.pos) }));
           }
           if (action) blocks = blocks.map((b) => ({ ...b, center: action.shifts.get(b.pos) ?? b.center }));
@@ -297,6 +303,19 @@ export function jumpInBlock(editor, block, number, column) {
   pane.scrollTop += cursor.top - box.top - box.height * .32;
 }
 
+// A large table still has one ProseMirror shell per row. Query the mounted
+// gaps once per layout, not on every wheel tick before reaching the gap.
+// Page changes can mount different blocks without changing the layout.
+const mountedGaps = new WeakMap();
+function gapElements(view, state) {
+  const cached = mountedGaps.get(view);
+  if (cached?.layout === state && !pageController(view.dom) &&
+      cached.elements.every(el => el.isConnected)) return cached.elements;
+  const elements = Array.from(view.dom.querySelectorAll('.block-gap'));
+  mountedGaps.set(view, { layout: state, elements });
+  return elements;
+}
+
 export function syncBlocks(editor, pane, scrolling = false, pin) {
   const state = blockLayout(editor);
   if (!state?.blocks.length || editor.view.composing) return;
@@ -311,7 +330,7 @@ export function syncBlocks(editor, pane, scrolling = false, pin) {
   }
   const shifts = new Map();
   let target;
-  for (const gap of view.dom.querySelectorAll('.block-gap')) {
+  for (const gap of gapElements(view, state)) {
     const rect = gap.getBoundingClientRect();
     if (!rect.height || rect.bottom < bounds.top - 440 || rect.top > bounds.bottom + 440) continue;
     const { start, end, block } = gap.dataset;
@@ -362,6 +381,7 @@ export function watchBlocks(editor, pane) {
   return () => {
     resize.disconnect();
     preview.destroy();
+    mountedGaps.delete(view);
     tableWindows.delete(view);
   };
 }

@@ -50,7 +50,8 @@ export function BlockJump({ editor }) {
   const total = info.count.toLocaleString('zh-CN');
   const target = info.heights ? name + '序号' : info.type === 'table' ? '表格行号' : info.lines ? '代码行号' : '段内字符位置';
   const table = info.type === 'table';
-  const targetCell = table && valid && open ? tableCellAt(block, +draft - 1, column).cell : null;
+  const slot = table && valid && open ? tableCellAt(block, +draft - 1, column) : null;
+  const targetCell = slot?.cell;
   const span = targetCell?.attrs;
   const merged = span && (span.colspan > 1 || span.rowspan > 1);
   const excerpt = cellExcerpt(targetCell);
@@ -70,7 +71,8 @@ export function BlockJump({ editor }) {
     const pane = view.dom.closest('.document-content');
     if (pane && blocks.some(b => b.info.type === 'table')) {
       const box = pane.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const y = box.top + box.height / 2;
+      const hit = document.elementFromPoint(box.left + box.width / 2, y);
       const row = hit?.closest('.window-table tr');
       if (row && !row.classList.contains('folded-row')) {
         const visible = blocks.findIndex(b => b.info.type === 'table' && view.nodeDOM(b.pos)?.contains(row));
@@ -84,7 +86,16 @@ export function BlockJump({ editor }) {
             const ownIndex = cell ? [...row.cells].filter(c => !c.hasAttribute('data-continuation')).indexOf(cell) : 0;
             setColumn(cell?.hasAttribute('data-continuation') ? Number(cell.dataset.continuation)
               : tableColumn(blocks[visible], index, ownIndex));
-            setDraft(String(index + 1));
+            // The hit belongs to the first row of a rowspan. Keep its
+            // logical column, but start the picker on the row in view.
+            let physical = row;
+            if (cell?.rowSpan > 1) {
+              while (physical.getBoundingClientRect().bottom <= y &&
+                physical.nextElementSibling?.matches('tr:not(.folded-row)')) {
+                physical = physical.nextElementSibling;
+              }
+            }
+            setDraft(String(Number(physical.dataset.row ?? physical.rowIndex) + 1));
             return;
           }
         }
@@ -122,6 +133,9 @@ export function BlockJump({ editor }) {
       {table && <div className="cell-excerpt">
         <span>内容预览{merged && <b>合并 · {span.rowspan} 行 × {span.colspan} 列</b>}</span>
         <output aria-label="单元格内容预览" title={excerpt}>{excerpt || '输入有效行号查看内容'}</output>
+        {merged && <span className="cell-origin" aria-live="polite">
+          合并起点 · 第 {slot.origin + 1} 行 · 第 {slot.column + 1} 列
+        </span>}
       </div>}
       {table && <div className="table-shortcuts" role="group" aria-label="按所选列快速定位">
         <button type="button" onClick={() => go(1)}>表头</button>

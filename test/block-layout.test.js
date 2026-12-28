@@ -5,7 +5,7 @@ import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
-import { blockIndex, findBlocks, hiddenParts, partAt, positionFor, safeBoundary, tableCellAt, tableColumn } from '../src/block-index.js';
+import { blockIndex, findBlocks, hiddenParts, partAt, positionFor, reuseTableIndex, safeBoundary, tableCellAt, tableColumn } from '../src/block-index.js';
 import { packBlocks } from '../src/page-model.js';
 import { LongDocument, LayoutPage } from '../src/virtual-pages.js';
 import { NoteTable, richSnapshot } from '../src/rich-markdown.js';
@@ -184,4 +184,64 @@ test('wide pipe tables do not allocate a grid or a span index', () => {
   assert.equal(info.carry, undefined);
   assert.equal(info.boundaries, undefined);
   assert.equal(tableCellAt({node:table, info}, 20500, 15).index, 15);
+});
+
+test('text edits reuse span topology without stale owners, shifted positions or mutated history', () => {
+  const cell = (s, attrs) => schema.nodes.tableCell.create(attrs, schema.nodes.paragraph.create(null, schema.text(s)));
+  const row = (...cells) => schema.nodes.tableRow.create(null, cells);
+  const rows = Array.from({length:200}, (_,i) => i%2
+    ? row(cell('左'),cell('右'))
+    : row(cell('测站'),cell('跨行'+i,{rowspan:2,colspan:2}),cell('状态')));
+  const old = schema.nodes.table.create(null, rows);
+  const before = { node:old, info:blockIndex(old) };
+  const starts = before.info.starts.slice();
+  const node = old.copy(old.content.replaceChild(2, row(cell('测站编辑'), cell('改写合并内容',{rowspan:2,colspan:2}), cell('状态')))
+    .replaceChild(5,row(cell('短'),cell('更长的文字'))));
+  reuseTableIndex(node,before);
+  const after = {node,info:blockIndex(node)};
+  assert.equal(before.info.carry, after.info.carry);
+  assert.equal(before.info.boundaries, after.info.boundaries);
+  assert.equal(tableCellAt(after,3,2).cell.textContent,'改写合并内容');
+  assert.equal(tableCellAt(before,3,2).cell.textContent,'跨行2');
+  assert.deepEqual(before.info.starts, starts);
+  const rebuilt = schema.nodeFromJSON(node.toJSON());
+  const full = {node:rebuilt,info:blockIndex(rebuilt)};
+  assert.deepEqual(after.info.starts, full.info.starts);
+  for (let r=0; r<200; r++) for (let c=0; c<4; c++) {
+    const slot = tableCellAt(after,r,c);
+    assert.equal(node.nodeAt(slot.offset),slot.cell);
+    assert.equal(slot.offset,tableCellAt(full,r,c).offset);
+  }
+});
+
+test('structure edits invalidate the span cache, including a same-size colspan change', () => {
+  const cells = [1,2].map(colspan => schema.nodes.tableCell.createAndFill({colspan}));
+  const rows = Array(180).fill(schema.nodes.tableRow.create(null,[cells[0],cells[0]]));
+  const node = schema.nodes.table.create(null,rows);
+  const original = {node,info:blockIndex(node)};
+  const next = schema.nodes.table.create(null,Array(180).fill(schema.nodes.tableRow.create(null,cells)));
+  reuseTableIndex(next,original);
+  assert.equal(blockIndex(next).columns,3);
+  assert.equal(blockIndex(next).merged,true);
+  const removed = schema.nodes.table.create(null,rows.slice(0,50));
+  reuseTableIndex(removed,original);
+  assert.equal(blockIndex(removed),undefined);
+});
+
+test('incremental line heights match full layout after edits, insertion, deletion and undo', () => {
+  const source = parse('| A | B |\n| --- | --- |\n| 正文 | 第一行<br>第二行 |\n| 1 | **一行** |\n| 2 | 长文字测试折行'.padEnd(98,'甲')+' |').firstChild;
+  const make = rows => schema.nodes.table.create(null,rows);
+  const [head,multi,single,wrapped] = source.content.content;
+  const rows = [head,...Array(300).fill(single),multi,wrapped];
+  let old = make(rows);
+  let lines = tableLines(old,16);
+  for (const nextRows of [rows.with(5,wrapped).with(80,multi), rows.toSpliced(4,0,multi,wrapped),
+    rows.toSpliced(0,3), rows.toSpliced(-3), rows]) {
+    const node = make(nextRows);
+    const next = tableLines(node,16,2,{node:old,lines});
+    assert.deepEqual(next,tableLines(node,16));
+    assert.deepEqual(lines,tableLines(old,16));
+    old = node;
+    lines = next;
+  }
 });

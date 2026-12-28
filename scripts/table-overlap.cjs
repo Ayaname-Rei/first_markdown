@@ -93,6 +93,15 @@ async function run(root, direct = false) {
     assert.equal(result.stable, 3);
     if (process.env.INKSPACE_TEST_SCREENSHOTS) await page.screenshot({
       path:path.join(process.env.INKSPACE_TEST_SCREENSHOTS,'spanning-cells.png')});
+    const centerRow = await editor.evaluate(el => {
+      const box = el.closest('.document-content').getBoundingClientRect();
+      const table = el.querySelector('table').getBoundingClientRect();
+      const physical = document.elementFromPoint(table.left + table.width * .9, box.top + box.height / 2).closest('tr');
+      return String(physical.rowIndex + 1);
+    });
+    await click('块内定位');
+    assert.equal(await page.getByLabel('表格行号').inputValue(), centerRow);
+    await click('关闭块内定位');
     const carry = editor.locator('td[data-continuation="2"]').first();
     const origin = Number(await carry.getAttribute('data-owner'));
     await carry.evaluate(el => el.click());
@@ -104,6 +113,9 @@ async function run(root, direct = false) {
     await col.selectOption('3');
     const text = page.getByLabel('单元格内容预览');
     assert.equal(await text.innerText(),'区域900');
+    await page.getByText('合并起点 · 第 902 行 · 第 3 列', {exact:true}).waitFor();
+    if (process.env.INKSPACE_TEST_SCREENSHOTS) await page.screenshot({
+      path:path.join(process.env.INKSPACE_TEST_SCREENSHOTS,'merged-origin.png')});
     await col.selectOption('0');
     assert.equal(await text.innerText(),'站点1198');
     await col.selectOption('4');

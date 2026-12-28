@@ -32,11 +32,26 @@ function estimatedLines(cell, width) {
   return lines;
 }
 
-export function tableLines(table, columns, count = table.firstChild.childCount) {
+// New transactions share immutable row nodes. Preserve heights for
+// unchanged rows, including a shifted suffix after row insertion/deletion.
+// The caller invalidates the previous layout when column widths change.
+export function tableLines(table, columns, count = table.firstChild.childCount, previous) {
   const width = Math.max(6.5, columns / .9 / count - 1.35);
   const prefix = new Uint32Array(table.childCount + 1);
-  for (let i = 0; i < table.childCount; i++) {
-    const row = table.child(i);
+  const old = previous?.node.content.content;
+  const rows = table.content.content;
+  let start = 0, end = rows.length;
+  if (old) {
+    while (start < end && rows[start] === old[start]) start++;
+    while (end > start && rows[end - 1] === old[old.length - rows.length + end - 1]) end--;
+    prefix.set(previous.lines.subarray(0, start + 1));
+  }
+  for (let i = start; i < end; i++) {
+    const row = rows[i];
+    if (old?.[i] === row) {
+      prefix[i + 1] = prefix[i] + previous.lines[i + 1] - previous.lines[i];
+      continue;
+    }
     let height = 1;
     for (let j = 0; j < row.childCount; j++) {
       const cell = row.child(j);
@@ -45,6 +60,12 @@ export function tableLines(table, columns, count = table.firstChild.childCount) 
       height = Math.max(height, Math.ceil(estimatedLines(cell, width * cell.attrs.colspan) / cell.attrs.rowspan));
     }
     prefix[i + 1] = prefix[i] + height;
+  }
+  if (end < rows.length) {
+    const offset = old.length - rows.length;
+    const delta = prefix[end] - previous.lines[end + offset];
+    if (!delta) prefix.set(previous.lines.subarray(end + offset + 1), end + 1);
+    else for (let i = end + 1; i <= rows.length; i++) prefix[i] = previous.lines[i + offset] + delta;
   }
   return prefix;
 }

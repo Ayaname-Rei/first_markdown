@@ -22,11 +22,13 @@ export function packBlocks(content) {
   // The opening view includes two leading pages and the final page for
   // keyboard navigation. Keep these small even when the note is very long.
   // Interior pages still amortize scroll updates across full-sized groups.
-  const edge = pageSize / 4;
+  // The end is initially only an anchor for Ctrl+End. After a jump the
+  // selection and viewport bring the preceding pages into the live set.
+  const edge = 6, tail = 2;
   const size = content.length < 2 * pageThreshold ? pageSize / 2 : pageSize;
   for (let i = 0; i < content.length;) {
     const remaining = content.length - i;
-    const count = i < 2 * edge || remaining <= edge ? edge : Math.min(size, remaining - edge);
+    const count = i < 2 * edge ? edge : remaining <= tail ? remaining : Math.min(size, remaining - tail);
     pages.push({ type: pageType, content: content.slice(i, i + count) });
     i += count;
   }

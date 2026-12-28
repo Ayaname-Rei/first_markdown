@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { ArrowDownLeft, ArrowUpRight, CornerDownRight, FileText, Focus, Link2, Maximize2,
   Minus, Network, Pause, Play, Plus, RotateCcw, Search, Unlink, Workflow } from 'lucide-react';
 import { fileStem } from './ui-utils';
@@ -79,6 +79,43 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
     if (layer.current) layer.current.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
   }
   const drag = useRef(null);
+  useEffect(() => () => {
+    drag.current?.abort();
+    drag.current = null;
+  }, []);
+  function startDrag(event) {
+    if (event.button || drag.current || event.target.closest('.graph-point')) return;
+    const map = event.currentTarget;
+    const id = event.pointerId;
+    const x = pan.current.x - event.clientX;
+    const y = pan.current.y - event.clientY;
+    const controller = new AbortController();
+    const options = { passive: true, signal: controller.signal };
+    map.setPointerCapture(id);
+    drag.current = controller;
+    // Raw events can arrive before the frame-aligned pointermove. Write
+    // the transform immediately, without a React update or a second frame.
+    let latest = -Infinity;
+    function move(e) {
+      if (e.pointerId !== id || e.timeStamp < latest) return;
+      latest = e.timeStamp;
+      const left = x + e.clientX, top = y + e.clientY;
+      if (left !== pan.current.x || top !== pan.current.y) moveTo(left, top);
+    }
+    function finish(e) {
+      if (e.type !== 'blur' && e.pointerId !== id) return;
+      if (e.type === 'pointerup') move(e);
+      controller.abort();
+      drag.current = null;
+      if (map.hasPointerCapture(id)) map.releasePointerCapture(id);
+    }
+    // Some devices only emit pointermove. Ignore duplicate coordinates
+    // and stale coalesced samples when both event streams are available.
+    map.addEventListener('pointerrawupdate', move, options);
+    map.addEventListener('pointermove', move, options);
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) map.addEventListener(name, finish, options);
+    window.addEventListener('blur', finish, options);
+  }
   const center = local ? selected : active;
   const draw = useMemo(createLayout, []);
   const { points, lines, dense, total } = useMemo(() => {
@@ -110,7 +147,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
   function focus(path) { setTerm(''); setSelected(path); setLocal(true); setIsolates(true); reset(); }
   function scale(ratio, event) {
     if (drag.current) return;
-    const next = Math.min(3, Math.max(.55, zoom * ratio));
+    const next = Math.min(3, Math.max(.55, Math.round(zoom * ratio * 1e6) / 1e6));
     if (next === zoom) return;
     const rect = event?.currentTarget.getBoundingClientRect();
     const x = rect ? event.clientX - rect.left - rect.width / 2 : 0;
@@ -127,10 +164,10 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
         <button className={local ? 'active' : ''} disabled={!chosen} onClick={() => focus(selected)}>局部关系</button>
       </div>
       <div className="graph-zoom">
-        <button onClick={() => scale(.8)} aria-label="缩小图谱"><Minus size={15} /></button>
-        <span>{Math.round(zoom * 100)}%</span>
-        <button onClick={() => scale(1.25)} aria-label="放大图谱"><Plus size={15} /></button>
-        <button onClick={reset} aria-label="重置视图"><Maximize2 size={15} /></button>
+        <button disabled={zoom <= .55} onClick={() => scale(.8)} aria-label="缩小图谱" title="缩小 (−)"><Minus size={15} /></button>
+        <button className="graph-percent" onClick={() => scale(1 / zoom)} aria-label="还原图谱缩放" title="恢复 100%，保留中心位置 (0)">{Math.round(zoom * 100)}%</button>
+        <button disabled={zoom >= 3} onClick={() => scale(1.25)} aria-label="放大图谱" title="放大 (+)"><Plus size={15} /></button>
+        <button onClick={reset} aria-label="重置视图" title="重置缩放与位置 (Home)"><Maximize2 size={15} /></button>
       </div>
       <button className="focus-links" type="button" aria-pressed={focused}
         disabled={!selectedPoint} aria-label="聚焦选中页面的连线"
@@ -142,10 +179,16 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
       <button aria-label="刷新图谱" title="重新读取工作区" onClick={onRefresh}><RotateCcw size={16} /></button>
     </div>
     <div className="graph-content">
-      <div className="graph-map" tabIndex={0} role="group" aria-label="图谱画布，方向键平移，加减键缩放，Home 重置"
+      <div className="graph-map" tabIndex={0} role="group" aria-label="图谱画布，方向键平移，加减键缩放，0 恢复原始比例，End 居中选中页面，Home 重置"
         onWheel={e => e.deltaY && scale(e.deltaY < 0 ? 1.12 : 1 / 1.12, e)}
         onKeyDown={e => {
-          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.ctrlKey || e.metaKey || e.altKey || drag.current) return;
+          if (e.key === '0' || e.key === 'End') {
+            e.preventDefault();
+            if (e.key === '0') scale(1 / zoom);
+            else centerSelected();
+            return;
+          }
           if (['+', '=', '-'].includes(e.key)) {
             e.preventDefault();
             scale(e.key === '-' ? .8 : 1.25);
@@ -157,21 +200,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
           if (offset) moveTo(pan.current.x + offset[0], pan.current.y + offset[1]);
           else reset();
         }}
-        onPointerDown={e => {
-          if (e.button || drag.current || e.target.closest('.graph-point')) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          e.currentTarget.dataset.dragging = '';
-          drag.current = { id: e.pointerId, ...pan.current, left: e.clientX, top: e.clientY };
-        }}
-        onPointerMove={e => {
-          const d = drag.current;
-          if (d?.id === e.pointerId) moveTo(d.x + e.clientX - d.left, d.y + e.clientY - d.top);
-        }}
-        onLostPointerCapture={e => {
-          if (drag.current?.id !== e.pointerId) return;
-          delete e.currentTarget.dataset.dragging;
-          drag.current = null;
-        }}>
+        onPointerDown={startDrag}>
         <div ref={layer} className="graph-pan">
           <svg viewBox={'0 0 ' + width + ' ' + height} aria-label="页面关系">
             <defs><marker id="edge-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
@@ -191,7 +220,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
                 return <g key={path} transform={'translate(' + x + ',' + y + ')'} tabIndex={0} role="button" aria-label={'选择节点 ' + path}
                   className={'graph-point ' + (path === selected ? 'selected' : !degree(node) ? 'alone' : near.has(path) ? 'connected' : '')}
                   onClick={() => { setSelected(path); if (local) reset(); }} onDoubleClick={() => onOpen(path)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(path); } }}>
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(path); if (local) reset(); } }}>
                   <title>{path}</title>
                   <circle r={r + 7} className="halo" /><circle r={dense && selected === path ? 14 : r} />
                   {label && <text textAnchor="middle" dominantBaseline="central" x={label.x} y={label.y}
@@ -209,7 +238,7 @@ export function KnowledgeGraph({ network, paused, onPause, active, onOpen, onClo
           <div className="graph-selected">
             <small>已选页面</small>
             <button type="button" disabled={!selectedPoint} onClick={centerSelected} aria-label="居中选中页面"
-              title="将选中页面移至画布中心，保留缩放比例"><Focus size={14} />居中</button>
+              title="将选中页面移至画布中心，保留缩放比例 (End)"><Focus size={14} />居中</button>
           </div>
           <h3>{fileStem(selected)}</h3><p>{selected}</p>
           {mutual && <div className="mutual-key"><i />双向引用</div>}

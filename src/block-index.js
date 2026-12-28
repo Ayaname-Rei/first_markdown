@@ -87,11 +87,11 @@ function build(node) {
       function advance() {
         while (open && k < open.length && open[k].column <= column) {
           const span = open[k++];
-          column += span.cell.attrs.colspan;
+          column += span.colspan;
           if (span.end > i + 1) (next ??= []).push(span);
         }
       }
-      let pos = offset + 1;
+      let cellIndex = 0;
       for (const cell of row.content.content) {
         const { colspan, rowspan } = cell.attrs;
         if (colspan > 1 || rowspan > 1) merged = true;
@@ -99,10 +99,10 @@ function build(node) {
         if (rowspan > 1) {
           const end = Math.min(node.childCount, i + rowspan);
           until = Math.max(until, end);
-          (next ??= []).push({ column, cell, offset: pos, origin: i, end });
+          (next ??= []).push({ column, colspan, cellIndex, origin: i, end });
         }
         column += colspan;
-        pos += cell.nodeSize;
+        cellIndex++;
       }
       if (open) advance();
       open = next;
@@ -148,6 +148,39 @@ function build(node) {
   }
   return { type, starts, lengths, lines: type === 'codeBlock' ? lines : null,
     count: type === 'codeBlock' ? lines.length : size, step: 2 };
+}
+
+// Spans store coordinates only. A text edit can change the owning cell,
+// its offset and every later offset without changing the merge topology.
+export function resolveSpan({ node, info }, span) {
+  const row = node.child(span.origin);
+  let offset = info.starts[span.origin] + 1;
+  for (let i = 0; i < span.cellIndex; i++) offset += row.child(i).nodeSize;
+  return { ...span, offset, cell: row.child(span.cellIndex) };
+}
+
+// Prime the normal weak index cache for a content-only transaction. Never
+// mutate a previous layout, since it can be restored verbatim by undo.
+export function reuseTableIndex(node, previous) {
+  const { node: old, info } = previous;
+  if (!node || node.type !== old.type || node.childCount !== old.childCount || indexes.has(node)) return;
+  const rows = node.content.content, before = old.content.content;
+  let delta = 0, starts = info.starts;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], original = before[i];
+    if (delta) {
+      if (starts === info.starts) starts = starts.slice();
+      starts[i] += delta;
+    }
+    if (row === original) continue;
+    if (row.childCount !== original.childCount) return;
+    for (let j = 0; j < row.childCount; j++) {
+      const a = row.child(j).attrs, b = original.child(j).attrs;
+      if (a.rowspan !== b.rowspan || a.colspan !== b.colspan) return;
+    }
+    delta += row.nodeSize - original.nodeSize;
+  }
+  indexes.set(node, starts === info.starts ? info : { ...info, starts });
 }
 
 export function blockIndex(node) {
@@ -222,8 +255,8 @@ export function rowSlots({ node, info }, index) {
   for (let i = 0; i <= row.childCount; i++) {
     while (spans && k < spans.length && spans[k].column <= column) {
       const span = spans[k++];
-      slots.push({ ...span, insert: offset });
-      column += span.cell.attrs.colspan;
+      slots.push({ ...resolveSpan({ node, info }, span), insert: offset });
+      column += span.colspan;
     }
     if (i === row.childCount) break;
     const cell = row.child(i);
