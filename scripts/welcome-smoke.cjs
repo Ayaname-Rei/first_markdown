@@ -84,6 +84,12 @@ async function run() {
     assert.ok(page.url().endsWith('/index.html'));
     const entry = await fs.readFile(path.join(__dirname, '..', 'dist', 'index.html'), 'utf8');
     assert.ok(!entry.includes('editor-runtime'));
+    const fonts = await page.evaluate(async () => {
+      const faces = await document.fonts.load('650 24px "Inkspace Wordmark"', 'Inkspace');
+      return { wordmark: faces.some(face => face.status === 'loaded'),
+        failed: [...document.fonts].filter(face => face.status === 'error').map(face => face.family) };
+    });
+    assert.deepEqual(fonts, { wordmark: true, failed: [] });
     assert.equal(await page.locator('.recent-vaults').count(), 0);
     await app.evaluate(({ dialog, BrowserWindow }, paths) => {
       BrowserWindow.getAllWindows()[0].setContentSize(980, 680);

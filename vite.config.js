@@ -21,6 +21,13 @@ async function prepareLandscape() {
 export default defineConfig({
   base: './',
   worker: { format: 'es' },
+  build: {
+    // The offline CSP only accepts same-origin fonts. Inlining tiny
+    // wordmark and fallback subsets as data URLs silently drops them.
+    assetsInlineLimit(file) {
+      if (/\.woff2?$/i.test(file)) return false;
+    },
+  },
   plugins: [
     react(),
     {
