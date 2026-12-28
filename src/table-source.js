@@ -17,7 +17,9 @@ export function tableHTML(node) {
 export function editHTMLTable(source, before, after) {
   if (before.childCount !== after.childCount || !before.sameMarkup(after) ||
       /<!--|<(?:script|style|table)\b/i.test(source.slice(1))) return;
-  const tags = source.matchAll(/<(\/?)(td|th)\b[^>]*>/gi);
+  // A literal ">" inside a quoted title or data attribute is not the
+  // end of the opening tag. Keep the complete attribute list verbatim.
+  const tags = source.matchAll(/<(\/?)(td|th)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi);
   let offset = 0, result = '';
   for (let i = 0; i < before.childCount; i++) {
     const a = before.child(i), b = after.child(i);

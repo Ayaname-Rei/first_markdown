@@ -11,7 +11,7 @@ const media = ['# 媒体记录', '', '| 编号 | 测点 | 图片 | 计算 |', '|
   '', '## 结束', ''].join('\r\n');
 const merged = ['# 跨行记录', '', '<table>', '<tr><th colspan="2">编号</th><th>温度</th><th>状态</th></tr>',
   ...Array.from({ length: 1500 }, (_, i) =>
-    '<tr><td rowspan="2">分组' + (i+1) + '</td><td>甲</td><td colspan="2">已复核</td></tr>\r\n' +
+    '<tr><td rowspan="2" title="水位 > 警戒线">分组' + (i+1) + '</td><td>甲</td><td colspan="2">已复核</td></tr>\r\n' +
     '<tr><td>乙</td><td>15</td><td>确认</td></tr>'), '</table>', '', '## 结束', ''].join('\r\n');
 
 async function run() {
@@ -128,8 +128,22 @@ async function run() {
         await page.keyboard.press('Control+z');
         assert.ok(await save() === original, 'exact undo of column alignment');
       }
+      if (spans) {
+        await page.keyboard.press('Home');
+        await page.keyboard.insertText('重开');
+        assert.ok(await save() === original.replace(expected, '重开' + expected));
+      }
       await click('源码');
       await page.locator('.cm-content').waitFor();
+      if (spans) {
+        await click('编辑');
+        await editor.locator('.window-table').first().waitFor();
+        await click('块内定位');
+        await input.fill('1201');
+        await column.selectOption('0');
+        await page.getByText('合并 · 2 行 × 1 列').waitFor();
+        assert.equal(await preview.innerText(), '重开' + expected);
+      }
     }
     assert.deepEqual(errors, []);
     console.log('Passed image, math, rowspan, colspan, logical jumps, exact save and undo.');
