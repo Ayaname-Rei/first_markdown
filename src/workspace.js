@@ -57,11 +57,12 @@ export function createCatalog(root, read) {
 
   // Walk only known parents during a refresh. Global operations explicitly
   // request all names, with at most four concurrent directory reads.
-  async function walk(wanted) {
+  async function walk(wanted, skipFailures = false) {
     const queue = [];
     function enqueue(children) {
       for (const { directory } of children || []) {
-        if (directory && (!wanted || wanted.has(directory))) queue.push(directory);
+        if (directory && (!wanted || wanted.has(directory)) &&
+            !(skipFailures && failures.has(directory))) queue.push(directory);
       }
     }
     enqueue(branches.get(''));
@@ -110,6 +111,18 @@ export function createCatalog(root, read) {
     async restore(wanted) {
       await walk(wanted);
       publish();
+    },
+    // An expansion can start while the replacement snapshot is being
+    // restored. Replay only missing paths reachable in the new tree. Failed
+    // folders still require an explicit retry, as in the existing tree.
+    async ensureExpanded(paths) {
+      if (closed) return;
+      for (const path of paths) {
+        if (branches.has(path) || inflight.has(path) || failures.has(path)) continue;
+        await walk(paths, true);
+        publish();
+        return;
+      }
     },
     all() {
       if (closed || snapshot.complete) return Promise.resolve(snapshot);

@@ -63,7 +63,8 @@ async function checkBands(el) {
   const box = pane.getBoundingClientRect();
   let seams = 0, previous;
   for (let y = Math.ceil(box.top + 8); y < box.bottom - 8; y++) {
-    const row = document.elementFromPoint(box.left + box.width / 2, y)?.closest('.scroll-group .scroll-row');
+    const cell = document.elementFromPoint(box.left + box.width / 2, y)?.closest('.scroll-group td');
+    const row = cell?.closest('.scroll-row');
     const index = Number(row?.dataset.row);
     if (!index || row.cells[0].textContent !== String(index) ||
         (previous && index !== previous && index !== previous + 1)) return false;

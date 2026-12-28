@@ -305,7 +305,9 @@
 .editor-content .scroll-host table { margin: 0; font-size: inherit; }
 /* Own the top and left border inside each cell. Collapsed outer borders
    can leave a fractional pixel with no hit target between scroll groups. */
-.scroll-host > .scroll-group { contain: strict; }
+/* At fractional band edges Chromium can hit a transparent tbody clipped
+   just beyond its last row. Let the adjacent band's cells receive that hit. */
+.scroll-host > .scroll-group { contain: strict; pointer-events: none; }
 /* Only plain bands have equal columns and known heights. Keep the real
    table elements for pointer hit testing, without invoking table layout
    across all rows in a band whenever one text node changes. */
@@ -318,7 +320,7 @@
    and paint without affecting the shared geometry of rich table rows. */
 .scroll-group .scroll-row { display: flex; flex: 1; min-height: 0; contain: strict; }
 .editor-content .scroll-group td {
-  display: block; flex: 1; min-width: 0; contain: strict;
+  display: block; flex: 1; min-width: 0; contain: strict; pointer-events: auto;
   border-right-width: 0; border-bottom-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .editor-content .scroll-group td:last-child { border-right-width: 1px; }

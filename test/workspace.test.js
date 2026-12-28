@@ -45,6 +45,22 @@ test('only expanded branches are loaded, overlapping requests share reads and gl
   assert.deepEqual([...again.loaded()], ['', 'a']);
 });
 
+test('expansion during refresh follows the replacement tree without reviving removed or failed folders', async () => {
+  const seen = [];
+  const next = createCatalog(root(dir('a'), dir('b'), dir('c')), async path => {
+    seen.push(path);
+    if (path === 'c') throw new Error('denied');
+    return path === 'a' ? root(dir('a/child')) : root(file(path + '/entry.md'));
+  });
+  await next.restore(new Set(['', 'a', 'c']));
+  const expanded = new Set(['', 'a', 'a/child', 'removed', 'c']);
+  await Promise.all([next.ensureExpanded(expanded), next.ensureExpanded(expanded)]);
+  assert.deepEqual(seen, ['a', 'c', 'a/child']);
+  assert.equal(next.snapshot().failed, 1);
+  const rows = treeRows(next.snapshot().tree, expanded, false);
+  assert.equal(rows[2].node.relativePath, 'a/child/entry.md');
+});
+
 test('failed directory does not hide siblings, and retries and disposal are safe', async () => {
   let denied = true;
   const catalog = createCatalog(root(dir('a'),dir('b')), async path => {

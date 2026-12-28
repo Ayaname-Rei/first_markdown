@@ -459,6 +459,9 @@ function App({ initialPreferences, startupError, launch }) {
   const activePageNode = useMemo(() => findTreeNode(tree, activeDocument?.relativePath), [tree, activeDocument?.relativePath]);
   const catalogNeeded = searchOpen || Boolean(searchQuery.trim()) || graphOpen || wikiPicker || indexRequested;
   useEffect(() => {
+    void catalog?.ensureExpanded(expandedFolders);
+  }, [catalog, expandedFolders]);
+  useEffect(() => {
     if (graphOpen) setIndexRequested(true);
     if (catalogNeeded) void catalog?.all();
   }, [catalog, catalogNeeded, graphOpen]);
