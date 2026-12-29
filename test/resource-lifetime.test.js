@@ -4,7 +4,7 @@ import hljs from 'highlight.js/lib/core';
 import { createLinkIndex } from '../src/use-links.js';
 import { clearDiagrams, diagramImage, displayDiagram } from '../src/diagrams.js';
 import { mediaCache } from '../src/media-cache.js';
-import { clearImages, fillImages, showImage } from '../src/images.js';
+import { clearImages, fillImages, showImage, watchImage } from '../src/images.js';
 import { highlightCode } from '../src/highlight.js';
 import { syntaxService } from '../src/syntax-service.js';
 import { syntaxTokens } from '../src/syntax-tokens.js';
@@ -154,6 +154,33 @@ test('leaving a document stops active and queued diagrams without cancelling a r
   assert.match(await reopened, /,new$/);
   clearDiagrams();
   assert.ok(workers[1].stopped, 'the idle worker must also stop immediately');
+});
+
+test('visible images bound concurrent decodes and skip unmounted or closed rows', async (t) => {
+  let intersect;
+  replaceGlobal(t, 'IntersectionObserver', class {
+    constructor(notify) { intersect = notify; }
+    observe() {}
+    unobserve() {}
+  });
+  t.after(clearImages);
+  const started = [];
+  const jobs = Array.from({ length: 6 }, () => Promise.withResolvers());
+  const stop = jobs.map((job, i) => watchImage(job, () => {
+    started.push(i);
+    return job.promise;
+  }));
+  intersect(jobs.map(target => ({ target, isIntersecting: true })));
+  assert.deepEqual(started, [0, 1, 2]);
+  stop[3]();
+  jobs[0].resolve();
+  await jobs[0].promise;
+  assert.deepEqual(started, [0, 1, 2, 4]);
+  clearImages();
+  for (const job of jobs) job.resolve();
+  await Promise.all(jobs.map(job => job.promise));
+  assert.deepEqual(started, [0, 1, 2, 4]);
+  stop.forEach(dispose => dispose());
 });
 
 test('late image and diagram decodes cannot modify a closed document', async (t) => {

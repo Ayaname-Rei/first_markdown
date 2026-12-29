@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, CodeXml, Table2, Text, X, List, ListOrdered, ListChecks, Quote } from 'lucide-react';
+import { ChevronDown, ChevronUp, CodeXml, Table2, Text, X, List, ListOrdered, ListChecks, Quote } from 'lucide-react';
 import { blockLayout, jumpInBlock } from './block-layout';
 import { partAt, tableCellAt, tableColumn } from './block-index';
 
@@ -55,6 +55,10 @@ export function BlockJump({ editor }) {
   const span = targetCell?.attrs;
   const merged = span && (span.colspan > 1 || span.rowspan > 1);
   const excerpt = cellExcerpt(targetCell);
+  function step(delta) {
+    if (!valid) return;
+    setDraft(String(Math.max(1, Math.min(info.count, +draft + delta))));
+  }
   function go(number) {
     setDraft(null);
     jumpInBlock(editor, block, number, column);
@@ -128,10 +132,25 @@ export function BlockJump({ editor }) {
           <option key={i} value={i}>第 {i+1} 列　{tableCellAt(block, 0, i).cell?.textContent.slice(0, 40)}</option>)}
       </select>}
       <label>第<input ref={input} inputMode="numeric" aria-label={target}
+        onKeyDown={event => {
+          if (!table || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          event.stopPropagation();
+          step(event.key === 'ArrowUp' ? -1 : 1);
+        }}
         value={draft} aria-invalid={!valid} onChange={e => setDraft(e.target.value.replace(/[^0-9]/g, ''))} />
         {unit}<button type="submit" disabled={!valid}>前往</button></label>
       {table && <div className="cell-excerpt">
-        <span>内容预览{merged && <b>合并 · {span.rowspan} 行 × {span.colspan} 列</b>}</span>
+        <div className="cell-preview-heading">
+          <span>{merged ? <b>合并 · {span.rowspan} 行 × {span.colspan} 列</b> : '内容预览'}</span>
+          <div role="group" aria-label="逐行预览">
+            <button type="button" aria-label="预览上一行" title="上一行（↑）" disabled={!valid || +draft === 1}
+              onClick={() => step(-1)}><ChevronUp size={14} /></button>
+            <button type="button" aria-label="预览下一行" title="下一行（↓）" disabled={!valid || +draft === info.count}
+              onClick={() => step(1)}><ChevronDown size={14} /></button>
+          </div>
+        </div>
         <output aria-label="单元格内容预览" title={excerpt}>{excerpt || '输入有效行号查看内容'}</output>
         {merged && <span className="cell-origin" aria-live="polite">
           合并起点 · 第 {slot.origin + 1} 行 · 第 {slot.column + 1} 列
@@ -143,7 +162,7 @@ export function BlockJump({ editor }) {
         <button type="button" onClick={() => go(info.count)}>末行</button>
       </div>}
       <small aria-live="polite">{!valid ? '请输入 1 至 ' + total + ' 的整数。'
-        : info.heights ? '共 ' + total + ' ' + unit + '，按出现顺序从 1 开始。' : table ? '共 ' + total + ' 行，表头为第 1 行。' : info.lines ? '共 ' + total + ' 行，围栏不计入行号。'
+        : info.heights ? '共 ' + total + ' ' + unit + '，按出现顺序从 1 开始。' : table ? <>共 {total} 行，表头为第 1 行。<br />行号框内按 ↑ ↓ 预览，回车前往。</> : info.lines ? '共 ' + total + ' 行，围栏不计入行号。'
           : '共 ' + total + ' 个位置，按 UTF-16 计数。'}</small>
     </form>}
   </div>;

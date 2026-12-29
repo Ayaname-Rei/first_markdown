@@ -8,8 +8,7 @@ import { wikiToken } from './wiki.js';
 import { imageSize } from './image-size.js';
 import { editTableSource, editHTMLTable, hasSpans, tableHTML } from './table-source.js';
 import { flatBlocks } from './page-model.js';
-import { nearViewport } from './near-viewport.js';
-import { showImage } from './images.js';
+import { showImage, watchImage } from './images.js';
 
 // Tiptap splits its entire input into lines. A flush-left non-list line
 // ends the list, as does a blank line followed by any flush-left content.
@@ -49,14 +48,67 @@ function tableBreaks(tokens) {
   return result ?? tokens;
 }
 
+// A rectangular export can contain hundreds of thousands of literal cells.
+// Avoid queuing a separate inline lexer and token array for each. Ask the
+// configured lexer for the header and alignment, and keep all source offsets
+// (including the blank lines consumed by GFM) exactly as it would.
+function literalTable(src, delimiterEnd, helpers) {
+  if (delimiterEnd < 0 || src.length < 16384 || src[0] !== '|') return;
+  const blank = src.indexOf('\n\n', delimiterEnd);
+  const end = blank < 0 ? src.length : blank;
+  if (end - delimiterEnd < 16384) return;
+  const header = src.slice(0, delimiterEnd);
+  const [labels, separator] = header.split('\n');
+  if (!labels.trimEnd().endsWith('|') || header.includes('\\') || header.includes('`')) return;
+  const width = labels.split('|').length - 2;
+  const parts = separator.trim().replace(/^\||\|$/g, '').split('|');
+  if (width < 1 || parts.length !== width || !parts.every(s => /^:?-+:?$/.test(s.trim()))) return;
+  const body = src.slice(delimiterEnd + 1, end);
+  // Restrict punctuation to unambiguous text. In particular, GFM recognizes
+  // bare www links and email, and extensions can interpret markup in cells.
+  if (/[^\p{L}\p{M}\p{N} \t\n|.,，。！？、；：°%+-]/u.test(body) || /www\./i.test(body)) return;
+  // A line containing only spaces or tabs can terminate the table or
+  // become another row. Leave that decision to GFM.
+  const rows = (body.endsWith('\n') ? body.slice(0, -1) : body).split('\n');
+  if (rows.length < 256) return;
+  for (const row of rows) {
+    if (row[0] !== '|' || !row.trimEnd().endsWith('|')) return;
+    let count = 0;
+    for (let i = 1; i < row.length; i++) if (row[i] === '|') count++;
+    if (count !== width) return;
+  }
+  const [token] = helpers.blockTokens(header);
+  if (token?.type !== 'table' || token.raw !== header || token.header.length !== width) return;
+  let through = end;
+  while (src[through] === '\n') through++;
+  return { ...token, raw: src.slice(0, through), literalRows: rows };
+}
+
 // The table start check only inspects the header and delimiter rows.
 const table = Table.config.markdownTokenizer;
 export const NoteTable = Table.extend({
   parseMarkdown(token, helpers) {
-    return this.parent(token, {
+    const result = this.parent(token, {
       ...helpers,
       parseInline: tokens => helpers.parseInline(tableBreaks(tokens)),
     });
+    if (token.literalRows) {
+      for (const row of token.literalRows) {
+        const cells = [];
+        let from = 1;
+        for (const align of token.align) {
+          const end = row.indexOf('|', from);
+          const text = row.slice(from, end).trim();
+          const content = text ? [{ type: 'text', text }] : [];
+          const cell = { type: 'tableCell', content: [{ type: 'paragraph', content }] };
+          if (align) cell.attrs = { align };
+          cells.push(cell);
+          from = end + 1;
+        }
+        result.content.push({ type: 'tableRow', content: cells });
+      }
+    }
+    return result;
   },
   markdownTokenizer: {
     ...table,
@@ -74,7 +126,7 @@ export const NoteTable = Table.extend({
       const end = src.indexOf('\n', header + 1);
       const delimiter = src.slice(header + 1, end < 0 ? src.length : end);
       if (!delimiter.includes('|') || !/^[ \t|:]*-[ \t|:-]*$/.test(delimiter)) return;
-      return table.tokenize(src, tokens, helpers);
+      return literalTable(src, end, helpers) ?? table.tokenize(src, tokens, helpers);
     },
   },
 });
@@ -214,7 +266,7 @@ export const ImageReference = MarkdownLiteral.extend({
         dom.onclick = resize;
         dom.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') resize(event); };
       });
-      return { dom, destroy: nearViewport(dom, load), ignoreMutation: () => true };
+      return { dom, destroy: watchImage(dom, load), ignoreMutation: () => true };
     };
   },
   renderHTML({ node }) {

@@ -43,18 +43,26 @@ function collapsed(inner) {
   return hidden;
 }
 
+// ProseMirror already checks the node type for single-type node views.
+// Share these callbacks across all the offscreen rows. In particular, a
+// placeholder should not keep a closure over its original row after edits.
+function updateFolded(_node, _outer, inner) {
+  return collapsed(inner);
+}
+function ignoreFolded() { return true; }
+
 function childView({ node, innerDecorations }) {
   const tag = node.type.name === 'tableRow' ? 'tr' : node.type.name === 'paragraph' ? 'p' : 'li';
   const dom = document.createElement(tag);
-  const hidden = collapsed(innerDecorations);
-  if (hidden) {
+  if (collapsed(innerDecorations)) {
     dom.className = tag === 'tr' ? 'folded-row' : 'folded-item';
     dom.setAttribute('aria-hidden', 'true');
+    return { dom, update: updateFolded, ignoreMutation: ignoreFolded };
   }
   return {
-    dom, contentDOM: hidden ? undefined : dom,
-    update: (next, outer, decorations) => next.type === node.type && collapsed(decorations) === hidden,
-    ignoreMutation: ({ type, target }) => hidden || (type === 'attributes' && target === dom),
+    dom, contentDOM: dom,
+    update: (_next, _outer, decorations) => !collapsed(decorations),
+    ignoreMutation: ({ type, target }) => type === 'attributes' && target === dom,
   };
 }
 

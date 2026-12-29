@@ -110,7 +110,18 @@ async function editDuringScroll(page, editor, file) {
     if (name === '末行') {
       const field = page.getByLabel('表格行号');
       const preview = page.getByLabel('单元格内容预览');
+      await field.fill('1');
+      assert.equal(await page.getByLabel('预览上一行').isDisabled(), true);
+      await field.press('ArrowUp');
+      assert.equal(await preview.innerText(), '样地');
+      await field.fill(String(count + 1));
+      assert.equal(await page.getByLabel('预览下一行').isDisabled(), true);
+      await field.press('ArrowDown');
+      assert.equal(await field.inputValue(), String(count + 1));
       await field.fill('312');
+      await field.press('ArrowDown');
+      assert.equal(await preview.innerText(), '溪谷 312');
+      await click('预览上一行');
       assert.equal(await preview.innerText(), '溪谷 311');
       if (rich) {
         await page.getByLabel('选择表格列').selectOption('2');

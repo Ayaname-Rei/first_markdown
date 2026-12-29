@@ -805,7 +805,7 @@ function App({ initialPreferences, startupError, launch }) {
         .then(() => openFromSystem(request));
       return openRequestChainRef.current;
     }
-    if (launch) enqueue(launch)
+    if (launch) enqueue({ ...launch, initialRead: launch.takeRead() })
       .catch(error => setToast(fileErrorMessage(error)))
       .finally(() => setLaunching(false));
     return desktop.onOpenDocument(enqueue);
@@ -2482,9 +2482,16 @@ async function start() {
       initialPreferences = { ...DEFAULT_PREFERENCES, ...preferences };
       if (request?.error) startupError = launchError(request);
       else if (request) {
-        launch = request;
-        // Fetch the editor in parallel with the first render, even when
-        // optional home warmup is disabled. openDocument handles failures.
+        // Only prefetch the first validated path. Later requests still
+        // wait for pending edits to save. Drop the read from the root props
+        // as soon as the launch effect consumes it, even for a failed read.
+        let pending = desktop.readDocument(request.vault.rootPath, request.relativePath);
+        pending.catch(() => {}); // openDocument reports the original rejection.
+        launch = { ...request, takeRead() {
+          const task = pending;
+          pending = null;
+          return task;
+        } };
         Promise.resolve(loadEditor()).catch(() => {});
       }
     } catch (error) {

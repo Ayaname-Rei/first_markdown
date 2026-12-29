@@ -164,7 +164,7 @@ test('image attachments stay within an explicitly opened workspace', async (t) =
   const child = await createDocument(root, '', '笔记', '随笔.md');
   const ref = await storeImage(root, child.relativePath, png);
   assert.ok(ref.startsWith('../.inkspace-images/'));
-  assert.equal(await readImage(root, child.relativePath, ref), 'data:image/png;base64,' + png.toString('base64'));
+  assert.deepEqual(await readImage(root, child.relativePath, ref), { type: 'png', bytes: png });
   for (const invalid of ['https://example.com/a.png', '../../outside.png', 'file:///a.png', '笔记.md']) {
     await assert.rejects(readImage(root, child.relativePath, invalid));
   }

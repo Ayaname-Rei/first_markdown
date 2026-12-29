@@ -485,7 +485,8 @@ app.on('open-file', (event, filePath) => {
 });
 
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
-  const initial = await getPreferences();
+  const startupWrites = preferenceWrites;
+  let initial = await getPreferences();
   searchEnabled = initial.searchEnabled !== false;
   nativeTheme.themeSource = initial.theme;
   if (process.platform === 'win32') app.setAppUserModelId('com.inkspace.local');
@@ -617,7 +618,10 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   // for the renderer's save-before-switch chain and ready signal.
   ipcMain.handle('app:startup', async () => {
     await preferenceWrites;
-    const preferences = await getPreferences();
+    // The window already read its theme. Reuse that snapshot once unless
+    // preferences have changed in the meantime. Reloads must read again.
+    const preferences = initial && preferenceWrites === startupWrites ? initial : await getPreferences();
+    initial = null;
     return { preferences, request: pendingOpenDocuments.shift() };
   });
   ipcMain.handle('preferences:get', async () => {

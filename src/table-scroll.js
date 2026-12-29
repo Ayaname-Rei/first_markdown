@@ -13,8 +13,7 @@ export function visibleRows(start, end, top, height, pitch) {
 
 // Use the estimate only for simple cells that fit one line. Spans, marks,
 // embedded nodes, wrapped text and empty paragraphs need the normal layout.
-export function plainRow(row, width) {
-  const cells = [];
+export function plainRow(row, width, cells = []) {
   for (let i = 0; i < row.childCount; i++) {
     const cell = row.child(i);
     const p = cell.firstChild;
@@ -23,10 +22,15 @@ export function plainRow(row, width) {
         !p.firstChild.isText || p.firstChild.marks.length) return;
     const text = p.firstChild.text;
     if (text.length > width * 2 || /[\t\r\n]/.test(text)) return;
-    const units = text.replace(/[0-9 .,]/g, '').length;
-    if (units + (text.length - units) * .6 > width) return;
-    cells.push({ text, align: cell.attrs.align });
+    if (text.length > width) {
+      const units = text.replace(/[0-9 .,]/g, '').length;
+      if (units + (text.length - units) * .6 > width) return;
+    }
+    const slot = cells[i] ??= {};
+    slot.text = text;
+    slot.align = cell.attrs.align;
   }
+  cells.length = row.childCount;
   return cells;
 }
 
@@ -121,10 +125,10 @@ function paintGroups(gap, range) {
     const layer = retired ? retired[1] : gap.layer.cloneNode(true);
     const body = layer.firstChild.tBodies[0];
     const count = Math.min(size, last - i);
+    let row = body.firstElementChild;
     for (let j = 0; j < count; j++) {
-      const cells = plainRow(node.child(i + j), width);
+      const cells = plainRow(node.child(i + j), width, gap.scratch);
       if (cells?.length !== columns) return false;
-      let row = body.children[j];
       if (row) updatePlain(row, cells);
       else {
         row = body.insertRow();
@@ -132,6 +136,7 @@ function paintGroups(gap, range) {
         for (const cell of cells) paintCell(row, cell);
       }
       row.dataset.row = i + j;
+      row = row.nextElementSibling;
     }
     while (body.childElementCount > count) body.lastChild.remove();
     if (layer.dataset.size !== String(count)) {
@@ -333,6 +338,9 @@ export function tableScroll(editor, pane, sync) {
         (!widths || ![...widths.children].some(col => col.style.width))) {
       layer.className = 'scroll-group';
       gap.groups = new Map();
+      // Only the group painter consumes one row at a time. The general
+      // renderer needs a separate array for each formatted or merged row.
+      gap.scratch = [];
       gap.bandSize = bandSize(bounds.height, lineHeight + rowPadding, info.columns);
       layer.remove();
     }

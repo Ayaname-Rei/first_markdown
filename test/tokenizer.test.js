@@ -60,3 +60,31 @@ test('many short lists and compact headings do not split all remaining lines per
   assert.ok(tasks.mock.calls.every(call => call.arguments[0].length <= list.length));
   assert.equal(table.mock.callCount(), 0);
 });
+
+const header = '| **编号** | 观测点 | 温度 | 备注 |\n|---:|:---|:---:|---|\n';
+const body = Array.from({ length: 640 }, (_, i) =>
+  '| ' + i + ' | 溪谷 09 | 23.5 °C | 已复核 |').join('\n');
+
+test('large literal tables keep alignments, empty cells and exact GFM block boundaries', () => {
+  const shape = tokens => tokens.map(({ type, raw }) => ({ type, raw }));
+  for (const suffix of ['', '\n', '\n\n\n## 后文\n']) {
+    const source = header + body + '\n| 641 ||\t -1.3 °C \t|   |  ' + suffix;
+    for (const text of [source, source.replaceAll('\n', '\r\n')]) {
+      const tokens = optimized.instance.lexer(text);
+      assert.equal(tokens[0].literalRows?.length, 641);
+      assert.deepEqual(shape(tokens), shape(standard.instance.lexer(text)));
+      assert.deepEqual(optimized.parse(text), standard.parse(text));
+    }
+  }
+});
+
+test('a single non-literal or irregular row keeps the full table parser', () => {
+  for (const value of ['www.example.org', 'x@y.com', 'a\\|b', '`a|b`', '**标注**', '多|一列']) {
+    compare(header + body + '\n| 641 | 地点 | 21 | ' + value + ' |\n');
+  }
+  compare(header + body + '\n## 后文');
+  compare(header + body + '\n  \n\n## 后文');
+  compare(header + body + '\n\t\n\n');
+  compare(header + body + '\n| 缺列 |');
+  compare(header.replace('|---:|', '|---:|---|') + body);
+});

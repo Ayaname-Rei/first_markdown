@@ -106,6 +106,12 @@ test('scroll bands adapt to viewport height without repainting more than 56 cell
 test('temporary cells preserve text and alignment and reject complex or wrapping content', () => {
   const table = parse('| 编号 | 结果 |\n| ---: | :---: |\n| 1200 | 溪谷 1200 |\n| 2 | **复核** |\n| 3 | |').firstChild;
   assert.deepEqual(plainRow(table.child(1), 8), [{ text: '1200', align: 'right' }, { text: '溪谷 1200', align: 'center' }]);
+  const scratch = plainRow(table.child(1), 8);
+  const slot = scratch[0];
+  const one = parse('| 名称 |\n| --- |\n| 西岸 |').firstChild.child(1);
+  assert.equal(plainRow(one, 8, scratch), scratch);
+  assert.equal(scratch[0], slot);
+  assert.deepEqual(scratch, [{ text: '西岸', align: null }]);
   assert.equal(plainRow(table.child(1), 4), undefined);
   for (const i of [0, 2, 3]) assert.equal(plainRow(table.child(i), 20), undefined);
 });

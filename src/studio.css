@@ -281,7 +281,12 @@
   display: grid; gap: 3px; min-width: 0; padding: 8px 10px; margin: 0 0 10px;
   background: var(--panel); border-radius: 7px; color: var(--muted); font-size: 11px;
 }
-.cell-excerpt > span { display: flex; align-items: center; justify-content: space-between; }
+.cell-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.cell-preview-heading > div { display: flex; gap: 3px; }
+.reading-bar .cell-preview-heading button {
+  width: 27px; height: 23px; background: var(--paper-raised); border: 1px solid var(--line);
+  color: var(--ink); border-radius: 5px;
+}
 .cell-excerpt b { color: var(--accent); font-weight: 550; }
 .cell-excerpt .cell-origin {
   margin-top: 3px; padding-top: 5px; border-top: 1px solid var(--line);
@@ -307,7 +312,7 @@
    can leave a fractional pixel with no hit target between scroll groups. */
 /* At fractional band edges Chromium can hit a transparent tbody clipped
    just beyond its last row. Let the adjacent band's cells receive that hit. */
-.scroll-host > .scroll-group { contain: strict; pointer-events: none; }
+.scroll-host > .scroll-group { contain: strict; pointer-events: none; will-change: transform; }
 /* Only plain bands have equal columns and known heights. Keep the real
    table elements for pointer hit testing, without invoking table layout
    across all rows in a band whenever one text node changes. */

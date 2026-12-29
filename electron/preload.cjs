@@ -10,7 +10,18 @@ contextBridge.exposeInMainWorld('inkspace', {
   listHistory: (root, note) => ipcRenderer.invoke('history:list', root, note),
   readHistory: (root, note, id) => ipcRenderer.invoke('history:read', root, note, id),
   clearHistory: (root, note) => ipcRenderer.invoke('history:clear', root, note),
-  readImage: (root, note, href) => ipcRenderer.invoke('image:read', root, note, href),
+  // Transfer the validated bytes instead of serializing a larger Base64
+  // string in the main process. FileReader creates the complete data URL
+  // without a second JS string for the encoded payload.
+  readImage: async (root, note, href) => {
+    const { type, bytes } = await ipcRenderer.invoke('image:read', root, note, href);
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(new Blob([bytes], { type: 'image/' + type }));
+    });
+  },
   storeImage: (root, note, bytes) => ipcRenderer.invoke('image:store', root, note, bytes),
   probeDocument: (root, note, revision) => ipcRenderer.invoke('vault:probe', root, note, revision),
   watchWorkspace: (root, file, directories) => ipcRenderer.invoke('vault:watch', root, file, directories),

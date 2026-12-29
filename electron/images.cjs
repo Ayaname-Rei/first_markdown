@@ -46,7 +46,8 @@ async function readImage(root, note, href) {
   const stat = await fs.lstat(file);
   if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_SIZE) throw new Error('无法加载此图片。');
   const bytes = await fs.readFile(file);
-  return 'data:image/' + imageType(bytes) + ';base64,' + bytes.toString('base64');
+  if (bytes.byteLength > MAX_SIZE) throw new Error('图片不能超过 6 MB。');
+  return { type: imageType(bytes), bytes };
 }
 
 module.exports = { storeImage, readImage };
