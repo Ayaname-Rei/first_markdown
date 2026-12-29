@@ -232,6 +232,7 @@ test('late image and diagram decodes cannot modify a closed document', async (t)
   let count = 0;
   replaceGlobal(t, 'window', { inkspace: { readImage: async () => 'data:image/png;base64,AA==' } });
   replaceGlobal(t, 'Image', class {
+    removeAttribute(key) { delete this[key]; }
     decode() {
       if (++count === 2) ready.resolve();
       return decoding.promise;
@@ -338,7 +339,7 @@ test('media cache bounds encoded output, retries errors and ignores stale tasks'
   assert.equal(await load('bad', 'ok'), 'ok');
 });
 
-test('an unmounted image loses its source without invalidating another view or a new read', async t => {
+test('unmounting a decoded image does not schedule another source change on a detached node', async t => {
   t.after(clearImages);
   let reads = 0;
   const data = 'data:image/png;base64,AA==';
@@ -350,11 +351,33 @@ test('an unmounted image loses its source without invalidating another view or a
   assert.equal(reads, 1);
   assert.equal(first.src, data);
   controller.abort();
-  assert.equal(first.src, undefined);
+  assert.equal(first.src, data);
   assert.equal(other.src, data);
   assert.ok(usedLocalImages());
   clearImages();
   assert.equal(usedLocalImages(), false);
   assert.equal((await load()).src, data);
   assert.equal(reads, 2);
+});
+
+test('unmounting during decode cancels exactly once and never replaces the old view', async t => {
+  t.after(clearImages);
+  const ready = Promise.withResolvers();
+  const decoding = Promise.withResolvers();
+  const removals = [];
+  replaceGlobal(t, 'window', { inkspace: { readImage: async () => 'data:image/png;base64,AA==' } });
+  replaceGlobal(t, 'Image', class {
+    decode() { ready.resolve(); return decoding.promise; }
+    removeAttribute(name) { removals.push(name); decoding.reject(new Error('aborted')); }
+  });
+  const controller = new AbortController();
+  const view = { replaceChildren() { this.changed = true; } };
+  const result = showImage(view, 'root', 'a.md', 'a.png', 'a', 16, { signal: controller.signal });
+  await ready.promise;
+  controller.abort();
+  clearImages();
+  assert.equal(await result, undefined);
+  assert.deepEqual(removals, ['src']);
+  assert.equal(view.changed, undefined);
+  assert.equal(view.title, undefined);
 });

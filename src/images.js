@@ -6,11 +6,11 @@ let generation = 0;
 let usedImages = false;
 // Offscreen rows may already be unmounted at the time of closing.
 export function usedLocalImages() { return usedImages; }
-// Only in-flight decodes are strongly held here. Mounted nodes are
-// released by their view even if an old editor is still awaiting teardown.
+// Only in-flight decodes are held here. Clearing src after decode can
+// enqueue image events on an already detached document subtree.
 const decoding = new Set();
-function detach(img) {
-  img.removeAttribute?.('src');
+function cancelDecode(img) {
+  if (decoding.delete(img)) img.removeAttribute('src');
 }
 
 // A page of small placeholders can enter the viewport all at once.
@@ -50,8 +50,7 @@ export function clearImages() {
   usedImages = false;
   waiting.clear();
   cache.clear();
-  for (const img of decoding) detach(img);
-  decoding.clear();
+  for (const img of decoding) cancelDecode(img);
 }
 
 export async function showImage(element, root, note, href, alt, width, { signal } = {}) {
@@ -61,12 +60,7 @@ export async function showImage(element, root, note, href, alt, width, { signal 
   const stale = () => signal?.aborted || generation !== session;
   if (stale()) return;
   let task, img;
-  const release = () => {
-    // A split preview can intentionally keep the previous snapshot on
-    // screen until its replacement is ready. Don't blank a live bitmap.
-    if (decoding.has(img) || !img.isConnected) detach(img);
-    else queueMicrotask(() => { if (!img.isConnected) detach(img); });
-  };
+  const cancel = () => cancelDecode(img);
   try {
     task = cache.get(key, () => window.inkspace.readImage(root, note, href));
     const src = await task;
@@ -74,7 +68,7 @@ export async function showImage(element, root, note, href, alt, width, { signal 
     usedImages = true;
     img = new Image();
     decoding.add(img);
-    signal?.addEventListener('abort', release, { once: true });
+    signal?.addEventListener('abort', cancel, { once: true });
     img.src = src;
     img.alt = alt || '图片';
     if (width > 0 && width <= 8192) img.width = Number(width);
@@ -84,12 +78,11 @@ export async function showImage(element, root, note, href, alt, width, { signal 
     element.replaceChildren(img);
     return img;
   } catch {
-    if (img) release();
-    signal?.removeEventListener('abort', release);
     if (stale()) return;
     if (task) cache.discard(key, task);
     element.title = '未能载入图片 · ' + href;
   } finally {
+    signal?.removeEventListener('abort', cancel);
     if (img) decoding.delete(img);
   }
 }
