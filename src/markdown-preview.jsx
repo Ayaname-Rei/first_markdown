@@ -28,8 +28,9 @@ function MediaViewer({ image, onClose }) {
   </Modal>;
 }
 
-function loadMedia(container, root, note) {
+function loadMedia(container, root, note, signal) {
   function enableViewer() {
+    if (signal.aborted) return;
     for (const img of container.querySelectorAll('img')) {
       img.tabIndex = 0;
       img.setAttribute('role', 'button');
@@ -38,7 +39,7 @@ function loadMedia(container, root, note) {
     }
   }
   void fillDiagrams(container).then(enableViewer);
-  void fillImages(container, root, note).then(enableViewer);
+  void fillImages(container, root, note, { signal }).then(enableViewer);
 }
 
 function localLinks(container, root, note) {
@@ -64,6 +65,7 @@ export default function MarkdownPreview({ markdown, onPage, root, note, large, o
   useLayoutEffect(() => {
     const container = article.current;
     pending.current = null;
+    const media = new AbortController();
     let worker;
     function finish() {
       container.removeAttribute('aria-busy');
@@ -74,10 +76,10 @@ export default function MarkdownPreview({ markdown, onPage, root, note, large, o
     function renderWhole() {
       container.innerHTML = renderMarkdown(markdown);
       localLinks(container, root, note);
-      loadMedia(container, root, note);
+      loadMedia(container, root, note, media.signal);
       finish();
     }
-    if (!large) { renderWhole(); return; }
+    if (!large) { renderWhole(); return () => media.abort(); }
 
     // Split view keeps the previous snapshot and scroll position until all
     // replacements are ready. A newly opened preview can be read immediately.
@@ -88,7 +90,7 @@ export default function MarkdownPreview({ markdown, onPage, root, note, large, o
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         observer.unobserve(entry.target);
-        loadMedia(entry.target, root, note);
+        loadMedia(entry.target, root, note, media.signal);
       }
     }, { rootMargin: '800px 0px' });
     function fallback() {
@@ -124,6 +126,7 @@ export default function MarkdownPreview({ markdown, onPage, root, note, large, o
       worker.postMessage(markdown);
     } catch { fallback(); }
     return () => {
+      media.abort();
       if (worker) { worker.onmessage = null; worker.onerror = null; worker.terminate(); }
       observer.disconnect();
       if (staging === container && container.hasAttribute('aria-busy')) container.replaceChildren();

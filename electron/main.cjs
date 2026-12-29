@@ -355,17 +355,17 @@ function sendOpenDocument(request) {
   pendingOpenDocuments.push(request);
 }
 
-async function queueOpenDocument(filePath) {
-  try {
-    const request = {
-      id: ++nextOpenDocumentRequestId,
-      ...(await prepareDocumentOpen(filePath)),
-    };
-    sendOpenDocument(request);
-  } catch (error) {
-    // A failure can arrive before the renderer registers its listeners.
-    sendOpenDocument({ error: error.message || '无法打开此文件。', name: path.basename(filePath) });
-  }
+// Validate independently, deliver in request order even when a later file
+// is on a faster drive. Only paths and errors pass through this queue.
+let delivery = Promise.resolve();
+function queueOpenDocument(filePath) {
+  const id = ++nextOpenDocumentRequestId;
+  const checked = prepareDocumentOpen(filePath).then(
+    request => ({ id, ...request }),
+    error => ({ error: error.message || '无法打开此文件。', name: path.basename(filePath) }),
+  );
+  delivery = delivery.then(() => checked).then(sendOpenDocument);
+  return delivery;
 }
 
 function queueMarkdownPaths(commandLine) {
@@ -614,7 +614,16 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   // Hand off one validated path with the first preferences response.
   // Keep content out of the launch queue. Subsequent requests still wait
   // for the renderer's save-before-switch chain and ready signal.
+  let firstFile;
   ipcMain.handle('app:startup', async () => {
+    if (firstFile) {
+      // The renderer can beat realpath/stat to startup. Give the first
+      // request a bounded head start without hanging home on a slow drive.
+      let timer;
+      await Promise.race([firstFile, new Promise(resolve => { timer = setTimeout(resolve, 350); })]);
+      clearTimeout(timer);
+      firstFile = null;
+    }
     await preferenceWrites;
     // The window already read its theme. Reuse that snapshot once unless
     // preferences have changed in the meantime. Reloads must read again.
@@ -640,7 +649,10 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
 
   const files = markdownPathsFromCommandLine(process.argv);
   // Resolve the file association while the native window is constructed.
-  for (const file of files) void queueOpenDocument(file);
+  for (const file of files) {
+    const queued = queueOpenDocument(file);
+    firstFile ??= queued;
+  }
   createWindow(files.length > 0);
   createApplicationMenu();
 });

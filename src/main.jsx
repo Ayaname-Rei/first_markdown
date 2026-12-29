@@ -1513,7 +1513,7 @@ function App({ initialPreferences, startupError, launch }) {
         ensureCurrent();
         const container = document.createElement('article');
         container.innerHTML = renderMarkdown(String(current.content));
-        if (!folder.singleFile) await fillImages(container, folder.rootPath, current.relativePath);
+        if (!folder.singleFile) await fillImages(container, folder.rootPath, current.relativePath, { embedded: true });
         ensureCurrent();
         await fillDiagrams(container);
         ensureCurrent();

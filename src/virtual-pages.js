@@ -1,4 +1,5 @@
 import { Node } from '@tiptap/core';
+import { simpleNote } from './simple-notes.js';
 import { Markdown } from '@tiptap/markdown';
 import { EditorState, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { canJoin } from '@tiptap/pm/transform';
@@ -20,8 +21,19 @@ export const LongDocument = Node.create({
 
 export const PagedMarkdown = Markdown.extend({
   onBeforeCreate() {
-    this.parent();
-    const initial = this.editor.options.content;
+    const { options } = this.editor;
+    const note = this.editor.storage.markdownBlock && options.contentType === 'markdown' &&
+      typeof options.content === 'string' && simpleNote(options.content);
+    if (note) {
+      // Initialize the normal manager for paste and serialization. Preserve
+      // source ranges so the first edit doesn't trigger another full parse.
+      options.content = note.doc;
+      options.contentType = 'json';
+      this.editor.storage.markdownBlock.mapping = note.mapping;
+    }
+    try { this.parent(); }
+    finally { if (note) options.contentType = 'markdown'; }
+    const initial = options.content;
     if (initial?.content?.length >= pageThreshold) {
       this.editor.options.content = { type: 'doc', content: packBlocks(initial.content) };
     }

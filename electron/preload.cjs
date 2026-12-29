@@ -44,8 +44,11 @@ contextBridge.exposeInMainWorld('inkspace', {
   // Transfer the validated bytes instead of serializing a larger Base64
   // string in the main process. FileReader creates the complete data URL
   // without a second JS string for the encoded payload.
-  readImage: async (root, note, href) => {
+  readImage: async (root, note, href, binary = false) => {
     const { type, bytes } = await ipcRenderer.invoke('image:read', root, note, href);
+    // The interactive viewer owns short-lived Blob URLs. Only a standalone
+    // export needs a persistent data URL embedded in the resulting file.
+    if (binary) return { type, bytes };
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result);

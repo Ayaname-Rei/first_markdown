@@ -183,6 +183,7 @@ jobs:
           node scripts/table-overlap.cjs previous . | tee overlap.jsonl
           node scripts/table-edit.mjs previous . | tee edits.jsonl
           INKSPACE_TABLE_ROWS=50000 INKSPACE_SCROLL_CPU=3 node scripts/table-scroll.cjs previous . . previous | tee throttled.jsonl
+          INKSPACE_TABLE_RICH=1 INKSPACE_SCROLL_CPU=3 node scripts/table-scroll.cjs previous . . previous | tee rich-throttled.jsonl
       - name: Compare first opens before merging
         if: github.event_name == 'workflow_dispatch'
         shell: bash
@@ -200,6 +201,7 @@ jobs:
             overlap.jsonl
             edits.jsonl
             throttled.jsonl
+            rich-throttled.jsonl
             before.json
             after.json
           retention-days: 14

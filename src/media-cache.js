@@ -44,7 +44,7 @@ export function mediaCache(limit, maxChars, lifetime = 60_000) {
     if (entries.size > limit) sweep();
     task.then(url => {
       if (entries.get(key) !== entry) return;
-      entry.chars = key.length + url.length;
+      entry.chars = key.length + (url.size ?? url.length);
       entry.until = Date.now() + lifetime;
       if (entry.chars > maxChars) entries.delete(key);
       sweep();

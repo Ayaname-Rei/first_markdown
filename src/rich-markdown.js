@@ -259,7 +259,7 @@ export const ImageReference = MarkdownLiteral.extend({
       dom.title = raw;
       const context = this.options.context();
       if (!context) return { dom, ignoreMutation: () => true };
-      const load = () => showImage(dom, context.root, context.note, href, alt, width).then((img) => {
+      const load = signal => showImage(dom, context.root, context.note, href, alt, width, { signal }).then((img) => {
         if (!img) return;
         dom.title = '调整图片尺寸 · ' + alt;
         dom.tabIndex = 0;

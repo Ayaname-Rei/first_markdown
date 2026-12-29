@@ -55,8 +55,7 @@ export function formattedRow(row) {
   return cells;
 }
 
-function paintCell(tr, { text, parts, align, colspan, rowspan }) {
-  const td = tr.insertCell();
+function paintCell(tr, { text, parts, align, colspan, rowspan }, td = tr.insertCell()) {
   if (colspan > 1) td.colSpan = colspan;
   if (rowspan > 1) td.rowSpan = rowspan;
   if (align) td.style.textAlign = align;
@@ -104,6 +103,36 @@ export function bandSize(height, pitch, columns) {
   return Math.max(1, Math.min(Math.max(8, Math.ceil(height / pitch * .8)), Math.floor(56 / columns)));
 }
 
+// Recycle a variable-height band one cell at a time. Markdown exports
+// often repeat the same status, units or labels across thousands of rows.
+// Only keep a formatted subtree when both attributes and content match.
+function updateFormatted(gap, tr, row) {
+  const cells = formattedRow(row);
+  if (cells?.length !== gap.columns) return false;
+  const prior = gap.painted.get(tr);
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    if (cell.colspan !== 1 || cell.rowspan !== 1 ||
+        cell.parts.some(p => !p.isText && p.type.name !== 'hardBreak')) return false;
+    const old = prior?.child(i);
+    if (old?.eq(row.child(i))) continue;
+    const td = tr.cells[i];
+    if (td && old && cell.parts.length === 1 && cell.parts[0].isText && !cell.parts[0].marks.length &&
+        old.firstChild.childCount === 1 && old.firstChild.firstChild.isText && !old.firstChild.firstChild.marks.length) {
+      td.firstChild.firstChild.data = cell.parts[0].text;
+      if (cell.align !== old.attrs.align) td.style.textAlign = cell.align || '';
+    } else {
+      if (td) {
+        td.replaceChildren();
+        td.style.textAlign = '';
+      }
+      paintCell(tr, cell, td);
+    }
+  }
+  gap.painted.set(tr, row);
+  return true;
+}
+
 function paintGroups(gap, range) {
   const { groups, start, end, width, node, columns, lineHeight } = gap;
   const size = gap.bandSize;
@@ -127,23 +156,36 @@ function paintGroups(gap, range) {
     const count = Math.min(size, last - i);
     let row = body.firstElementChild;
     for (let j = 0; j < count; j++) {
-      const cells = plainRow(node.child(i + j), width, gap.scratch);
-      if (cells?.length !== columns) return false;
-      if (row) updatePlain(row, cells);
-      else {
-        row = body.insertRow();
-        row.className = 'scroll-row';
-        for (const cell of cells) paintCell(row, cell);
+      if (gap.painted) {
+        if (!row) {
+          row = body.insertRow();
+          row.className = 'scroll-row';
+        }
+        const index = i + j;
+        if (!updateFormatted(gap, row, node.child(index))) return false;
+        // Flex distributes rounding error over the band, including at
+        // fractional zoom. Row height comes from the same prefix as hit tests.
+        const weight = rowDistance(gap.lines, index, index + 1, lineHeight);
+        if (row.style.flexGrow !== String(weight)) row.style.flexGrow = weight;
+      } else {
+        const cells = plainRow(node.child(i + j), width, gap.scratch);
+        if (cells?.length !== columns) return false;
+        if (row) updatePlain(row, cells);
+        else {
+          row = body.insertRow();
+          row.className = 'scroll-row';
+          for (const cell of cells) paintCell(row, cell);
+        }
       }
       row.dataset.row = i + j;
       row = row.nextElementSibling;
     }
     while (body.childElementCount > count) body.lastChild.remove();
-    if (layer.dataset.size !== String(count)) {
-      layer.style.height = Math.ceil(pitch * count) + 1 + 'px';
-      layer.dataset.size = count;
-    }
-    layer.style.transform = 'translateY(' + (i - start) * pitch + 'px)';
+    const height = gap.painted ? rowDistance(gap.lines, i, i + count, lineHeight) : pitch * count;
+    const offset = gap.painted ? rowDistance(gap.lines, start, i, lineHeight) : (i - start) * pitch;
+    const cssHeight = Math.ceil(height) + 1 + 'px';
+    if (layer.style.height !== cssHeight) layer.style.height = cssHeight;
+    layer.style.transform = 'translateY(' + offset + 'px)';
     groups.set(i, layer);
     if (!layer.parentElement) gap.host.appendChild(layer);
   }
@@ -223,9 +265,10 @@ export function tableScroll(editor, pane, sync) {
     const inside = top > 0 && top + bounds.height < height;
     gap.sameSection = inside && gap.inside;
     gap.inside = inside;
+    const overscan = gap.painted ? 2 : 5;
     const range = uniform ? visibleRows(start, end, top, bounds.height, lineHeight + rowPadding) : {
-      first: Math.max(start, rowAtHeight(lines, start, end, lineHeight, top) - 5),
-      last: Math.min(end, rowAtHeight(lines, start, end, lineHeight, top + bounds.height) + 6),
+      first: Math.max(start, rowAtHeight(lines, start, end, lineHeight, top) - overscan),
+      last: Math.min(end, rowAtHeight(lines, start, end, lineHeight, top + bounds.height) + overscan + 1),
     };
     if (!range) return false;
     const { boundaries, body, layer } = gap;
@@ -240,7 +283,7 @@ export function tableScroll(editor, pane, sync) {
         return true;
       }
       // A wrapped or formatted row needs the shared table layout again.
-      gap.groups = null;
+      gap.groups = gap.painted = null;
       layer.className = '';
       gap.first = gap.last = undefined;
       gap.host.replaceChildren(layer);
@@ -344,14 +387,18 @@ export function tableScroll(editor, pane, sync) {
     const body = preview.createTBody();
     gap = { anchor, node, info, table, block: pos, start, end, lines, lineHeight, uniform, width,
       paneWidth: pane.clientWidth, columns: info.columns, boundaries: info.boundaries, host, layer, body };
-    if (uniform && !info.merged && info.columns <= 8 && end - start >= 96 &&
+    if (!info.merged && info.columns <= 8 && end - start >= 96 &&
         (!widths || ![...widths.children].some(col => col.style.width))) {
       layer.className = 'scroll-group';
       gap.groups = new Map();
-      // Only the group painter consumes one row at a time. The general
-      // renderer needs a separate array for each formatted or merged row.
-      gap.scratch = [];
-      gap.bandSize = bandSize(bounds.height, lineHeight + rowPadding, info.columns);
+      if (uniform) {
+        gap.scratch = [];
+        gap.bandSize = bandSize(bounds.height, lineHeight + rowPadding, info.columns);
+      } else {
+        layer.classList.add('scroll-formatted');
+        gap.painted = new WeakMap();
+        gap.bandSize = Math.min(6, Math.floor(24 / info.columns));
+      }
       layer.remove();
     }
     wrapper.appendChild(host);

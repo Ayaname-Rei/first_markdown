@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, CodeXml, Table2, Text, X, List, ListOrdered, ListChecks, Quote } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CodeXml, Table2, Text, X, List, ListOrdered, ListChecks, Quote } from 'lucide-react';
 import { blockLayout, jumpInBlock } from './block-layout';
 import { partAt, tableCellAt, tableColumn } from './block-index';
 
@@ -24,7 +24,7 @@ function cellExcerpt(cell) {
 export function BlockJump({ editor }) {
   const [index, setIndex] = useState(0);
   const [draft, setDraft] = useState(null);
-  const [column, setColumn] = useState(0);
+  const [chosenColumn, setColumn] = useState(0);
   const group = useRef(null);
   const trigger = useRef(null);
   const input = useRef(null);
@@ -50,6 +50,10 @@ export function BlockJump({ editor }) {
   const total = info.count.toLocaleString('zh-CN');
   const target = info.heights ? name + '序号' : info.type === 'table' ? '表格行号' : info.lines ? '代码行号' : '段内字符位置';
   const table = info.type === 'table';
+  const column = table ? Math.min(chosenColumn, info.columns - 1) : 0;
+  function stepColumn(delta) {
+    setColumn(Math.max(0, Math.min(info.columns - 1, column + delta)));
+  }
   const slot = table && valid && open ? tableCellAt(block, +draft - 1, column) : null;
   const targetCell = slot?.cell;
   const span = targetCell?.attrs;
@@ -127,13 +131,26 @@ export function BlockJump({ editor }) {
       {blocks.length > 1 && <select aria-label="选择内容块" value={active} onChange={event => {
         setIndex(+event.target.value); setDraft('1'); setColumn(0);
       }}>{blocks.map(({ info }, i) => <option key={i} value={i}>{i + 1} · {kinds[info.type][0]}（{info.count.toLocaleString('zh-CN')} {kinds[info.type][1]}）</option>)}</select>}
-      {table && <select aria-label="选择表格列" value={column} onChange={event => setColumn(+event.target.value)}>
+      {table && <div className="cell-columns">
+        <button type="button" title="上一列（Shift + Page Up）" aria-label="预览上一列"
+          disabled={!column} onClick={() => stepColumn(-1)}><ChevronLeft size={15} /></button>
+        <select aria-label="选择表格列" value={column} onChange={event => setColumn(+event.target.value)}>
         {Array.from({ length: info.columns }, (_, i) =>
           <option key={i} value={i}>第 {i+1} 列　{tableCellAt(block, 0, i).cell?.textContent.slice(0, 40)}</option>)}
-      </select>}
+        </select>
+        <button type="button" title="下一列（Shift + Page Down）" aria-label="预览下一列"
+          disabled={column >= info.columns - 1} onClick={() => stepColumn(1)}><ChevronRight size={15} /></button>
+      </div>}
       <label>第<input ref={input} inputMode="numeric" aria-label={target}
         onKeyDown={event => {
-          if (!table || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (!table || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (event.shiftKey) {
+            if (event.key !== 'PageUp' && event.key !== 'PageDown') return;
+            event.preventDefault();
+            event.stopPropagation();
+            stepColumn(event.key === 'PageUp' ? -1 : 1);
+            return;
+          }
           const delta = { ArrowUp: -1, ArrowDown: 1, PageUp: -10, PageDown: 10 }[event.key];
           if (!delta) return;
           event.preventDefault();
@@ -164,7 +181,7 @@ export function BlockJump({ editor }) {
         <button type="button" onClick={() => go(info.count)}>末行</button>
       </div>}
       <small aria-live="polite">{!valid ? '请输入 1 至 ' + total + ' 的整数。'
-        : info.heights ? '共 ' + total + ' ' + unit + '，按出现顺序从 1 开始。' : table ? <>共 {total} 行，表头为第 1 行。<br />↑ ↓ 逐行预览，PgUp / PgDn 移动 10 行。</> : info.lines ? '共 ' + total + ' 行，围栏不计入行号。'
+        : info.heights ? '共 ' + total + ' ' + unit + '，按出现顺序从 1 开始。' : table ? <>共 {total} 行 × {info.columns} 列，首行为表头。<br />↑ ↓ 逐行，PgUp / PgDn 移动 10 行。<br />Shift + PgUp / PgDn 切换列。</> : info.lines ? '共 ' + total + ' 行，围栏不计入行号。'
           : '共 ' + total + ' 个位置，按 UTF-16 计数。'}</small>
     </form>}
   </div>;

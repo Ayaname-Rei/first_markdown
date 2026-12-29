@@ -49,17 +49,23 @@ async function memorySample(app) {
 }
 
 async function measure(app, page, start, editing) {
-  await page.waitForFunction(({ editing, title }) => {
+  const stamp = await page.waitForFunction(({ editing, title }) => {
     const target = editing
       ? document.querySelector('.editor-content[contenteditable="true"] h1')
       : [...document.querySelectorAll('.welcome-actions button:enabled')].find(b => b.textContent.trim().startsWith('打开文件') && !b.textContent.includes('文件夹'));
     if (document.hidden || !target || !target.checkVisibility() || (editing && target.textContent !== title)) return false;
     const rect = target.getBoundingClientRect();
-    return target.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    if (!target.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) return false;
+    // Capture the successful poll itself. A second round trip would also
+    // measure any work that started after the editor became interactive.
+    const runtime = performance.getEntriesByName('inkspace-editor-ready').at(-1);
+    return { runtimeMs: runtime?.startTime, renderMs: runtime && performance.now() - runtime.startTime };
   }, { editing, title });
   const readyMs = round(performance.now() - start);
+  const phases = await stamp.jsonValue();
+  await stamp.dispose();
   await sleep(idleMs);
-  return { readyMs, ...await memorySample(app) };
+  return { readyMs, ...phases, ...await memorySample(app) };
 }
 
 async function launch(root, profile, file, direct) {
@@ -108,7 +114,9 @@ async function launch(root, profile, file, direct) {
 function medians(samples) {
   return Object.fromEntries(Object.keys(samples[0]).map(stage => {
     const summary = {};
-    for (const key of ['readyMs', 'privateMiB', 'rendererPrivateMiB']) {
+    const keys = ['readyMs', 'privateMiB', 'rendererPrivateMiB'];
+    if (stage === 'direct' && samples.every(s => Number.isFinite(s.direct.runtimeMs))) keys.push('runtimeMs', 'renderMs');
+    for (const key of keys) {
       const values = samples.map(s => s[stage][key]).sort((a, b) => a - b);
       const mid = Math.floor(values.length / 2);
       summary[key] = values.includes(null) ? null : round((values[mid] + values[values.length - 1 - mid]) / 2);

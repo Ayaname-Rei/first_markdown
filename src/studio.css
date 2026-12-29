@@ -277,6 +277,15 @@
   margin-top: 10px; padding: 6px 9px; border-radius: 6px; width: 100%; font-size: 13px;
   background: var(--paper); border: 1px solid var(--line-strong); color: var(--ink);
 }
+.cell-columns { display: grid; grid-template-columns: 28px minmax(0, 1fr) 28px; gap: 5px; margin-top: 10px; }
+.block-popover .cell-columns select { margin: 0; min-width: 0; text-overflow: ellipsis; }
+.reading-bar .cell-columns button {
+  height: auto; width: 28px; border: 1px solid var(--line); border-radius: 6px;
+  color: var(--ink); background: var(--paper-raised);
+}
+.reading-bar .cell-columns button:not(:disabled):hover { color: var(--accent); border-color: var(--accent); }
+.reading-bar .block-popover :is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.reading-bar .block-popover button:disabled { opacity: .45; cursor: default; }
 .cell-excerpt {
   display: grid; gap: 3px; min-width: 0; padding: 8px 10px; margin: 0 0 10px;
   background: var(--panel); border-radius: 7px; color: var(--muted); font-size: 11px;
@@ -316,7 +325,7 @@
 /* At fractional band edges Chromium can hit a transparent tbody clipped
    just beyond its last row. Let the adjacent band's cells receive that hit. */
 .scroll-host > .scroll-group { contain: strict; pointer-events: none; will-change: transform; }
-/* Only plain bands have equal columns and known heights. Keep the real
+/* Bands have equal columns and indexed heights. Keep the real
    table elements for pointer hit testing, without invoking table layout
    across all rows in a band whenever one text node changes. */
 .editor-content .scroll-group table { display: block; height: 100%; }
@@ -324,13 +333,13 @@
 /* Distribute fractional pixels across rows. Rounding each height separately
    can leave a thin strip between the last cell and the next band. */
 .scroll-group tbody { display: flex; flex-direction: column; height: 100%; }
-/* A simple band's cells never wrap or span. Isolate their text layout
-   and paint without affecting the shared geometry of rich table rows. */
+/* Isolate text layout and paint within each row. */
 .scroll-group .scroll-row { display: flex; flex: 1; min-height: 0; contain: strict; }
 .editor-content .scroll-group td {
   display: block; flex: 1; min-width: 0; contain: strict; pointer-events: auto;
   border-right-width: 0; border-bottom-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.editor-content .scroll-formatted td { white-space: normal; text-overflow: clip; }
 .editor-content .scroll-group td:last-child { border-right-width: 1px; }
 .scroll-atom {
   display: inline-block; vertical-align: middle; max-width: 100%; text-overflow: ellipsis; overflow: hidden;

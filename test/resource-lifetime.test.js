@@ -337,3 +337,30 @@ test('media cache bounds encoded output, retries errors and ignores stale tasks'
   await assert.rejects(cache.get('bad', () => Promise.reject(new Error('bad'))));
   assert.equal(await load('bad', 'ok'), 'ok');
 });
+
+test('view URLs are owned by the mount, even after cache eviction, and never appear in exports', async t => {
+  t.after(clearImages);
+  let reads = 0;
+  replaceGlobal(t, 'window', { inkspace: { async readImage(root, note, href, binary) {
+    if (!binary) return 'data:image/png;base64,AA==';
+    reads++;
+    return { type: 'png', bytes: Uint8Array.of(5, 9, 10) };
+  } } });
+  replaceGlobal(t, 'Image', class { async decode() {} });
+  const el = { replaceChildren(img) { this.img = img; }, dataset: { noteImage: 'a.png' } };
+  const load = (signal, name = 'a.png') => showImage(el, 'root', 'note.md', name, 'name', 16, { signal });
+  const control = new AbortController();
+  const [first, second] = await Promise.all([load(control.signal), load()]);
+  assert.equal(reads, 1);
+  assert.notEqual(first.src, second.src);
+  assert.match(first.src, /^blob:/);
+  for (let i = 0; i < 8; i++) await load(undefined, i + '.png');
+  assert.equal(await (await fetch(first.src)).blob().then(b => b.size), 3);
+  control.abort();
+  await assert.rejects(fetch(first.src));
+  assert.ok((await fetch(second.src)).ok);
+  await fillImages({ querySelectorAll: () => [el], contains: () => true }, 'root', 'note.md', { embedded: true });
+  assert.equal(el.img.src, 'data:image/png;base64,AA==');
+  clearImages();
+  await assert.rejects(fetch(second.src));
+});

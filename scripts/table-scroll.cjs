@@ -111,6 +111,17 @@ async function editDuringScroll(page, editor, file) {
       const field = page.getByLabel('表格行号');
       const preview = page.getByLabel('单元格内容预览');
       await field.fill('1');
+      await field.press('Shift+PageUp');
+      assert.equal(await preview.innerText(), '编号');
+      assert.equal(await page.getByLabel('预览上一列').isDisabled(), true);
+      await field.press('Shift+PageDown');
+      await click('预览下一列');
+      assert.equal(await preview.innerText(), '记录');
+      await click('预览下一列');
+      assert.equal(await page.getByLabel('预览下一列').isDisabled(), true);
+      await click('预览上一列');
+      await click('预览上一列');
+      assert.equal(await field.inputValue(), '1');
       assert.equal(await page.getByLabel('预览上一行').isDisabled(), true);
       await field.press('ArrowUp');
       assert.equal(await preview.innerText(), '样地');
@@ -188,7 +199,7 @@ async function run(root) {
       result.rate = rate;
     }
     await cdp.detach();
-    console.log(rate !== 1 ? 'Throttled measurements' : rich ? 'Rich table measurements' : 'Table measurements', JSON.stringify({ root, count, openMs, ...result }));
+    console.log(rate !== 1 ? (rich ? 'Rich throttled measurements' : 'Throttled measurements') : rich ? 'Rich table measurements' : 'Table measurements', JSON.stringify({ root, count, openMs, ...result }));
     if (path.resolve(root) === path.resolve(__dirname, '..')) {
       assert.ok(result.previews > 0);
       assert.ok(result.cells < 1000);
@@ -199,7 +210,7 @@ async function run(root) {
       if (rich && process.env.INKSPACE_TEST_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.INKSPACE_TEST_SCREENSHOTS, 'rich-table.png') });
       }
-      if (!rich && rate === 1 && count >= 4200) {
+      if (rate === 1 && count >= 4200) {
         assert.ok(await editor.evaluate(checkBands), 'missing cell or row at a group boundary');
       }
       await editDuringScroll(page, editor, file);

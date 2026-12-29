@@ -5,6 +5,7 @@ import StarterKit from '@tiptap/starter-kit';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { simpleNote } from '../src/simple-notes.js';
 import { NoteTable, NoteTasks } from '../src/rich-markdown.js';
 
 function parser(tasks, table) {
@@ -95,4 +96,30 @@ test('a single non-literal or irregular row keeps the full table parser', () => 
   compare(header + body + '\n\t\n\n');
   compare(header + body + '\n| 缺列 |');
   compare(header.replace('|---:|', '|---:|---|') + body);
+});
+
+test('paginated notes match the full parser including source ranges, end blocks and CRLF', () => {
+  const blocks = ['# 观察记录', '## 第 2 天 · 天气', '正文 **记录** 内容。', '今天**加粗**明天',
+    '- [x] 整理照片\n- [ ] 核对 **时间**', '- [X] Review', '标题，**复核**。', '**检查**'];
+  const body = blocks.flatMap(a => blocks.flatMap(b => [a, b])).join('\n\n');
+  for (const end of ['', '\n', '\n\n']) {
+    for (const last of [blocks[0], blocks[2], blocks[4]]) {
+      const text = (body + '\n\n').repeat(4) + last + end;
+      const note = simpleNote(text);
+      assert.deepEqual(note.doc, optimized.parse(text));
+      assert.deepEqual(note, simpleNote(text.replaceAll('\n', '\r\n')));
+      assert.equal(note.mapping.slices.length, note.doc.content.length);
+      assert.deepEqual(note.mapping.slices.map(({ from, to }) => text.slice(from, to)),
+        (end.length === 1 ? text.slice(0, -1) : text).split('\n\n'));
+    }
+  }
+});
+
+test('one ambiguous block defers the entire document to the configured Markdown manager', () => {
+  const prefix = '## 进度\n\n明天再检查一次。\n\n'.repeat(290);
+  for (const input of ['## 标题 #', 'https://a.b', '。****', ' | x |', '1. 列表', '[a]: path',
+    '\n另起一行', '- [x] A\n  - [ ] B', '前\n后', '  空白', '[[页]]', '句子。  ', '脚注[^1]', '$x$', '**尾 **',
+    '标题\n---', '~~~js\nx\n~~~', '正文\n\n\n']) {
+    assert.equal(simpleNote(prefix + input), undefined, input);
+  }
 });
