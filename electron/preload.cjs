@@ -2,18 +2,33 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 // Start disk I/O while Chromium loads the application scripts and CSS.
 // Only the first path validated by the main process may be prefetched.
-// Send the read as a promise so slow files cannot delay the launch UI.
-let boot = ipcRenderer.invoke('app:startup').then(({ preferences, request }) => {
-  if (!request?.vault || request.error) return { preferences, request };
-  const read = ipcRenderer.invoke('vault:read-document', request.vault.rootPath, request.relativePath);
-  read.catch(() => {}); // The renderer consumes the original rejection.
-  return { preferences, request, read };
-});
-boot.catch(() => {});
+// Pass only plain metadata across the bridge. Keep the in-flight read in
+// this world until the renderer asks for that exact path, then release it.
+let prefetched;
+let boot;
+if (location.protocol === 'file:') {
+  boot = ipcRenderer.invoke('app:startup').then(result => {
+    const { request } = result;
+    if (request?.vault && !request.error) {
+      const { vault: { rootPath }, relativePath } = request;
+      const read = ipcRenderer.invoke('vault:read-document', rootPath, relativePath);
+      read.catch(() => {}); // The first readDocument reports the rejection.
+      prefetched = { rootPath, relativePath, read };
+    }
+    return result;
+  });
+  boot.catch(() => {});
+}
 function startup() {
   const first = boot;
   boot = null;
   return first ?? ipcRenderer.invoke('app:startup');
+}
+function readDocument(rootPath, relativePath) {
+  const first = prefetched;
+  prefetched = null;
+  if (first && first.rootPath === rootPath && first.relativePath === relativePath) return first.read;
+  return ipcRenderer.invoke('vault:read-document', rootPath, relativePath);
 }
 
 contextBridge.exposeInMainWorld('inkspace', {
@@ -61,7 +76,7 @@ contextBridge.exposeInMainWorld('inkspace', {
   openRecentVault: (rootPath) => ipcRenderer.invoke('vault:open-recent', rootPath),
   listDirectory: (root, folder) => ipcRenderer.invoke('vault:branch', root, folder),
   listVault: (rootPath) => ipcRenderer.invoke('vault:list', rootPath),
-  readDocument: (rootPath, relativePath) => ipcRenderer.invoke('vault:read-document', rootPath, relativePath),
+  readDocument,
   writeDocument: (rootPath, relativePath, content, revision) => ipcRenderer.invoke('vault:write-document', rootPath, relativePath, content, revision),
   saveDocumentAs: (rootPath, relativePath, content, copyOnly) => ipcRenderer.invoke('document:save-as', rootPath, relativePath, content, copyOnly),
   createDocument: (rootPath, folderPath, name, parentRelativePath, template) => ipcRenderer.invoke('vault:create-document', rootPath, folderPath, name, parentRelativePath, template),

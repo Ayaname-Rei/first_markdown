@@ -30,6 +30,17 @@ async function checkLaunch(temp, flags, file, missing) {
       assert.equal(await page.locator('link[rel=modulepreload][href*="editor-runtime"]').count(), 1);
       const resources = await page.evaluate(() => performance.getEntriesByType('resource').map(item => item.name));
       assert.ok(!resources.some(url => url.includes('/landscape-')), 'direct launch loaded the welcome artwork');
+      // The prefetched bytes are one-shot. A subsequent read must still
+      // go through the main process and see new content on disk.
+      const original = await fs.readFile(file, 'utf8');
+      try {
+        await fs.writeFile(file, original + '\n\n外部更新');
+        const fresh = await page.evaluate(([root, name]) => window.inkspace.readDocument(root, name),
+          [path.dirname(file), path.basename(file)]);
+        assert.equal(fresh.content, original + '\n\n外部更新');
+      } finally {
+        await fs.writeFile(file, original);
+      }
       await page.keyboard.press('Control+F4');
       await page.locator('.welcome-screen').waitFor();
     }

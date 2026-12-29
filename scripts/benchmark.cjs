@@ -71,7 +71,19 @@ async function launch(root, profile, file, direct) {
     const page = await app.firstWindow();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const first = await measure(app, page, start, direct);
+    const first = await measure(app, page, start, direct).catch(async error => {
+      // Diagnose missing files, hidden windows and failed renderer loads
+      // separately. Keep original timeouts and exclude document contents.
+      const state = await page.evaluate(() => ({
+        entry: location.pathname.split('/').pop(), hidden: document.hidden,
+        ready: document.readyState, editorReady: performance.getEntriesByName('inkspace-editor-ready').length,
+        home: !!document.querySelector('.welcome-screen'), launch: !!document.querySelector('.launch-note'),
+        editor: !!document.querySelector('.editor-content'), heading: !!document.querySelector('.editor-content h1'),
+        error: !!document.querySelector('.toast'),
+      })).catch(() => null);
+      console.error('Startup failed', path.basename(profile), state, errors);
+      throw error;
+    });
     assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
     if (direct) {
       assert.deepEqual(errors, []);
