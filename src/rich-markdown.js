@@ -21,7 +21,17 @@ export const NoteTasks = TaskList.extend({
       if (tasks.start(src) !== 0) return;
       const first = src.search(/\S/);
       const end = src.slice(first).search(/\n(?:[^\s+*-]|[^\S\n]*\n(?=\S))/);
-      return tasks.tokenize(end < 0 ? src : src.slice(0, first + end + 1), tokens, helpers);
+      // Keep indentation and list boundaries in Tiptap. Plain checklist
+      // labels need only one text token, with no inline extension probing.
+      return tasks.tokenize(end < 0 ? src : src.slice(0, first + end + 1), tokens, {
+        ...helpers,
+        inlineTokens(text) {
+          if (text && /^[\p{L}\p{M}\p{N} ，。！？、；：]+$/u.test(text)) {
+            return [{ type: 'text', raw: text, text, escaped: false }];
+          }
+          return helpers.inlineTokens(text);
+        },
+      });
     },
   },
 });

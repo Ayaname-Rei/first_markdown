@@ -38,6 +38,14 @@ test('task boundaries preserve nested blocks, blank lines and trailing separator
   }
 });
 
+test('short task labels and formatted exceptions retain inline tokens and offsets', () => {
+  for (const value of ['站点 A 30', '进度，已复核。', 'café', 'www.example.org', 'a@b.com', 'x|y', '行尾  ', '有 **标记**', '[链接](a.md)', '`code`']) {
+    const source = '- [x] ' + value + '\n- [ ] 复核\n  - [X] ' + value + '\n\n## 下一章';
+    compare(source);
+    compare(source.replaceAll('\n', '\r\n'));
+  }
+});
+
 test('table probes preserve escaped pipes, single columns, alignment and non-tables', () => {
   for (const source of [
     '名称 | 备注\n:--- | ---:\n甲 | `a|b`\n乙 | a\\|b',

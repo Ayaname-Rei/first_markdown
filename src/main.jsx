@@ -2478,14 +2478,14 @@ async function start() {
   let startupError = '', launch;
   if (desktop?.isDesktop) {
     try {
-      const { preferences, request } = await desktop.startup();
+      const { preferences, request, read } = await desktop.startup();
       initialPreferences = { ...DEFAULT_PREFERENCES, ...preferences };
       if (request?.error) startupError = launchError(request);
       else if (request) {
         // Only prefetch the first validated path. Later requests still
         // wait for pending edits to save. Drop the read from the root props
         // as soon as the launch effect consumes it, even for a failed read.
-        let pending = desktop.readDocument(request.vault.rootPath, request.relativePath);
+        let pending = read ?? desktop.readDocument(request.vault.rootPath, request.relativePath);
         pending.catch(() => {}); // openDocument reports the original rejection.
         launch = { ...request, takeRead() {
           const task = pending;

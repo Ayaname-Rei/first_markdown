@@ -1,4 +1,5 @@
 // npm run build && node scripts/benchmark.cjs [app-directory] [benchmark.json]
+// node scripts/benchmark.cjs --compare previous . before.json after.json
 // Compare medians on the same machine. Fresh profiles, warm OS cache, no forced GC.
 // Latencies include Playwright. The file picker is stubbed to select a temporary note.
 const { _electron: electron } = require('playwright-core');
@@ -8,7 +9,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 
-const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
 const runs = Number(process.env.INKSPACE_BENCH_RUNS || 7);
 const sections = Number(process.env.INKSPACE_BENCH_SECTIONS || 48);
 assert.ok(Number.isSafeInteger(sections) && sections > 0 && sections <= 500, 'Use 1–500 sections for rich editing');
@@ -62,7 +62,7 @@ async function measure(app, page, start, editing) {
   return { readyMs, ...await memorySample(app) };
 }
 
-async function launch(profile, file, direct) {
+async function launch(root, profile, file, direct) {
   const args = [...flags, '--user-data-dir=' + profile, root];
   if (direct) args.push(file);
   const start = performance.now();
@@ -107,30 +107,42 @@ function medians(samples) {
 
 async function run() {
   assert.ok(Number.isSafeInteger(runs) && runs > 0, 'INKSPACE_BENCH_RUNS must be a positive integer');
-  const html = await fs.readFile(path.join(root, 'dist/index.html'), 'utf8');
+  const paired = process.argv[2] === '--compare';
+  if (paired) assert.equal(process.argv.length, 7, 'Expected two app directories and two report paths');
+  const groups = paired ? [
+    { name: 'before', root: path.resolve(process.argv[3]), output: process.argv[5], samples: [] },
+    { name: 'after', root: path.resolve(process.argv[4]), output: process.argv[6], samples: [] },
+  ] : [{ name: 'app', root: path.resolve(process.argv[2] || path.join(__dirname, '..')), output: process.argv[3], samples: [] }];
+  for (const group of groups) group.html = await fs.readFile(path.join(group.root, 'dist/index.html'), 'utf8');
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'inkspace-benchmark-'));
   try {
     const file = path.join(temp, title + '.md');
     await fs.writeFile(file, note);
-    const samples = [];
+    // Alternate AB/BA on the same runner so changes in host load don't
+    // systematically favor the first build. All launches use fresh profiles.
     for (let i = 0; i <= runs; i++) {
-      const result = {
-        ...await launch(path.join(temp, 'home-' + i), file, false),
-        ...await launch(path.join(temp, 'direct-' + i), file, true),
-      };
-      assert.equal(await fs.readFile(file, 'utf8'), note);
-      if (i) samples.push(result);
-      console.error(i ? 'Sample ' + i + '/' + runs : 'Warm-up', JSON.stringify(medians([result])));
+      for (const group of i % 2 ? groups : [...groups].reverse()) {
+        const id = group.name + '-' + i;
+        const result = {
+          ...await launch(group.root, path.join(temp, 'home-' + id), file, false),
+          ...await launch(group.root, path.join(temp, 'direct-' + id), file, true),
+        };
+        assert.equal(await fs.readFile(file, 'utf8'), note);
+        if (i) group.samples.push(result);
+        console.error(group.name, i ? 'Sample ' + i + '/' + runs : 'Warm-up', JSON.stringify(medians([result])));
+      }
     }
-    const report = JSON.stringify({
-      platform: process.platform, arch: process.arch, electron: require('electron/package.json').version,
-      entry: html.match(/src="([^"]+\.js)"/)?.[1], flags, sections, noteBytes: Buffer.byteLength(note),
-      idleMs, runs, warmUps: 1, median: medians(samples), samples,
-    }, null, 2);
-    // Electron may download its binary on first use and log to stdout.
-    // Keep machine-readable reports independent of installer output.
-    if (process.argv[3]) await fs.writeFile(process.argv[3], report + '\n');
-    else console.log(report);
+    for (const { samples, html, output } of groups) {
+      const report = JSON.stringify({
+        platform: process.platform, arch: process.arch, electron: require('electron/package.json').version,
+        entry: html.match(/src="([^"]+\.js)"/)?.[1], flags, sections, noteBytes: Buffer.byteLength(note),
+        idleMs, runs, warmUps: 1, median: medians(samples), samples,
+      }, null, 2);
+      // Electron may download its binary on first use and log to stdout.
+      // Keep machine-readable reports independent of installer output.
+      if (output) await fs.writeFile(output, report + '\n');
+      else console.log(report);
+    }
   } finally {
     await fs.rm(temp, { recursive: true, force: true, maxRetries: 5 });
   }

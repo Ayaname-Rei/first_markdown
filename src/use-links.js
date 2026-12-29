@@ -1,5 +1,6 @@
 import { startTransition, useEffect, useRef, useState } from 'react';
 import { flattenFiles } from './ui-utils.js';
+import { extractLinks } from './link-reader.js';
 import { buildNetwork, networkBuilder } from './wiki.js';
 
 const empty = { ...buildNetwork([], new Map()), pending: true, failed: 0 };
@@ -108,6 +109,14 @@ export function createLinkIndex(folder, setResult) {
   function send(path, text, revision, scanning) {
     const job = { path, revision, scanning };
     if (!text.includes('[')) return finish({ ...job, links: [] });
+    // A small folder with only one short note needs no dedicated worker.
+    // Never move an entire folder scan, or a large draft, to the UI thread.
+    if (paths.length === 1 && text.length <= 2048) {
+      let links;
+      try { links = extractLinks(path, text); }
+      catch { return finish({ ...job, failed: true }); }
+      return finish({ ...job, links });
+    }
     clearTimeout(idle);
     const key = revision + ':' + path;
     try {
@@ -170,7 +179,14 @@ export function createLinkIndex(folder, setResult) {
       clearTimeout(timer);
       stopWorker();
       jobs.clear();
-      draft = null;
+      // An outstanding disk read can keep this closure alive after disposal.
+      // Don't let it retain the paths and graph for the whole previous vault.
+      queue.length = 0;
+      records.clear();
+      revisions.clear();
+      changes.clear();
+      errors.clear();
+      snapshot = apply = draft = null;
     },
   };
 }
@@ -181,7 +197,8 @@ export function useLinks(vault, active, paused, searching) {
   const push = useRef(null);
   const folder = vault?.singleFile ? null : vault;
   useEffect(() => {
-    if (!folder) { setResult(empty); return; }
+    setResult(empty); // Release the old catalog even if the next scan is paused.
+    if (!folder) return;
     index.current = createLinkIndex(folder, setResult);
     push.current = index.current.push;
     return () => {

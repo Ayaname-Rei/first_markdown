@@ -257,7 +257,7 @@
 .editor-content .text-gap { display: block; }
 .editor-content .window-text { contain: layout style; overflow-wrap: anywhere; }
 .editor-content pre.wrap-code code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.editor-content .tableWrapper.window-table { contain: layout paint style; }
+.editor-content .tableWrapper.window-table { position: relative; contain: layout paint style; }
 .editor-content .window-table table { table-layout: fixed; min-width: calc(120px * var(--columns)) !important; }
 .editor-content .window-table tr.row-gap { display: table-row; }
 .editor-content .window-table :is(th, td) { overflow-wrap: anywhere; }
@@ -293,9 +293,11 @@
   color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .cell-excerpt output {
-  min-width: 0; color: var(--ink); white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; line-height: 1.5; font-size: 13px;
+  min-width: 0; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+  line-height: 1.5; font-size: 13px; user-select: text;
 }
+.cell-preview-heading { font-variant-numeric: tabular-nums; }
 .block-popover { max-height: min(390px, 54vh); overflow-y: auto; }
 .table-shortcuts { display: flex; gap: 6px; margin: 0 0 10px; }
 .reading-bar .table-shortcuts button {
@@ -304,7 +306,8 @@
 }
 .reading-bar .table-shortcuts button:hover { border-color: var(--accent); }
 .editor-content .window-table .scroll-host {
-  position: relative; padding: 0; border: 0; min-width: 0; overflow: clip;
+  position: absolute; contain: strict; pointer-events: none; overflow: clip; overflow-anchor: none;
+  font-family: var(--font-sans); user-select: none;
 }
 .scroll-host > div { position: absolute; inset: 0 0 auto; contain: layout paint style; pointer-events: auto; }
 .editor-content .scroll-host table { margin: 0; font-size: inherit; }

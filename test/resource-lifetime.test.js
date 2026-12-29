@@ -92,6 +92,26 @@ test('link indexing skips plain text, repeated saves and graph rebuilds for unch
   assert.deepEqual(results.at(-1).edges, [], 'a stale response cannot restore removed links');
 });
 
+test('one short note resolves wiki and Markdown targets without a worker, then handles a long draft', async t => {
+  const workers = mockWorkers(t);
+  const clock = t.mock.timers;
+  const single = { tree: { children: [folder.tree.children[0]] }, cache: {
+    links: new Map(), read: async () => '[[b]] [参考](notes/c.md) ![图片](x.png)',
+  } };
+  const index = createLinkIndex(single, () => {});
+  t.after(index.dispose);
+  clock.tick(250);
+  await Promise.resolve();
+  assert.deepEqual(single.cache.links.get('a.md'), [link, { wiki: false, target: 'notes/c.md' }]);
+  assert.equal(workers.length, 0);
+  index.push('a.md', '很长的笔记'.repeat(800) + '[[b]]');
+  assert.equal(workers.length, 1);
+  index.push('a.md', '[[c]]');
+  workers[0].reply({ ...workers[0].messages[0], links: [link] });
+  index.dispose();
+  assert.ok(workers[0].stopped);
+});
+
 test('slow reads yield to active edits and a failed worker can be retried', async (t) => {
   const workers = mockWorkers(t);
   const clock = t.mock.timers;
@@ -154,6 +174,26 @@ test('leaving a document stops active and queued diagrams without cancelling a r
   assert.match(await reopened, /,new$/);
   clearDiagrams();
   assert.ok(workers[1].stopped, 'the idle worker must also stop immediately');
+});
+
+test('only identical completed small diagrams can reuse a live rendering during a quick reopen', async t => {
+  const workers = mockWorkers(t);
+  t.after(clearDiagrams);
+  const now = t.mock.method(Date, 'now', () => 100);
+  const text = 'graph TD; First-->Second';
+  const task = diagramImage(text);
+  await Promise.resolve();
+  workers[0].reply({ svg: '<svg/>' });
+  const url = await task;
+  clearDiagrams();
+  assert.equal(await diagramImage(text), url);
+  assert.equal(workers.length, 1);
+  clearDiagrams();
+  now.mock.mockImplementation(() => 8200);
+  const expired = diagramImage(text);
+  await Promise.resolve();
+  workers[1].reply({ svg: 'updated' });
+  assert.match(await expired, /,updated$/);
 });
 
 test('visible images bound concurrent decodes and skip unmounted or closed rows', async (t) => {

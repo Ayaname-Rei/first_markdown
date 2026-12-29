@@ -188,8 +188,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          INKSPACE_BENCH_RUNS=3 node scripts/benchmark.cjs previous before.json
-          INKSPACE_BENCH_RUNS=3 node scripts/benchmark.cjs . after.json
+          INKSPACE_BENCH_RUNS=3 node scripts/benchmark.cjs --compare previous . before.json after.json
       - uses: actions/upload-artifact@v4
         with:
           name: windows-large-tables
@@ -229,10 +228,8 @@ jobs:
           npm run build
           git worktree add --detach previous "$previous"
           (cd previous && npm ci && npm run build)
-          node scripts/benchmark.cjs previous before.json
-          node scripts/benchmark.cjs . after.json
-          INKSPACE_BENCH_SECTIONS=360 INKSPACE_BENCH_RUNS=5 node scripts/benchmark.cjs previous long-before.json
-          INKSPACE_BENCH_SECTIONS=360 INKSPACE_BENCH_RUNS=5 node scripts/benchmark.cjs . long-after.json
+          node scripts/benchmark.cjs --compare previous . before.json after.json
+          INKSPACE_BENCH_SECTIONS=360 INKSPACE_BENCH_RUNS=5 node scripts/benchmark.cjs --compare previous . long-before.json long-after.json
           node scripts/workspace-benchmark.cjs previous . | tee workspace.jsonl
           INKSPACE_WORKSPACE_LARGE=1 node scripts/workspace-benchmark.cjs previous . | tee large-workspace.jsonl
           node scripts/search-benchmark.cjs previous . | tee search.jsonl

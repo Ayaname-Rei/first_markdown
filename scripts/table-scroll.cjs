@@ -118,7 +118,15 @@ async function editDuringScroll(page, editor, file) {
       assert.equal(await page.getByLabel('预览下一行').isDisabled(), true);
       await field.press('ArrowDown');
       assert.equal(await field.inputValue(), String(count + 1));
-      await field.fill('312');
+      await field.fill('31.2');
+      assert.equal(await field.getAttribute('aria-invalid'), 'true');
+      assert.equal(await page.getByRole('button', { name: '前往', exact: true }).isDisabled(), true);
+      await field.fill('３０２');
+      await field.press('PageDown');
+      assert.equal(await field.inputValue(), '312');
+      await field.press('PageUp');
+      assert.equal(await preview.innerText(), '溪谷 301');
+      await field.press('PageDown');
       await field.press('ArrowDown');
       assert.equal(await preview.innerText(), '溪谷 312');
       await click('预览上一行');

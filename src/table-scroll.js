@@ -182,7 +182,7 @@ export function tableScroll(editor, pane, sync) {
         return rect.top <= y && rect.bottom > y;
       }) ?? hit;
     }
-    const pin = hit && table.contains(hit)
+    const pin = hit && gap.host.contains(hit)
       ? { table, block, index: Number(hit.dataset.row), top: hit.getBoundingClientRect().top } : null;
     clear();
     if (!editor.isDestroyed && surface.isConnected) sync(pin);
@@ -323,10 +323,20 @@ export function tableScroll(editor, pane, sync) {
     const width = (table.clientWidth / info.columns - 22) / parseFloat(getComputedStyle(table).fontSize);
     if (!(lineHeight > 0 && width >= 1)) return false;
     const uniform = lines[end] - lines[start] === end - start;
-    const host = document.createElement('td');
+    // Keep the preview outside the editable table. Adding/removing even a
+    // single <td> can invalidate the grid of tens of thousands of real rows.
+    // The wrapper scrolls with the table, including horizontal scroll.
+    const wrapper = table.parentElement;
+    if (!wrapper?.matches('.tableWrapper.window-table')) return false;
+    const box = wrapper.getBoundingClientRect();
+    const host = document.createElement('div');
     host.className = 'scroll-host';
     host.contentEditable = 'false';
-    host.colSpan = info.columns;
+    host.style.left = rect.left - box.left + wrapper.scrollLeft + 'px';
+    host.style.top = rect.top - box.top + wrapper.scrollTop + 'px';
+    host.style.width = rect.width + 'px';
+    host.style.height = rect.height + 'px';
+    host.style.fontSize = getComputedStyle(table).fontSize;
     const layer = host.appendChild(document.createElement('div'));
     const preview = layer.appendChild(document.createElement('table'));
     const widths = table.querySelector(':scope > colgroup');
@@ -344,7 +354,7 @@ export function tableScroll(editor, pane, sync) {
       gap.bandSize = bandSize(bounds.height, lineHeight + rowPadding, info.columns);
       layer.remove();
     }
-    anchor.appendChild(host);
+    wrapper.appendChild(host);
     if (update(bounds)) return true;
     clear();
     return false;

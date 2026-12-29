@@ -1,5 +1,21 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
+// Start disk I/O while Chromium loads the application scripts and CSS.
+// Only the first path validated by the main process may be prefetched.
+// Send the read as a promise so slow files cannot delay the launch UI.
+let boot = ipcRenderer.invoke('app:startup').then(({ preferences, request }) => {
+  if (!request?.vault || request.error) return { preferences, request };
+  const read = ipcRenderer.invoke('vault:read-document', request.vault.rootPath, request.relativePath);
+  read.catch(() => {}); // The renderer consumes the original rejection.
+  return { preferences, request, read };
+});
+boot.catch(() => {});
+function startup() {
+  const first = boot;
+  boot = null;
+  return first ?? ipcRenderer.invoke('app:startup');
+}
+
 contextBridge.exposeInMainWorld('inkspace', {
   isDesktop: true,
   chooseBackup: (reset) => ipcRenderer.invoke('backup:choose', reset),
@@ -56,7 +72,7 @@ contextBridge.exposeInMainWorld('inkspace', {
   reveal: (rootPath, relativePath) => ipcRenderer.invoke('vault:reveal', rootPath, relativePath),
   openDefaultAppSettings: () => ipcRenderer.invoke('app:open-default-app-settings'),
   completeClose: () => ipcRenderer.invoke('app:complete-close'),
-  startup: () => ipcRenderer.invoke('app:startup'),
+  startup,
   signalReady: () => ipcRenderer.send('app:renderer-ready'),
   getPreferences: () => ipcRenderer.invoke('preferences:get'),
   savePreferences: (changes) => ipcRenderer.invoke('preferences:save', changes),

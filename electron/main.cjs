@@ -495,8 +495,6 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
     (_details, callback) => callback({ cancel: true }),
   );
-  createApplicationMenu();
-
   ipcMain.handle('image:read', (_event, root, note, href) => readImage(root, note, href));
   ipcMain.handle('image:store', (_event, root, note, bytes) => storeImage(root, note, bytes));
   // Atomic replacements and incremental autosaves both emit native events.
@@ -641,8 +639,10 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   });
 
   const files = markdownPathsFromCommandLine(process.argv);
-  createWindow(files.length > 0);
+  // Resolve the file association while the native window is constructed.
   for (const file of files) void queueOpenDocument(file);
+  createWindow(files.length > 0);
+  createApplicationMenu();
 });
 
 app.on('window-all-closed', () => {

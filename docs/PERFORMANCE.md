@@ -6,6 +6,17 @@
 
 每轮依次启动两个独立的 Electron 进程，分别使用新的临时用户目录。第一组打开首页、点击打开文件、返回首页，第二组通过命令行直接打开同一份 11,044 字节的中文 Markdown 笔记。脚本模拟文件选择结果，会检查文档没有被改写。计时包括 Playwright 的驱动开销，直到窗口可见，且按钮或可编辑标题可命中。每个状态静置一秒后测量私有内存，汇总 Electron 进程，不重复计算共享页。Linux 读取 `smaps_rollup`，Windows 使用 Electron 报告的 `privateBytes`。缺失的数据记为 null。
 
+## 0.2.22 交替启动对照
+
+分别构建两份应用，在开发版目录运行以下命令。把 previous 换成旧版的目录。
+
+~~~bash
+node scripts/benchmark.cjs --compare previous . before.json after.json
+INKSPACE_BENCH_SECTIONS=360 INKSPACE_BENCH_RUNS=5 node scripts/benchmark.cjs --compare previous . long-before.json long-after.json
+~~~
+
+每组各预热一次，之后按旧新版、新旧版交替启动。两份报告分别保存原始样本与中位数。每次用全新的用户数据目录，系统文件缓存可能已热。不要将首页打开、直接启动和切换富文本这三种耗时混用。
+
 ## 0.2.4 首页空闲回归
 
 执行 `npm run build` 后运行 `node scripts/home-idle.cjs . idle.json`。它会在新用户配置下静置首页，打开含 32 个 Mermaid 代码块的文档，在渲染线程启动时返回首页，再静置一次。每段从第 1 秒开始采样，默认每 5 秒一次，共 5 次。设置 `INKSPACE_IDLE_INTERVAL_MS=30000` 可将每段观测延长至约 2 分钟。
