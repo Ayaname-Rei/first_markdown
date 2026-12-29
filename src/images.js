@@ -3,9 +3,14 @@ import { mediaCache } from './media-cache.js';
 
 const cache = mediaCache(6, 12 * 1024 * 1024);
 let generation = 0;
-const live = new Set();
-function revoke(url) {
-  if (live.delete(url)) URL.revokeObjectURL(url);
+let usedImages = false;
+// Offscreen rows may already be unmounted at the time of closing.
+export function usedLocalImages() { return usedImages; }
+// Only in-flight decodes are strongly held here. Mounted nodes are
+// released by their view even if an old editor is still awaiting teardown.
+const decoding = new Set();
+function detach(img) {
+  img.removeAttribute?.('src');
 }
 
 // A page of small placeholders can enter the viewport all at once.
@@ -38,39 +43,39 @@ export function watchImage(element, load) {
   };
 }
 
-// The cache owns compressed bytes. The view owns its URL until it unmounts,
-// even if its cache entry expires while a resize dialog is still open.
+// A stable source lets Chromium reuse the same decoded bitmap on a rapid
+// reopen. Per-mount blob URLs defeat that reuse even when revoked promptly.
 export function clearImages() {
   generation++;
+  usedImages = false;
   waiting.clear();
   cache.clear();
-  for (const url of live) revoke(url);
+  for (const img of decoding) detach(img);
+  decoding.clear();
 }
 
-export async function showImage(element, root, note, href, alt, width, { signal, embedded } = {}) {
+export async function showImage(element, root, note, href, alt, width, { signal } = {}) {
   if (!root || !href || /^(?:[a-z]+:|\/)/i.test(href)) return;
   const session = generation;
   const key = JSON.stringify([root, note, href]);
   const stale = () => signal?.aborted || generation !== session;
   if (stale()) return;
-  let task, url;
-  const release = () => revoke(url);
+  let task, img;
+  const release = () => {
+    // A split preview can intentionally keep the previous snapshot on
+    // screen until its replacement is ready. Don't blank a live bitmap.
+    if (decoding.has(img) || !img.isConnected) detach(img);
+    else queueMicrotask(() => { if (!img.isConnected) detach(img); });
+  };
   try {
-    if (embedded) task = window.inkspace.readImage(root, note, href);
-    else task = cache.get(key, async () => {
-      const data = await window.inkspace.readImage(root, note, href, true);
-      return typeof data === 'string' ? data : new Blob([data.bytes], { type: 'image/' + data.type });
-    });
+    task = cache.get(key, () => window.inkspace.readImage(root, note, href));
     const src = await task;
     if (stale()) return;
-    const img = new Image();
-    if (typeof src === 'string') img.src = src;
-    else {
-      url = URL.createObjectURL(src);
-      live.add(url);
-      signal?.addEventListener('abort', release, { once: true });
-      img.src = url;
-    }
+    usedImages = true;
+    img = new Image();
+    decoding.add(img);
+    signal?.addEventListener('abort', release, { once: true });
+    img.src = src;
     img.alt = alt || '图片';
     if (width > 0 && width <= 8192) img.width = Number(width);
     await img.decode();
@@ -79,11 +84,13 @@ export async function showImage(element, root, note, href, alt, width, { signal,
     element.replaceChildren(img);
     return img;
   } catch {
-    release();
+    if (img) release();
     signal?.removeEventListener('abort', release);
     if (stale()) return;
     if (task) cache.discard(key, task);
     element.title = '未能载入图片 · ' + href;
+  } finally {
+    if (img) decoding.delete(img);
   }
 }
 

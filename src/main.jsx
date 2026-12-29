@@ -82,14 +82,14 @@ import { emptyNavigation, remapNavigation, visitDocument } from './document-navi
 import { savePayload } from './save-patch';
 import { ImageSizeDialog } from './image-size.jsx';
 import { sizedReference } from './image-size.js';
-import { clearImages, fillImages } from './images';
+import { clearImages, fillImages, usedLocalImages } from './images';
 import { DocumentTabs, TabActions, SelectionTools, Inspector } from './workspace-tools';
 import { LinkPanel, KnowledgeGraph } from './knowledge';
 import { VaultTree } from './vault-tree';
 import { workspace } from './workspace';
 import { useWorkspaceWatch } from './use-workspace-watch';
 import { useLinks } from './use-links';
-import { releaseAfterImages, warmOnVisibleHome } from './home-warmup';
+import { releaseAfterImages, releaseWhenIdle, warmOnVisibleHome } from './home-warmup';
 import { markdownTarget } from './wiki';
 import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
 
@@ -1141,8 +1141,8 @@ function App({ initialPreferences, startupError, launch }) {
     if (!(await flushPendingDocument())) return;
     requestRef.current++;
     const pane = contentRef.current;
-    if (pane?.querySelector('.note-image img')) trimClosed.current = releaseAfterImages;
-    else if (vault?.catalog || large || pane?.querySelector('img')) trimClosed.current = warmOnVisibleHome;
+    if (usedLocalImages()) trimClosed.current = releaseAfterImages;
+    else if (vault?.catalog || large || pane?.querySelector('img')) trimClosed.current = releaseWhenIdle;
     resetWorkspace(null);
   }
 
@@ -1206,6 +1206,7 @@ function App({ initialPreferences, startupError, launch }) {
       reading = false;
       // Keep the old document paired with its own folder until the read succeeds.
       if (!stillCurrent()) return false;
+      if (previous && usedLocalImages()) trimClosed.current = releaseAfterImages;
       if (inWorkspace) {
         sourceVault = vaultRef.current;
         captureRef.current?.();
@@ -1296,7 +1297,7 @@ function App({ initialPreferences, startupError, launch }) {
     }
     if (path === activeDocument?.relativePath && large) {
       vault?.cache?.releaseText(path);
-      trimClosed.current = warmOnVisibleHome;
+      trimClosed.current = releaseWhenIdle;
     }
     setTabs((list) => list.filter((tab) => tab.path !== path));
   }
@@ -1513,7 +1514,7 @@ function App({ initialPreferences, startupError, launch }) {
         ensureCurrent();
         const container = document.createElement('article');
         container.innerHTML = renderMarkdown(String(current.content));
-        if (!folder.singleFile) await fillImages(container, folder.rootPath, current.relativePath, { embedded: true });
+        if (!folder.singleFile) await fillImages(container, folder.rootPath, current.relativePath);
         ensureCurrent();
         await fillDiagrams(container);
         ensureCurrent();

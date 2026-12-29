@@ -4,7 +4,7 @@ import hljs from 'highlight.js/lib/core';
 import { createLinkIndex } from '../src/use-links.js';
 import { clearDiagrams, diagramImage, displayDiagram } from '../src/diagrams.js';
 import { mediaCache } from '../src/media-cache.js';
-import { clearImages, fillImages, showImage, watchImage } from '../src/images.js';
+import { clearImages, fillImages, showImage, usedLocalImages, watchImage } from '../src/images.js';
 import { highlightCode } from '../src/highlight.js';
 import { syntaxService } from '../src/syntax-service.js';
 import { syntaxTokens } from '../src/syntax-tokens.js';
@@ -338,29 +338,23 @@ test('media cache bounds encoded output, retries errors and ignores stale tasks'
   assert.equal(await load('bad', 'ok'), 'ok');
 });
 
-test('view URLs are owned by the mount, even after cache eviction, and never appear in exports', async t => {
+test('an unmounted image loses its source without invalidating another view or a new read', async t => {
   t.after(clearImages);
   let reads = 0;
-  replaceGlobal(t, 'window', { inkspace: { async readImage(root, note, href, binary) {
-    if (!binary) return 'data:image/png;base64,AA==';
-    reads++;
-    return { type: 'png', bytes: Uint8Array.of(5, 9, 10) };
-  } } });
-  replaceGlobal(t, 'Image', class { async decode() {} });
-  const el = { replaceChildren(img) { this.img = img; }, dataset: { noteImage: 'a.png' } };
-  const load = (signal, name = 'a.png') => showImage(el, 'root', 'note.md', name, 'name', 16, { signal });
-  const control = new AbortController();
-  const [first, second] = await Promise.all([load(control.signal), load()]);
+  const data = 'data:image/png;base64,AA==';
+  replaceGlobal(t, 'window', { inkspace: { async readImage() { reads++; return data; } } });
+  replaceGlobal(t, 'Image', class { async decode() {} removeAttribute(key) { delete this[key]; } });
+  const load = signal => showImage({ replaceChildren() {} }, 'root', 'n.md', 'a.png', 'a', 16, { signal });
+  const controller = new AbortController();
+  const [first, other] = await Promise.all([load(controller.signal), load()]);
   assert.equal(reads, 1);
-  assert.notEqual(first.src, second.src);
-  assert.match(first.src, /^blob:/);
-  for (let i = 0; i < 8; i++) await load(undefined, i + '.png');
-  assert.equal(await (await fetch(first.src)).blob().then(b => b.size), 3);
-  control.abort();
-  await assert.rejects(fetch(first.src));
-  assert.ok((await fetch(second.src)).ok);
-  await fillImages({ querySelectorAll: () => [el], contains: () => true }, 'root', 'note.md', { embedded: true });
-  assert.equal(el.img.src, 'data:image/png;base64,AA==');
+  assert.equal(first.src, data);
+  controller.abort();
+  assert.equal(first.src, undefined);
+  assert.equal(other.src, data);
+  assert.ok(usedLocalImages());
   clearImages();
-  await assert.rejects(fetch(second.src));
+  assert.equal(usedLocalImages(), false);
+  assert.equal((await load()).src, data);
+  assert.equal(reads, 2);
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { releaseAfterImages, warmOnVisibleHome } from '../src/home-warmup.js';
+import { releaseAfterImages, releaseWhenIdle, warmOnVisibleHome } from '../src/home-warmup.js';
 import { createLinkIndex } from '../src/use-links.js';
 import { workspaceCache } from '../src/workspace.js';
 import { buildNetwork, networkBuilder } from '../src/wiki.js';
@@ -168,4 +168,25 @@ test('home waits for visibility, retries interrupted idle work once and cancels 
   leave();
   assert.equal(idle, null);
   assert.equal(runs, 1);
+});
+
+test('minimized workspaces release unused resources once and cancel on rapid reopen', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const document = new EventTarget();
+  document.hidden = true;
+  const host = { document, setTimeout, clearTimeout };
+  let calls = 0;
+  const cancel = releaseWhenIdle(() => calls++, host);
+  cancel();
+  t.mock.timers.tick(1500);
+  assert.equal(calls, 0);
+  releaseAfterImages(() => calls++, host);
+  t.mock.timers.tick(8000);
+  assert.equal(calls, 0);
+  t.mock.timers.tick(1200);
+  assert.equal(calls, 1);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(10000);
+  assert.equal(calls, 1);
 });

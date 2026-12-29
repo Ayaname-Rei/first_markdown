@@ -127,7 +127,7 @@ async function run() {
     await key('Enter');
     await page.getByLabel('选择图片').setInputFiles(path.resolve(__dirname, '../build/icon.png'));
     await editor.locator('.note-image img').waitFor();
-    assert.match(await editor.locator('.note-image img').first().getAttribute('src'), /^blob:/);
+    assert.ok(await editor.locator('.note-image img').first().evaluate(img => img.src.startsWith('data:image/png;base64,')));
     await saved();
     assert.ok((await read('旅行分享会')).includes('![icon](.inkspace-images/'));
     await click('预览');
