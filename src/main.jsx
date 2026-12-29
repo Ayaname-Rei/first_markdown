@@ -89,7 +89,7 @@ import { VaultTree } from './vault-tree';
 import { workspace } from './workspace';
 import { useWorkspaceWatch } from './use-workspace-watch';
 import { useLinks } from './use-links';
-import { warmOnVisibleHome } from './home-warmup';
+import { releaseAfterImages, warmOnVisibleHome } from './home-warmup';
 import { markdownTarget } from './wiki';
 import { fileErrorMessage, fileStem, pageCandidates, flattenFiles, nameError } from './ui-utils';
 
@@ -1125,13 +1125,14 @@ function App({ initialPreferences, startupError, launch }) {
 
   // After a large session, let Chromium drop unused decoded resources once
   // the replacement page is painted. Cancel if the user immediately reopens.
-  const trimClosed = useRef(false);
+  const trimClosed = useRef(null);
   useEffect(() => {
-    if (!trimClosed.current) return;
+    const schedule = trimClosed.current;
+    if (!schedule) return;
+    trimClosed.current = null;
     const session = activeDocument?.session;
-    return warmOnVisibleHome(() => {
+    return schedule(() => {
       if (documentRef.current?.session !== session || openingRef.current) return;
-      trimClosed.current = false;
       desktop.releasePageCache();
     });
   }, [vault, activeDocument?.session]);
@@ -1139,7 +1140,9 @@ function App({ initialPreferences, startupError, launch }) {
   async function goHome() {
     if (!(await flushPendingDocument())) return;
     requestRef.current++;
-    trimClosed.current = Boolean(vault?.catalog || large || contentRef.current?.querySelector('img'));
+    const pane = contentRef.current;
+    if (pane?.querySelector('.note-image img')) trimClosed.current = releaseAfterImages;
+    else if (vault?.catalog || large || pane?.querySelector('img')) trimClosed.current = warmOnVisibleHome;
     resetWorkspace(null);
   }
 
@@ -1293,7 +1296,7 @@ function App({ initialPreferences, startupError, launch }) {
     }
     if (path === activeDocument?.relativePath && large) {
       vault?.cache?.releaseText(path);
-      trimClosed.current = true;
+      trimClosed.current = warmOnVisibleHome;
     }
     setTabs((list) => list.filter((tab) => tab.path !== path));
   }

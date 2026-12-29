@@ -31,3 +31,17 @@ export function warmOnVisibleHome(warm, host = window) {
   schedule();
   return dispose;
 }
+
+// Repeatedly purging Chromium's image cache forces a fresh decode on each
+// reopen. Only request that purge after a quiet interval on the home screen.
+// The editor's own image cache is still cleared immediately on close.
+export function releaseAfterImages(release, host = window) {
+  let cancelIdle;
+  const timer = host.setTimeout(() => {
+    cancelIdle = warmOnVisibleHome(release, host);
+  }, 8000);
+  return () => {
+    host.clearTimeout(timer);
+    cancelIdle?.();
+  };
+}

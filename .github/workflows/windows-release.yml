@@ -171,7 +171,7 @@ jobs:
           set -euo pipefail
           # A development branch may still have the published package version.
           # Skip the commit being measured, not all tags with that version.
-          previous=$(git describe --abbrev=0 --tags --match 'v[0-9]*' --exclude v0.2.2 --exclude v0.2.4 --exclude v0.2.7 --exclude v0.2.11 --exclude v0.2.16 HEAD^)
+          previous=$(git describe --abbrev=0 --tags --match 'v[0-9]*' --exclude v0.2.2 --exclude v0.2.4 --exclude v0.2.7 --exclude v0.2.11 --exclude v0.2.16 --exclude v0.2.20 HEAD^)
           npm ci
           npm run build
           git worktree add --detach previous "$previous"
@@ -224,7 +224,7 @@ jobs:
           set -euo pipefail
           # A development branch may still have the published package version.
           # Skip the commit being measured, not all tags with that version.
-          previous=$(git describe --abbrev=0 --tags --match 'v[0-9]*' --exclude v0.2.2 --exclude v0.2.4 --exclude v0.2.7 --exclude v0.2.11 --exclude v0.2.16 HEAD^)
+          previous=$(git describe --abbrev=0 --tags --match 'v[0-9]*' --exclude v0.2.2 --exclude v0.2.4 --exclude v0.2.7 --exclude v0.2.11 --exclude v0.2.16 --exclude v0.2.20 HEAD^)
           npm ci
           npm run build
           git worktree add --detach previous "$previous"

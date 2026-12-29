@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { warmOnVisibleHome } from '../src/home-warmup.js';
+import { releaseAfterImages, warmOnVisibleHome } from '../src/home-warmup.js';
 import { createLinkIndex } from '../src/use-links.js';
 import { workspaceCache } from '../src/workspace.js';
 import { buildNetwork, networkBuilder } from '../src/wiki.js';
@@ -105,6 +105,34 @@ test('incremental graph patches keep incoming and outgoing edges consistent acro
   assert.deepEqual(second, buildNetwork(paths, new Map([...initial, ...edits])));
   assert.deepEqual(second.nodes.get('2.md').incoming, ['0.md']);
   assert.equal(second.nodes.get('4.md'), first.nodes.get('4.md'));
+});
+
+test('reopening an image workspace cancels both delayed and queued cache releases', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let frame, idle, count = 0;
+  const host = {
+    document: new EventTarget(), setTimeout, clearTimeout,
+    requestAnimationFrame(fn) { frame = fn; return 0; },
+    cancelAnimationFrame() { frame = null; },
+    requestIdleCallback(fn) { idle = fn; return 0; },
+    cancelIdleCallback() { idle = null; },
+  };
+  const schedule = () => releaseAfterImages(() => count++, host);
+  const first = schedule();
+  t.mock.timers.tick(7000);
+  first();
+  t.mock.timers.tick(2000);
+  assert.equal(frame, undefined);
+  const second = schedule();
+  t.mock.timers.tick(8000);
+  frame();
+  second();
+  assert.equal(idle, null);
+  schedule();
+  t.mock.timers.tick(8000);
+  frame();
+  idle();
+  assert.equal(count, 1);
 });
 
 test('home waits for visibility, retries interrupted idle work once and cancels when leaving', () => {
